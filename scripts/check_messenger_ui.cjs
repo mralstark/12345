@@ -400,15 +400,33 @@ async function main() {
       assert.equal(await p.page.getByText('Участие подтверждаю.', {exact: true}).count(), 0);
     });
     await check('M09/M10 · Офлайн-черновик, перезагрузка, смена учебной личности', async () => {
-      // The hidden room is reachable by its link even when that first request briefly fails.
-      const roomUrl = p.origin + '/api/messenger/conversations/' + cid;
-      let interrupted = false;
-      await p.page.route(roomUrl, async route => {
-        interrupted = true;
-        await route.fulfill({status: 503, json: {detail: 'Временный перерыв связи'}});
-      }, {times: 1});
-      await toRoom(p, cid, 'Возвращение в скрытый разговор');
-      assert(interrupted);
+      // A newer message can bring a hidden DM back to the inbox. Hide its current sequence.
+      await p.page.goto('about:blank');
+      const directory = p.origin + '/api/messenger/conversations';
+      const hidden = await p.ctx.request.patch(directory + '/' + cid + '/preferences', {data: {hidden: true}});
+      assert(hidden.ok(), 'Скрытие разговора, HTTP ' + hidden.status());
+      const target = await hidden.json();
+      assert.equal(target.id, cid);
+      assert.equal(target.peer_id, l.me.id);
+      for (const suffix of ['', '?archived=true']) {
+        const list = await p.ctx.request.get(directory + suffix);
+        assert(list.ok(), 'Список разговоров, HTTP ' + list.status());
+        assert(!(await list.json()).items.some(item => item.id === cid), 'Скрытый разговор остался в списке');
+      }
+      const isRoomUrl = url => url.origin === p.origin && url.pathname === '/api/messenger/conversations/' + cid;
+      const statuses = [];
+      const record = response => {
+        if (response.request().method() === 'GET' && isRoomUrl(new URL(response.url()))) statuses.push(response.status());
+      };
+      p.page.on('response', record);
+      try {
+        await p.page.route(isRoomUrl, route => route.fulfill({status: 503, json: {detail: 'Временный перерыв связи'}}), {times: 1});
+        await p.page.goto(p.origin + '/?conversation=' + cid);
+        await p.room.getByRole('heading', {name: target.title, exact: true}).waitFor({timeout: 22000});
+        assert.deepEqual(statuses.slice(0, 2), [503, 200], 'Открытие скрытого чата должно пережить первый отказ');
+      } finally {
+        p.page.off('response', record);
+      }
       const compose = p.room.getByRole('textbox', {name: 'Текст сообщения'});
       await p.ctx.setOffline(true);
       const secret = 'Черновик участника ' + stamp;
