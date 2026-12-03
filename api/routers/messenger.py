@@ -430,6 +430,11 @@ async def search_authors(
     return await msg.search_authors(session, actor, conversation_id, after, limit)
 
 
+@router.get("/conversations/{cid}/day")
+async def first_message_of_day(cid: Positive, start: datetime, end: datetime, actor: Actor, session: Db):
+    return {"message_id": await msg.first_message_of_day(session, actor, cid, start, end)}
+
+
 @router.get("/search")
 async def search(
     actor: Actor,

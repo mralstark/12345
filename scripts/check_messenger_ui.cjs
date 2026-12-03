@@ -244,7 +244,26 @@ async function main() {
         new URL(r.url()).pathname === '/api/messenger/conversations/' + cid && r.request().method() === 'GET'
       );
       assert.equal(currentRoom.status(), 200);
-      await p.room.getByRole('textbox', {name: 'Текст сообщения'}).waitFor();
+      const composer = p.room.getByRole('textbox', {name: 'Текст сообщения'});
+      const date = await findItem(p, sample).locator('time').evaluate(node => {
+        const value = new Date(node.dateTime);
+        return [value.getFullYear(), String(value.getMonth() + 1).padStart(2, '0'),
+          String(value.getDate()).padStart(2, '0')].join('-');
+      });
+      await composer.fill('Черновик перед переходом к дате');
+      await p.room.getByRole('button', {name: 'Действия с чатом'}).click();
+      await p.page.getByRole('dialog').getByRole('button', {name: 'Поиск в чате', exact: true}).click();
+      await query.getByText('Перейти к дате', {exact: true}).click();
+      const selectedDay = query.getByLabel('День переписки');
+      await selectedDay.fill('2000-01-01');
+      await query.getByRole('button', {name: 'Открыть начало дня'}).click();
+      await query.getByText('За этот день сообщений нет.', {exact: true}).waitFor();
+      await selectedDay.fill(date);
+      await query.getByRole('button', {name: 'Открыть начало дня'}).click();
+      await query.waitFor({state: 'hidden'});
+      await p.room.locator('.chat-anchor').waitFor();
+      assert.equal(await composer.inputValue(), 'Черновик перед переходом к дате');
+      await composer.fill('');
       let ops = await msgMenu(p, sample);
       await ops.getByRole('button', {name: 'Редактировать', exact: true}).click();
       const changed = sample + ' · исправлено';

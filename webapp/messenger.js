@@ -66,9 +66,13 @@
     };
     return node;
   }
+  let fieldSerial = 0;
   function field(label, control) {
     const wrap = el('label', 'chat-field');
-    wrap.append(el('span', '', label), control);
+    const caption = el('span', '', label);
+    caption.id = 'chat-field-label-' + (++fieldSerial);
+    control.setAttribute('aria-labelledby', caption.id);
+    wrap.append(caption, control);
     return wrap;
   }
   function input(type, placeholder) {
@@ -431,7 +435,10 @@
       else target = listItems.find((r) => r.id === link.id) || (await api('/conversations/' + link.id));
       if (!valid()) return;
       if (link.kind) await refreshList();
-      await openRoom(target, link.message_id, link.kind === 'task' ? () => ctx.task(link.context_id) : null);
+      const returnAction = link.kind === 'task'
+        ? () => ctx.task(link.context_id)
+        : target.id === room?.id ? roomReturn : null;
+      await openRoom(target, link.message_id, returnAction);
     }
     async function createRoom(body) {
       const next = await api('/conversations', {method: 'POST', body});
@@ -689,6 +696,28 @@
         form.append(field('Текст сообщения', q), extra, submit);
         const results = el('div', 'chat-options');
         container.append(form, results);
+        if (onlyRoom) {
+          const calendar = el('details');
+          const day = input('date');
+          day.required = true;
+          calendar.append(el('summary', '', 'Перейти к дате'), field('День переписки', day));
+          calendar.append(button('Открыть начало дня', async () => {
+            if (!day.reportValidity()) return;
+            const start = new Date(day.value + 'T00:00:00');
+            const end = new Date(start);
+            end.setDate(end.getDate() + 1);
+            const params = new URLSearchParams({start: start.toISOString(), end: end.toISOString()});
+            const data = await api('/conversations/' + onlyRoom + '/day?' + params, {signal: scope});
+            if (scope.aborted || !valid()) return;
+            if (!data.message_id) {
+              msg.textContent = 'За этот день сообщений нет.';
+              return;
+            }
+            ctx.closeModal(true);
+            await resolveLink({id: onlyRoom, message_id: data.message_id});
+          }));
+          container.insertBefore(calendar, form);
+        }
         q.focus();
         let nextAuthor = 0;
         const moreAuthors = button('Ещё авторы', loadAuthors);

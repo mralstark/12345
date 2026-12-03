@@ -563,6 +563,22 @@ async def readable_rooms(session, actor, ids):
     return list(await session.scalars(select(scope.c.room_id).where(scope.c.room_id.in_(ids))))
 
 
+async def first_message_of_day(session, actor, conversation_id, start, end):
+    scope, visible = await search_scope(session, actor, conversation_id)
+    if start.tzinfo is None or end.tzinfo is None:
+        raise MessagingError(422, "Передайте границы дня с часовым поясом")
+    start, end = boundary(start, False), boundary(end, False)
+    if start >= end:
+        raise MessagingError(422, "Проверьте границы выбранного дня")
+    return await session.scalar(
+        select(Message.id)
+        .join(scope, visible)
+        .where(Message.deleted_at.is_(None), Message.created_at >= start, Message.created_at < end)
+        .order_by(Message.created_at, Message.seq)
+        .limit(1)
+    )
+
+
 async def search(
     session,
     actor,

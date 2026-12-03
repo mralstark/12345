@@ -1,5 +1,10 @@
 """Authors in search are derived from the caller's readable, non-deleted history."""
 
+from datetime import datetime
+
+from sqlalchemy import update
+
+from database.messaging_models import MessagingMessage
 from services import messaging
 from tests.conftest import login
 
@@ -47,3 +52,35 @@ async def test_authors_include_self_and_external_peer_and_follow_history_grants(
     assert (await client.get(authors)).json()["items"] == []
     assert (await client.post(grants, json={"ids": [room["id"]]})).json() == {"ids": []}
     assert (await client.get(authors, params={"conversation_id": room["id"]})).status_code in (403, 404)
+
+
+async def test_calendar_seeks_first_visible_message_between_local_midnights(client, session, world):
+    author, reader = world["leader_moscow"], world["coordinator"]
+    room = await messaging.create_room(session, author, "group", "Календарь", [reader.id])
+    cid = room["id"]
+    prior = await messaging.send(session, author, cid, "prior-membership", "До вступления")
+    await session.execute(update(MessagingMessage).where(MessagingMessage.id == prior["id"])
+                          .values(created_at=datetime(2026, 3, 28, 23)))
+    await messaging.membership(session, reader, cid, "accept")
+    times = [
+        "2026-03-28T22:59:59",  # Previous calendar day in Europe/Berlin.
+        "2026-03-28T23:00:00",  # Midnight at +01:00.
+        "2026-03-29T21:59:59.999999",
+        "2026-03-29T22:00:00",  # Next midnight at +02:00.
+    ]
+    mids = []
+    for i, stamp in enumerate(times):
+        message = await messaging.send(session, author, cid, f"day-{i}", f"Запись {i}")
+        mids.append(message["id"])
+        await session.execute(update(MessagingMessage).where(MessagingMessage.id == message["id"])
+                              .values(created_at=datetime.fromisoformat(stamp)))
+    await session.commit()
+    login(reader)
+    endpoint = f"/api/messenger/conversations/{cid}/day"
+    day = {"start": "2026-03-29T00:00:00+01:00", "end": "2026-03-30T00:00:00+02:00"}
+    assert (await client.get(endpoint, params=day)).json() == {"message_id": mids[1]}
+    empty = {"start": "2026-03-27T00:00:00+01:00", "end": "2026-03-28T00:00:00+01:00"}
+    assert (await client.get(endpoint, params=empty)).json() == {"message_id": None}
+    await messaging.membership(session, author, cid, "remove", user_id=reader.id)
+    await session.commit()
+    assert (await client.get(endpoint, params=day)).status_code == 404
