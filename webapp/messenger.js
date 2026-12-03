@@ -149,10 +149,18 @@
         if (file) selections.set(selectionKey(id), {file, kind, at: Date.now()});
         else selections.delete(selectionKey(id));
       },
+      ids() {
+        const ids = new Set(Object.keys(read().rooms).map(Number));
+        const prefix = owner + ':';
+        for (const key of selections.keys()) {
+          if (key.startsWith(prefix)) ids.add(Number(key.slice(prefix.length)));
+        }
+        return ids;
+      },
       reconcile(ids) {
         const data = read();
-        Object.keys(data.rooms).forEach((id) => {
-          if (!ids.has(Number(id))) {
+        this.ids().forEach((id) => {
+          if (!ids.has(id)) {
             delete data.rooms[id];
             selections.delete(selectionKey(id));
           }
@@ -176,7 +184,8 @@
       fingerprint = '',
       pull = 0,
       retryCount = 0,
-      roomReturn = null;
+      roomReturn = null,
+      searchRooms = null;
     root.className = 'chat-workspace';
     const list = el('section', 'chat-list');
     list.setAttribute('aria-label', 'Разговоры');
@@ -353,9 +362,33 @@
       if (!valid() || id !== pull) return;
       const items = [...(inbox.items || []), ...(archived.items || [])],
         mark = JSON.stringify(items);
+      const readable = new Set(items.filter(r => r.state === 'active' && !r.awaiting_acceptance).map(r => r.id));
+      const openId = room?.id;
+      let updated = openId && items.find(r => r.id === openId);
+      // A person may open a hidden conversation from a search result or an old bookmark.
+      if (openId && !updated) {
+        try {
+          updated = await api('/conversations/' + openId);
+          if (updated.state === 'active' && !updated.awaiting_acceptance) readable.add(openId);
+        } catch (e) {
+          if (e.status !== 404 && e.status !== 403) throw e;
+        }
+      }
+      const localIds = new Set([...draftStore.ids(), ...(searchRooms || [])]);
+      const unlisted = [...localIds].filter(cid => cid !== openId && !readable.has(cid));
+      for (let i = 0; i < unlisted.length; i += 50) {
+        const grants = await api('/conversations/check-access', {
+          method: 'POST', body: {ids: unlisted.slice(i, i + 50)}
+        });
+        for (const cid of grants.ids) readable.add(cid);
+      }
+      if (!valid() || id !== pull || openId !== room?.id) return;
+      if (searchRooms && [...searchRooms].some(cid => localIds.has(cid) && !readable.has(cid))) {
+        ctx.closeModal(true);
+        listStatus.textContent = 'Доступ к результату поиска изменился.';
+      }
       listItems = items;
-      draftStore.reconcile(new Set(items.map((r) => r.id)));
-      const updated = room && items.find((r) => r.id === room.id);
+      draftStore.reconcile(readable);
       if (room && !updated) revoked();
       else if (updated && active) {
         room = updated;
@@ -631,6 +664,11 @@
     }
     function search(onlyRoom) {
       sheet('Поиск по сообщениям', async (container, msg, scope) => {
+        const shownRooms = new Set();
+        searchRooms = shownRooms;
+        scope.addEventListener('abort', () => {
+          if (searchRooms === shownRooms) searchRooms = null;
+        }, {once: true});
         const q = input('search', 'Слово или фраза'),
           form = el('form', 'chat-form'),
           extra = el('details'),
@@ -652,20 +690,42 @@
         const results = el('div', 'chat-options');
         container.append(form, results);
         q.focus();
-        void api(onlyRoom ? '/conversations/' + onlyRoom + '/members' : '/contacts', {signal: scope})
-          .then((data) => {
+        let nextAuthor = 0;
+        const moreAuthors = button('Ещё авторы', loadAuthors);
+        moreAuthors.hidden = true;
+        author.parentElement.after(moreAuthors);
+        async function loadAuthors() {
+          const params = new URLSearchParams({after: String(nextAuthor)});
+          if (onlyRoom) params.set('conversation_id', onlyRoom);
+          moreAuthors.disabled = true;
+          try {
+            const data = await api('/search/authors?' + params, {signal: scope});
             if (scope.aborted) return;
-            for (const person of data.items || []) {
-              const op = el('option', '', person.name);
-              op.value = person.id;
-              author.append(op);
+            for (const person of data.items) {
+              const label = person.id === ctx.actor ? 'Я · ' + person.name : person.name;
+              const option = el('option', '', label);
+              option.value = person.id;
+              author.append(option);
             }
-          })
-          .catch(() => {});
+            nextAuthor = data.next_after;
+            moreAuthors.hidden = nextAuthor === null;
+            moreAuthors.textContent = 'Ещё авторы';
+          } catch (error) {
+            if (scope.aborted) return;
+            moreAuthors.hidden = false;
+            moreAuthors.textContent = 'Повторить загрузку авторов';
+            msg.textContent = error.message;
+          } finally {
+            moreAuthors.disabled = false;
+          }
+        }
+        extra.addEventListener('toggle', () => {
+          if (extra.open && nextAuthor === 0 && !moreAuthors.disabled) void loadAuthors();
+        });
         let token = 0,
-          cursor = null;
+          cursor = null,
+          lastQuery = '';
         async function run(more) {
-          const current = ++token;
           if (!q.value.trim() && !since.value && !until.value && !file.checked && !author.value) {
             msg.textContent = 'Введите текст или выберите фильтр.';
             return;
@@ -674,10 +734,7 @@
             msg.textContent = 'Проверьте диапазон дат.';
             return;
           }
-          if (!more) {
-            cursor = null;
-            results.replaceChildren();
-          }
+          const current = ++token;
           const params = new URLSearchParams();
           const end = until.value ? new Date(until.value + 'T23:59:59.999') : null,
             start = since.value ? new Date(since.value + 'T00:00:00') : null;
@@ -687,10 +744,17 @@
             to_date: end?.toISOString(),
             author_id: author.value,
             conversation_id: onlyRoom,
-            has_file: file.checked ? 'true' : '',
-            before: cursor
+            has_file: file.checked ? 'true' : ''
           }))
             if (value) params.set(key, value);
+          const query = params.toString();
+          if (more && query === lastQuery && cursor) params.set('before', cursor);
+          else {
+            cursor = null;
+            results.replaceChildren();
+            shownRooms.clear();
+          }
+          lastQuery = query;
           submit.disabled = true;
           msg.textContent = 'Ищем…';
           try {
@@ -699,6 +763,7 @@
             results.querySelector('[data-next]')?.remove();
             msg.textContent = '';
             for (const m of data.items || []) {
+              shownRooms.add(m.conversation_id);
               const entry = button(
                 '',
                 async () => {

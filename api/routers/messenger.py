@@ -412,6 +412,24 @@ async def events(
         return await msg.events(session, current, cid, after=after, limit=limit)
 
 
+class RoomGrants(Input):
+    ids: Annotated[list[Positive], Field(min_length=1, max_length=50)]
+
+
+@router.post("/conversations/check-access")
+async def check_room_grants(body: RoomGrants, actor: Actor, session: Db):
+    return {"ids": await msg.readable_rooms(session, actor, body.ids)}
+
+
+@router.get("/search/authors")
+async def search_authors(
+    actor: Actor, session: Db, conversation_id: Positive | None = None,
+    after: Cursor = 0, limit: PageLimit = 50,
+):
+    limit_action(actor, "search-authors", 40)
+    return await msg.search_authors(session, actor, conversation_id, after, limit)
+
+
 @router.get("/search")
 async def search(
     actor: Actor,

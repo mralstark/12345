@@ -229,12 +229,22 @@ async function main() {
     });
     await check('M06/M11 · Поиск, переход, правка и удаление', async () => {
       await p.room.getByRole('button', {name: 'Действия с чатом'}).click();
-      await p.page.getByRole('dialog').getByRole('button', {name: 'Поиск в чате', exact: true}).click();
+      await p.page.getByRole('dialog').getByRole('button', {name: 'Убрать из моего списка'}).click();
+      await p.page.getByRole('dialog').getByRole('button', {name: 'Убрать', exact: true}).click();
+      await p.page.locator('.chat-room').waitFor({state: 'hidden'});
+      await p.page.getByRole('button', {name: 'Поиск по сообщениям', exact: true}).click();
       const query = p.page.getByRole('dialog');
+      await query.getByText('Фильтры', {exact: true}).click();
+      await query.getByLabel('Автор', {exact: true}).selectOption(String(p.me.id));
       await query.getByRole('searchbox').fill(sample);
       await query.getByRole('button', {name: 'Найти', exact: true}).click();
       await query.locator('.chat-option').filter({hasText: sample}).first().click();
       await p.room.locator('.chat-anchor').waitFor();
+      const currentRoom = await p.page.waitForResponse(r =>
+        new URL(r.url()).pathname === '/api/messenger/conversations/' + cid && r.request().method() === 'GET'
+      );
+      assert.equal(currentRoom.status(), 200);
+      await p.room.getByRole('textbox', {name: 'Текст сообщения'}).waitFor();
       let ops = await msgMenu(p, sample);
       await ops.getByRole('button', {name: 'Редактировать', exact: true}).click();
       const changed = sample + ' · исправлено';

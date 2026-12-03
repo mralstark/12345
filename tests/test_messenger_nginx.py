@@ -1,11 +1,13 @@
 """Optional real reverse proxy acceptance: opt in with MESSENGER_TEST_NGINX pointing to nginx."""
 
 import asyncio
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import os
 from pathlib import Path
 import socket
+import ssl
 import subprocess
 from time import monotonic
 
@@ -13,9 +15,14 @@ import httpx
 import pytest
 import pytest_asyncio
 import uvicorn
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.x509.oid import NameOID
 
 from api.main import app
 from database.db import check_database_encryption
+from deploy.release_bundle import verify_http
 from tests.test_auth import build_init_data
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -36,6 +43,29 @@ def listener():
     return sock
 
 
+def create_test_certificate(directory):
+    """Create a short-lived certificate trusted only by this synthetic client."""
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "localhost")])
+    now = datetime.now(timezone.utc)
+    cert = (
+        x509.CertificateBuilder().subject_name(name).issuer_name(name)
+        .public_key(key.public_key()).serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(minutes=5)).not_valid_after(now + timedelta(hours=1))
+        .add_extension(x509.SubjectAlternativeName([x509.DNSName("localhost")]), critical=False)
+        .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+        .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False)
+        .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(key.public_key()), critical=False)
+        .sign(key, hashes.SHA256())
+    )
+    cert_path = directory / "cert.pem"
+    cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    (directory / "key.pem").write_bytes(
+        key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+    )
+    return ssl.create_default_context(cafile=str(cert_path))
+
+
 async def test_real_nginx_upload_long_poll_and_grant_revocation(encryption_header, world, tmp_path):
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     version = subprocess.run(
@@ -44,6 +74,7 @@ async def test_real_nginx_upload_long_poll_and_grant_revocation(encryption_heade
     version = (version.stderr + version.stdout).decode().strip()
     for folder in ("logs", "temp", "conf"):
         (tmp_path / folder).mkdir()
+    trust = create_test_certificate(tmp_path / "conf")
     with listener() as api, listener() as proxy:
         backend = api.getsockname()[1]
         port = proxy.getsockname()[1]
@@ -52,7 +83,8 @@ async def test_real_nginx_upload_long_poll_and_grant_revocation(encryption_heade
         # Production directives are tested intact. Substitute the host, loopback listener,
         # upstream and log location for this isolated, unprivileged process.
         host = (
-            template.replace("listen 80;", "listen 127.0.0.1:" + str(port) + ";")
+            template.replace("listen 80;", f"listen 127.0.0.1:{port} ssl;\n"
+                             "ssl_certificate cert.pem; ssl_certificate_key key.pem;")
             .replace("listen [::]:80;", "")
             .replace("__DOMAIN__", "localhost")
             .replace("__PORT__", str(backend))
@@ -86,7 +118,7 @@ async def test_real_nginx_upload_long_poll_and_grant_revocation(encryption_heade
         result = {"nginx": version, "vhost_sha256": hashlib.sha256(template.encode()).hexdigest()}
         try:
             async with httpx.AsyncClient(
-                base_url=f"http://127.0.0.1:{port}", timeout=10, trust_env=False
+                base_url=f"https://localhost:{port}", verify=trust, timeout=10, trust_env=False
             ) as c:
                 deadline = monotonic() + 8
                 while True:
@@ -99,6 +131,13 @@ async def test_real_nginx_upload_long_poll_and_grant_revocation(encryption_heade
                     assert monotonic() < deadline, "Local API/proxy did not become ready"
                     await asyncio.sleep(0.2)
                 result["ready"] = resp.status_code
+                backend_version = (await asyncio.to_thread(verify_http, "localhost", backend))["version"]
+                await asyncio.to_thread(verify_http, "localhost", port, 1, backend_version, tls_context=trust)
+                with pytest.raises(RuntimeError, match="certificate"):
+                    await asyncio.to_thread(verify_http, "mismatched.invalid", port, 1, tls_context=trust)
+                with pytest.raises(RuntimeError, match="Unexpected client release"):
+                    await asyncio.to_thread(verify_http, "localhost", port, 1, "stale", tls_context=trust)
+                result.update(tls_hostname_verified=True, wrong_hostname_rejected=True, stale_tls_release_rejected=True)
                 assert (await c.get("/api/messenger/conversations")).status_code == 401
                 assert "microphone=(self)" in (await c.get("/")).headers["permissions-policy"]
 

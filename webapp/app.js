@@ -16,7 +16,7 @@ import {
 } from "./ui/format.js";
 import {
   PAGE_DURATION, animateSurface, cabinetSections, displayedScreenKey, finishPageTransition,
-  motionPreference, on, pageTransition, pendingSectionAction, rememberSectionAction,
+  loadScreenModule, motionPreference, on, pageTransition, pendingSectionAction, rememberSectionAction,
   requestNavigation, screenKey, screenScopeKey, setView, showPageLoading, startRender,
   stopMotion,
   viewGen
@@ -68,7 +68,7 @@ import {
 // Load infrequent screens only on entry; a slow import cannot reopen a screen the user left.
 function deferredScreen(load, name) {
   return async (generation, ...args) => {
-    const feature = await load();
+    const feature = await loadScreenModule(load);
     if (generation === viewGen) return feature[name](generation, ...args);
   };
 }

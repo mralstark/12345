@@ -36,6 +36,15 @@ let viewGen = 0;
 // обработчики на узлы чужого, уже показанного экрана.
 const STALE_RENDER = { stale: true };
 
+// A retired release can no longer serve a lazily imported screen.
+async function loadScreenModule(load) {
+  try { return await load(); }
+  catch (error) {
+    void window.CabinetStartup?.assetFailed?.();
+    throw error;
+  }
+}
+
 const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)');
 const elementMotions = new WeakMap();
 const liveMotions = new Set();
@@ -436,7 +445,7 @@ function on(selector, event, handler, root) {
 
 export {
   PAGE_DURATION, STALE_RENDER, animateSurface, associateFieldLabels, cabinetSections,
-  displayedScreenKey, finishPageTransition, motionPreference, on, pageTransition,
+  displayedScreenKey, finishPageTransition, loadScreenModule, motionPreference, on, pageTransition,
   pendingSectionAction, pendingViewInert, registerFeedCleanup, rememberSectionAction,
   requestNavigation, screenKey, screenPreviews, screenScopeKey, setView, showPageLoading,
   startRender, stopMotion,

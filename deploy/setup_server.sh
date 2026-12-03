@@ -218,14 +218,19 @@ HINT
         exit 1
     fi
 else
-    echo "    сертификат для $DOMAIN уже есть"
+    # A previous installation can leave a valid certificate on disk while the
+    # freshly rendered Nginx site only listens on port 80. Reuse its lineage.
+    if ! openssl x509 -in "/etc/letsencrypt/live/$DOMAIN/cert.pem" -noout -checkend 0 >/dev/null; then
+        certbot renew --cert-name "$DOMAIN" --non-interactive
+    fi
+    certbot install --nginx --cert-name "$DOMAIN" --non-interactive --redirect
 fi
 systemctl enable --now certbot.timer 2>/dev/null || true
 
 echo "==> Проверка кабинета и запуск бота"
 APP_DIR="$APP_DIR" BRATSTVO_DEFER_START=1 bash "$APP_DIR/deploy/sync_units.sh"
 systemctl start bratstvo-api.socket bratstvo-api
-python3 "$APP_DIR/deploy/release_bundle.py" probe "$DOMAIN" "$PORT"
+python3 "$APP_DIR/deploy/release_bundle.py" probe "$DOMAIN" "$PORT" --tls-port 443
 systemctl start bratstvo-bot
 systemctl is-active --quiet bratstvo-api
 systemctl is-active --quiet bratstvo-bot

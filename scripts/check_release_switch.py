@@ -10,9 +10,10 @@ import sqlite3
 import subprocess
 import tempfile
 import time
+from unittest.mock import patch
 import venv
 
-from deploy.release_bundle import RUNTIME, restore, switch, verify_http
+from deploy.release_bundle import RUNTIME, check_active, move, restore, switch, verify_http
 
 SERVER = """from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 import json,sys,sysconfig
@@ -112,6 +113,12 @@ def rehearse(root):
     with closing(sqlite3.connect(app / "records.sqlite")) as db, db:
         db.execute("INSERT INTO edits(label) VALUES ('accepted after switch')")
     switch(app, set_c)
+    try:
+        check_active(app, set_b)
+    except RuntimeError as err:
+        assert "not the active bundle" in str(err)
+    else:
+        raise AssertionError("Outdated bundle accepted for rollback")
     (app / "reject").touch()
     try:
         with serve(app, root) as port:
@@ -128,6 +135,25 @@ def rehearse(root):
     with serve(app, root) as port:
         version = verify_http("localhost", port, 1)["version"]
         assert version == "B"
+    # B was successful and has acknowledged a write. Exercise a later explicit
+    # rollback as well as C's automatic rollback during a failed installation.
+    check_active(app, set_b)
+
+    def interrupt_after_detaching(source, target):
+        move(source, target)
+        if source == app / ".venv":
+            raise InterruptedError("synthetic interruption")
+
+    with patch("deploy.release_bundle.move", side_effect=interrupt_after_detaching):
+        try:
+            restore(app, set_b)
+        except InterruptedError:
+            assert not (app / ".venv").exists()
+        else:
+            raise AssertionError("Rehearsal did not interrupt the rollback")
+    restore(app, set_b)
+    with serve(app, root) as port:
+        assert verify_http("localhost", port, 1, expected_version="A")["version"] == "A"
     assert (app / ".env").read_text() == "synthetic configuration"
     with closing(sqlite3.connect(app / "records.sqlite")) as db, db:
         assert [x[0] for x in db.execute("SELECT label FROM edits ORDER BY id")] == [
@@ -140,6 +166,9 @@ def rehearse(root):
         "candidate_rejected": True,
         "restored_reader_ready": True,
         "restored_version": version,
+        "rollback_of_active_release": "A",
+        "outdated_bundle_rejected": True,
+        "interrupted_rollback_resumed": True,
         "writes_preserved": 2,
         "double_restore_safe": True,
         "config_preserved": True,

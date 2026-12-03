@@ -525,6 +525,44 @@ def boundary(value, end):
     return datetime.combine(value, time.max if end else time.min)
 
 
+async def search_scope(session, actor, conversation_id):
+    await identity(session, actor)
+    allowed = available_memberships(actor.id)
+    if conversation_id is not None:
+        await access(session, actor, conversation_id)
+        allowed = allowed.where(Conversation.id == conversation_id)
+    # A direct request in a pending state never exposes any messages.
+    pending = select(Membership.conversation_id).where(Membership.state != "active")
+    allowed = allowed.where(or_(Conversation.kind != "direct", ~Conversation.id.in_(pending)))
+    scope = allowed.with_only_columns(
+        Conversation.id.label("room_id"), Membership.since_seq
+    ).subquery()
+    visible = and_(Message.conversation_id == scope.c.room_id, Message.seq >= scope.c.since_seq)
+    return scope, visible
+
+
+async def search_authors(session, actor, conversation_id=None, after=0, limit=50):
+    scope, visible = await search_scope(session, actor, conversation_id)
+    written = select(Message.author_id).join(scope, visible).where(Message.deleted_at.is_(None))
+    size = page_size(limit)
+    rows = (await session.execute(
+        select(User.id, User.full_name)
+        .where(User.id > after, User.id.in_(written))
+        .order_by(User.id)
+        .limit(size + 1)
+    )).all()
+    return {
+        "items": [{"id": uid, "name": name} for uid, name in rows[:size]],
+        "next_after": rows[size - 1].id if len(rows) > size else None,
+    }
+
+
+async def readable_rooms(session, actor, ids):
+    """Revalidate only rooms already referenced by this client's private state."""
+    scope, _ = await search_scope(session, actor, None)
+    return list(await session.scalars(select(scope.c.room_id).where(scope.c.room_id.in_(ids))))
+
+
 async def search(
     session,
     actor,
@@ -537,21 +575,10 @@ async def search(
     before=None,
     limit=30,
 ):
-    await identity(session, actor)
+    scope, visible = await search_scope(session, actor, conversation_id)
     needle = (q or "").strip().casefold()
     if len(needle) > 200:
         raise MessagingError(422, "Слишком длинный запрос")
-    allowed = available_memberships(actor.id)
-    if conversation_id is not None:
-        await access(session, actor, conversation_id)
-        allowed = allowed.where(Conversation.id == conversation_id)
-    # A direct request in a pending state never exposes any messages.
-    pending = select(Membership.conversation_id).where(Membership.state != "active")
-    allowed = allowed.where(or_(Conversation.kind != "direct", ~Conversation.id.in_(pending)))
-    scope = allowed.with_only_columns(
-        Conversation.id.label("room_id"), Membership.since_seq
-    ).subquery()
-    visible = and_(Message.conversation_id == scope.c.room_id, Message.seq >= scope.c.since_seq)
     query = (
         select(Message.id, Message.body).join(scope, visible).where(Message.deleted_at.is_(None))
     )

@@ -1,8 +1,8 @@
 {
-  "revision": "942de9ec0354fb8fd5716123a2ef350280b622da",
-  "workingTreeModified": true,
-  "startedAt": "2026-12-03T19:50:42.678Z",
-  "environment": "win32",
+  "revision": "be03b53a62e73cf5d4c00d8103e2d91c1d3029ed",
+  "workingTreeModified": false,
+  "startedAt": "2026-12-03T19:58:09.776Z",
+  "environment": "linux",
   "checks": [
     "M01 · Личный чат и принятие запроса",
     "M05/M08 · Два браузерных сеанса и получение сообщения",
@@ -18,18 +18,18 @@
   ],
   "warnings": [],
   "timings": {
-    "participant_first_open_ms": 658,
-    "leader_first_open_ms": 1117,
+    "participant_first_open_ms": 529,
+    "leader_first_open_ms": 491,
     "visibility": [
       "visible",
       "visible"
     ],
     "local_echo_ms": 3,
-    "ack_ms": 78,
-    "second_client_ms": 399
+    "ack_ms": 93,
+    "second_client_ms": 876
   },
-  "browser": "158.0.4370.45",
-  "release": "11262350259376864022",
+  "browser": "151.0.7922.34",
+  "release": "11871952453799912332",
   "microphone": {
     "secure": true,
     "permission": "granted",
@@ -39,7 +39,11 @@
       "audio/mp4"
     ],
     "serverFormats": [
-      "audio/wav"
+      "audio/wav",
+      "audio/webm",
+      "audio/ogg",
+      "audio/mp4",
+      "audio/mpeg"
     ]
   },
   "geometry": {
@@ -59,11 +63,11 @@
         "height": 91.25
       },
       "transcript": {
-        "top": 262.25,
+        "top": 292.84375,
         "bottom": 640.40625,
         "left": 12,
         "right": 308,
-        "height": 378.15625
+        "height": 347.5625
       },
       "list": {
         "top": 0,
@@ -98,11 +102,11 @@
         "height": 71.03125
       },
       "transcript": {
-        "top": 221.03125,
+        "top": 251.625,
         "bottom": 688.40625,
         "left": 16,
         "right": 374,
-        "height": 467.375
+        "height": 436.78125
       },
       "list": {
         "top": 0,
@@ -137,11 +141,11 @@
         "height": 63.640625
       },
       "transcript": {
-        "top": 192.640625,
+        "top": 223.234375,
         "bottom": 776.40625,
         "left": 575.265625,
         "right": 1242,
-        "height": 583.765625
+        "height": 553.171875
       },
       "list": {
         "top": 252.171875,

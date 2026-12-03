@@ -1,12 +1,13 @@
 """Reversible switch of the exact application paths served by systemd."""
 
 import argparse
+from contextlib import closing
+import http.client
 import json
 import os
 from pathlib import Path
+import ssl
 import time
-import urllib.error
-import urllib.request
 
 
 RUNTIME = (
@@ -115,31 +116,37 @@ def restore(app, bundle):
     record(path, {"phase": "restored", "original": entries})
 
 
-class LocalOnly(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
+def check_active(app, bundle):
+    """A later successful release must never be replaced by an older bundle's rollback."""
+    state = json.loads((bundle / "switch-journal.json").read_text(encoding="utf-8"))
+    if state["phase"] != "switched" or not (app / ".venv").samefile(bundle / "env"):
+        raise RuntimeError("The selected release is not the active bundle")
 
 
-def verify_http(host, port, attempts=8, expected_version=None):
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), LocalOnly())
-
+def verify_http(host, port, attempts=8, expected_version=None, *, tls_context=None):
+    """Connect only to loopback. HTTPS uses the real cabinet hostname for SNI and verification."""
     def get(path):
-        req = urllib.request.Request(f"http://127.0.0.1:{port}" + path, headers={"Host": host})
-        try:
-            with opener.open(req, timeout=4) as response:
+        with closing(http.client.HTTPConnection("127.0.0.1", port, timeout=4)) as conn:
+            if tls_context is not None:
+                conn.connect()
+                conn.sock = tls_context.wrap_socket(conn.sock, server_hostname=host)
+            conn.request("GET", path, headers={"Host": host})
+            with conn.getresponse() as response:
+                if response.status != 200:
+                    return response.status, {}
                 body = response.read(32769)
                 if len(body) > 32768:
                     raise ValueError("Unexpected readiness response size")
                 return response.status, json.loads(body)
-        except urllib.error.HTTPError as error:
-            return error.code, {}
 
     for attempt in range(attempts):
         try:
             status, ready = get("/readyz")
             if status == 200 and ready.get("status") == "ok":
                 break
-        except (ValueError, OSError):
+        except ssl.SSLCertVerificationError as error:
+            raise RuntimeError("HTTPS certificate did not validate for the cabinet domain") from error
+        except (ValueError, OSError, http.client.HTTPException):
             pass
         if attempt + 1 == attempts:
             raise RuntimeError("Readiness gate failed")
@@ -157,7 +164,7 @@ def verify_http(host, port, attempts=8, expected_version=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
-    for command in ("switch", "restore"):
+    for command in ("switch", "restore", "check-active"):
         p = sub.add_parser(command)
         p.add_argument("app", type=Path)
         p.add_argument("bundle", type=Path)
@@ -165,13 +172,20 @@ if __name__ == "__main__":
     p.add_argument("host")
     p.add_argument("port", type=int)
     p.add_argument("--version")
+    p.add_argument("--tls-port", type=int, help="also verify the Nginx HTTPS virtual host on loopback")
     sub.add_parser("paths")
     args = parser.parse_args()
     if args.action == "paths":
         print("\n".join(RUNTIME))
     elif args.action == "probe":
-        print(json.dumps(verify_http(args.host, args.port, expected_version=args.version)))
+        result = verify_http(args.host, args.port, expected_version=args.version)
+        if args.tls_port:
+            result = verify_http(
+                args.host, args.tls_port, expected_version=result["version"],
+                tls_context=ssl.create_default_context(),
+            )
+        print(json.dumps(result))
     else:
-        {"switch": switch, "restore": restore}[args.action](
+        {"switch": switch, "restore": restore, "check-active": check_active}[args.action](
             args.app.resolve(), args.bundle.resolve()
         )

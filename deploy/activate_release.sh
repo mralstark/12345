@@ -99,14 +99,20 @@ restore() {
     set -e
     pause_timers
     systemctl stop bratstvo-api.socket bratstvo-api bratstvo-bot
-    if [[ -f "$bundle/migrations-started" ]] && ! run_app -m scripts.check_rollback_compatibility "$bundle/previous-code.tar.gz"; then
-        if run_app -m scripts.check_rollback_compatibility --pre-messaging "$bundle/previous-code.tar.gz"; then
-            run_app -m scripts.migrate_messaging --rollback-inventory
-            run_app -m scripts.check_rollback_compatibility "$bundle/previous-code.tar.gz"
-        else
-            echo "Previous reader incompatible. Writers stopped; keep data. Recovery bundle $bundle" >&2
-            exit 3
+    if [[ -f "$bundle/migrations-started" && ! -f "$bundle/previous-reader-approved" ]]; then
+        if ! run_app -m scripts.check_rollback_compatibility "$bundle/previous-code.tar.gz"; then
+            if run_app -m scripts.check_rollback_compatibility --pre-messaging "$bundle/previous-code.tar.gz"; then
+                run_app -m scripts.migrate_messaging --rollback-inventory
+                run_app -m scripts.check_rollback_compatibility "$bundle/previous-code.tar.gz"
+            else
+                echo "Previous reader incompatible. Writers stopped; keep data. Recovery bundle $bundle" >&2
+                exit 3
+            fi
         fi
+        # A power loss during filesystem restoration can leave neither Python
+        # environment runnable. Persist this successful gate while writers are stopped.
+        touch "$bundle/previous-reader-approved"
+        sync "$bundle/previous-reader-approved" "$bundle"
     fi
     python3 "$bundle/release_bundle.py" restore "$app" "$bundle"
     cp -p "$bundle/previous.nginx" "$cert_site"
@@ -115,7 +121,7 @@ restore() {
     systemctl reload nginx
     restore_units
     systemctl start bratstvo-api.socket bratstvo-api
-    probe --version "$previous_version" > "$bundle/restored-client.json"
+    probe --version "$previous_version" --tls-port 443 > "$bundle/restored-client.json"
     systemctl start bratstvo-bot
     systemctl is-active --quiet bratstvo-api
     systemctl is-active --quiet bratstvo-bot
@@ -155,8 +161,22 @@ restore_units() {
     printf '#!/usr/bin/env bash\nset -euo pipefail\n'
     declare -p app bundle releases cert_site stamp units timers previous_version
     declare -f run_app probe pause_timers resume_timers restore_units restore
-    printf '%s\n' 'exec 9>/run/lock/bratstvo-deploy.lock' 'flock -n 9' \
-        '[[ "$(readlink "$releases/incomplete")" == "$bundle" ]]' 'restore 0'
+    cat <<'RECOVERY'
+exec 9>/run/lock/bratstvo-deploy.lock
+flock -n 9
+if [[ $# -eq 1 && $1 == --rollback-active ]]; then
+    [[ ! -e "$releases/incomplete" && ! -L "$releases/incomplete" && -f "$bundle/client-version.json" ]] || {
+        echo 'A release is incomplete or this candidate never became active.' >&2; exit 1;
+    }
+    python3 "$bundle/release_bundle.py" check-active "$app" "$bundle"
+    ln -s "$bundle" "$releases/incomplete"
+elif [[ $# -ne 0 ]]; then
+    echo 'Use no arguments for an interrupted switch, or --rollback-active for the current release.' >&2
+    exit 2
+fi
+[[ "$(readlink "$releases/incomplete")" == "$bundle" ]]
+restore 0
+RECOVERY
 } > "$bundle/recover.sh"
 chmod 0700 "$bundle/recover.sh"
 ln -s "$bundle" "$releases/incomplete"
@@ -170,7 +190,7 @@ APP_DIR="$app" BRATSTVO_DEFER_START=1 bash "$app/deploy/sync_units.sh"
 touch "$bundle/migrations-started"
 run_app -m scripts.release_migrations
 systemctl start bratstvo-api.socket bratstvo-api
-probe --version "$candidate_version" > "$bundle/client-version.json"
+probe --version "$candidate_version" --tls-port 443 > "$bundle/client-version.json"
 systemctl start bratstvo-bot
 systemctl is-active --quiet bratstvo-api
 systemctl is-active --quiet bratstvo-bot

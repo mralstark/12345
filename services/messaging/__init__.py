@@ -21,8 +21,10 @@ from services.messaging.messages import (
     events,
     history,
     read,
+    readable_rooms,
     report,
     search,
+    search_authors,
     send,
 )
 
@@ -50,7 +52,9 @@ __all__ = [
     "events",
     "history",
     "read",
+    "readable_rooms",
     "report",
     "search",
+    "search_authors",
     "send",
 ]

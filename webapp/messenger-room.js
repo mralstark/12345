@@ -43,11 +43,13 @@
     let draft = ctx.drafts.get(room.id),
       alive = true,
       loadingToken = 0,
+      manualLoads = 0,
       syncBusy = false,
       ackBusy = false,
       sendBusy = false;
     let messages = [],
       older = null,
+      later = null,
       cursor = room.cursor || 0,
       read = room.read_cursor || 0,
       received = 0;
@@ -74,7 +76,8 @@
       wrap = el('div', 'chat-room');
     const stream = el('div', 'chat-transcript'),
       lines = el('ol', 'chat-lines'),
-      olderBtn = button('Раньше', () => previous(), {className: 'chat-page'});
+      olderBtn = button('Раньше', () => pageHistory('before'), {className: 'chat-page'}),
+      laterBtn = button('Позже', () => pageHistory('after'), {className: 'chat-page'});
     const newer = button('К новым сообщениям', () => latest(), {className: 'chat-new', icon: 'down'});
     const composer = el('form', 'chat-composer'),
       invitation = el('div', 'chat-invitation'),
@@ -95,8 +98,8 @@
     lines.setAttribute('aria-live', 'off');
     const pendingLine = el('div', 'chat-message chat-message--own chat-pending');
     pendingLine.hidden = true;
-    stream.append(olderBtn, lines, pendingLine);
-    olderBtn.hidden = true;
+    stream.append(olderBtn, lines, laterBtn, pendingLine);
+    olderBtn.hidden = laterBtn.hidden = true;
     newer.hidden = true;
     text.rows = 1;
     text.placeholder = 'Сообщение';
@@ -322,6 +325,7 @@
         offset = first ? first.getBoundingClientRect().top - stream.getBoundingClientRect().top : 0;
       const focused = document.activeElement?.closest('[data-id]')?.dataset.id;
       olderBtn.hidden = !older;
+      laterBtn.hidden = !later;
       if (sig !== historyKey) {
         historyKey = sig;
         lines.replaceChildren();
@@ -419,14 +423,17 @@
     }
     async function load(around = null, quiet = false) {
       if (!valid() || room.state === 'pending' || room.awaiting_acceptance) return;
-      const version = ++loadingToken,
+      const version = quiet ? loadingToken : ++loadingToken,
         stick = !historyMode && nearBottom();
+      if (!quiet) manualLoads++;
       if (!quiet) notices.textContent = 'Загружаем переписку…';
       try {
         const data = await req('/messages?limit=40' + (around ? '&around=' + Number(around) : ''));
         if (!valid() || version !== loadingToken) return;
         messages = data.items || [];
         older = data.next_before;
+        const last = messages.at(-1)?.seq;
+        later = around && last && last < room.latest_seq ? last : null;
         historyMode = Boolean(around);
         anchorId = around;
         initialized = true;
@@ -434,30 +441,64 @@
         if (!historyMode) freshCount = 0;
         renderLines({stick: !around && (stick || !quiet), focusId: quiet ? null : around});
       } catch (e) {
+        if (quiet) throw e;
         if (valid() && version === loadingToken) failure(e);
+      } finally {
+        if (!quiet) manualLoads--;
       }
     }
-    async function previous() {
-      if (!older) return;
-      const token = ++loadingToken,
-        data = await req('/messages?limit=40&before=' + Number(older));
-      if (!valid() || token !== loadingToken) return;
-      const combined = new Map([...data.items, ...messages].map((m) => [m.id, m]));
-      messages = [...combined.values()].slice(0, cap);
-      older = data.next_before;
-      historyMode = true;
-      anchorId = messages[0]?.id;
-      renderLines();
+    async function pageHistory(direction) {
+      const backwards = direction === 'before';
+      const boundary = backwards ? older : later;
+      if (!boundary) return;
+      const token = ++loadingToken;
+      manualLoads++;
+      try {
+        const data = await req('/messages?limit=40&' + direction + '=' + Number(boundary));
+        if (!valid() || token !== loadingToken) return;
+        const ordered = backwards ? [...data.items, ...messages] : [...messages, ...data.items];
+        const combined = [...new Map(ordered.map(m => [m.id, m])).values()];
+        const clipped = combined.length > cap;
+        messages = backwards ? combined.slice(0, cap) : combined.slice(-cap);
+        if (backwards) {
+          older = data.next_before;
+          if (clipped) later = messages.at(-1).seq;
+        } else {
+          later = data.next_after;
+          if (clipped) older = messages[0].seq;
+        }
+        historyMode = backwards || Boolean(later);
+        anchorId = visibleAnchor()?.dataset.id;
+        const focusedButton = document.activeElement;
+        renderLines();
+        if ((focusedButton === olderBtn || focusedButton === laterBtn) && focusedButton.hidden) {
+          stream.focus({preventScroll: true});
+        }
+      } catch (error) {
+        if (valid() && token === loadingToken) failure(error);
+      } finally {
+        manualLoads--;
+      }
     }
     async function latest() {
       historyMode = false;
       await load();
     }
     async function repeatVisible() {
-      const old = visibleAnchor()?.dataset.id;
-      if (historyMode || !nearBottom()) {
-        await load(Number(old) || anchorId || messages[0]?.id || null, true);
-      } else await load(null, true);
+      if (!messages.length || (!historyMode && nearBottom())) {
+        await load(messages.length ? null : anchorId, true);
+        return;
+      }
+      // Refresh exactly the retained slice. Re-centering around the top visible
+      // row on each receipt discarded pages the reader had just requested.
+      const token = loadingToken;
+      const data = await req('/messages?limit=' + messages.length + '&after=' + (messages[0].seq - 1));
+      if (!valid() || token !== loadingToken || manualLoads) return;
+      messages = data.items;
+      older = data.next_before;
+      later = data.next_after;
+      historyMode = historyMode || Boolean(later);
+      renderLines();
     }
     async function sync() {
       if (!valid() || syncBusy || document.hidden || room.state === 'pending' || room.awaiting_acceptance)
@@ -480,6 +521,8 @@
         if (!valid()) return;
         const haveChanges = events.reset || events.events?.length;
         if (haveChanges || deferSync) {
+          if (manualLoads) return true;
+          const foregroundToken = loadingToken;
           const atEnd = nearBottom() && !historyMode;
           if (events.reset) {
             messages = [];
@@ -490,9 +533,12 @@
           const additions = (events.events || []).filter(
             (e) => e.kind === 'message' || e.kind === 'message.created'
           ).length;
-          if (!atEnd) freshCount += additions;
           await repeatVisible();
-          if (!valid()) return;
+          if (!valid() || foregroundToken !== loadingToken) return true;
+          if (!atEnd && additions) {
+            freshCount += additions;
+            renderLines();
+          }
           deferSync = false;
           notices.textContent = '';
         }

@@ -17,17 +17,21 @@
     cancellation.signal.addEventListener('abort', () => reject(new Error('timeout')), {once:true});
   });
 
-  const release = document.documentElement.dataset.cabinetRelease;
-  let checking = false;
+  let versionRequest;
   let offered = '';
-  async function checkRelease() {
-    if (!release || document.hidden || checking) return;
-    checking = true;
+  async function checkRelease(afterAssetFailure = false) {
+    if (!version || document.hidden) return;
     try {
-      const response = await fetch('/webapp-version', {cache:'no-store'});
-      if (!response.ok) return;
-      const next = String((await response.json()).version);
-      if (!next || next === release || next === offered) return;
+      if (!versionRequest) {
+        versionRequest = fetch('/webapp-version', {cache:'no-store'})
+          .then(response => response.ok ? response.json() : null)
+          .then(data => data?.version == null ? '' : String(data.version))
+          .finally(() => { versionRequest = null; });
+      }
+      const next = await versionRequest;
+      if (!next || next === version || document.hidden) return;
+      const previous = document.querySelector('.release-notice');
+      if (next === offered && (!afterAssetFailure || previous)) return;
       offered = next;
       const notice = document.createElement('aside');
       notice.className = 'release-notice';
@@ -45,14 +49,14 @@
       const later = document.createElement('button');
       later.type = 'button'; later.textContent = 'Позже';
       later.onclick = () => notice.remove();
-      document.querySelector('.release-notice')?.remove();
+      previous?.remove();
       notice.append(message, update, later);
       document.body.append(notice);
     } catch { /* Offline sessions can keep working on the currently loaded release. */ }
-    finally { checking = false; }
   }
-  window.addEventListener('pageshow', checkRelease);
-  document.addEventListener('visibilitychange', checkRelease);
+  startup.assetFailed = () => checkRelease(true);
+  window.addEventListener('pageshow', () => checkRelease());
+  document.addEventListener('visibilitychange', () => checkRelease());
 
   function progress(message) {
     const label = document.getElementById('startupMessage');
@@ -208,7 +212,11 @@
         window.removeEventListener('error', executionError);
         if (signal) signal.removeEventListener('abort', aborted);
         el.onload = el.onerror = null;
-        if (error) { el.remove(); reject(error); } else resolve();
+        if (error) {
+          el.remove();
+          if (!signal?.aborted) void startup.assetFailed();
+          reject(error);
+        } else resolve();
       };
       const executionError = (event) => {
         if (event.filename && new URL(event.filename, location.href).href === new URL(source, location.href).href) {

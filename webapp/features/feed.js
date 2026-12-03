@@ -11,7 +11,7 @@ import {
   toast
 } from "../ui/format.js";
 import {
-  STALE_RENDER, on, registerFeedCleanup, requestNavigation, screenScopeKey, setView,
+  STALE_RENDER, loadScreenModule, on, registerFeedCleanup, requestNavigation, screenScopeKey, setView,
   startRender,
   viewGen
 } from "../core/navigation.js";
@@ -180,7 +180,7 @@ async function renderFeed(gen) {
       on('#newPost', 'click', async () => {
         closeModal(true);
         try {
-          const {newsForm} = await import('./publication.js');
+          const {newsForm} = await loadScreenModule(() => import('./publication.js'));
           if (gen === viewGen) await newsForm();
         } catch (error) { if (gen === viewGen) fail(error); }
       });
