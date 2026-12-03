@@ -23,14 +23,14 @@ const scenarios = [
     role: 'participant',
     screen: 'Поиск по ленте → ' + articleTitle,
     async open(page) {
-      await page.getByRole('button', { name: 'Поиск по ленте' }).click();
+      await page.getByRole('button', { name: 'Поиск по всем публикациям' }).click();
       await page.getByRole('searchbox', { name: 'Поиск по ленте' }).fill(query);
       await articleResult(page).click();
       await page.getByRole('heading', { name: articleTitle, exact: true }).waitFor();
       await page.getByText('В начале встречи выберите секретаря и запишите повестку.', { exact: true }).waitFor();
     },
     async afterScreenshot(page) {
-      await page.getByRole('button', { name: 'К результатам', exact: true }).click();
+      await page.locator('.article-topbar').getByRole('button', { name: 'К результатам', exact: true }).click();
       await page.getByRole('heading', { name: articleTitle, exact: true }).waitFor({ state: 'hidden' });
       await articleResult(page).waitFor();
       assert.equal(await page.getByRole('searchbox', { name: 'Поиск по ленте' }).inputValue(), query);
