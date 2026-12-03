@@ -5,7 +5,7 @@
 | ID | Проверка | Статус | Свидетельство |
 |---|---|---|---|
 | B01 | Функциональный реестр | Реестр | [Старые и новые точки входа, действия и полномочия](SCOPE_AND_PARITY.md). |
-| B02 | Telegram / VK Mini App / browser Telegram / VK ID | Авто; устройства открыты | auth, telegram_startup, register, vk_mini, vk_login, vk_pairing, браузерный guest-вход. Рабочие идентичности и нативные WebView требуют владельцев. |
+| B02 | Telegram / VK Mini App / browser Telegram / VK ID | Автотесты, физические устройства открыты | auth, telegram_startup, register, vk_mini, vk_login, vk_pairing, браузерный guest-вход. Рабочие идентичности и нативные WebView требуют владельцев. |
 | B03 | Пользователь VK без `telegram_id` | API | test_vk_only_account_uses_same_message_in_its_browser_session, пользователь без Telegram ID. |
 | B04 | Шесть ролей, флаги и области | Браузер + API | qa_cabinet_roles, восемь учебных аккаунтов и шесть ролей; access, cells_leader, impersonation, regions_admin. |
 | B05 | Личный и управленческий контекст | Браузер + API | Тот же внутренний ID в разных кабинетах, проверки gen и scope при переходах; check_product_ui и qa_cabinet_roles. |
@@ -49,3 +49,12 @@
 | O03 | Backup / restore / rollback | Репетиции | pg_dump/restore в другую БД с отдельным ключом; A→B→ошибка C, возврат к B с сохранением новых записей. Службы целевого VPS не участвовали. |
 | O04 | Диагностика | Служебные команды | Состояние и повтор доставки, correlation ID, счётчики и HTTP готовности. Наблюдения на production ещё нет. |
 | O05 | Итоговые доказательства | См. итог PR | [CI и артефакты соответствующей ревизии](https://github.com/mralstark/12345/pull/28/checks) и [состояние](STATE.md). |
+
+
+## Доказательства
+
+[Кабинет участника](evidence/participant-feed.png) · [Сводка руководителя](evidence/region-dashboard.png) · [Смена роли и восемь аккаунтов](evidence/cabinet-measure-after.json) · [Тема и компоненты на 320 px](evidence/components-light-320.png) · [Переписка и возврат задачи](MESSENGER_UI_ACCEPTANCE.md).
+
+[Поиск и порядок событий в PostgreSQL](evidence/postgres.json) · [Восстановление старых и новых данных](evidence/recovery.json) · [Файлы и отзыв через Nginx](evidence/nginx.json) · [Отказ версии и сохранение последующих записей](evidence/release-switch.json) · [Диагностика, сроки и очередь доставки](MESSENGER_OPERATIONS.md).
+
+Снимки в репозитории — контрольные кадры разработки. Свежий прогон той же проверки создаёт отдельные результаты и снимки в артефактах [текущей ревизии PR](https://github.com/mralstark/12345/pull/28/checks). Для выпуска на VPS отдельно проверяются поведение приложения под настоящим TLS и service units, авторизация в клиентах Telegram и VK, реальная клавиатура и микрофон, VoiceOver/TalkBack и согласованные сроки хранения.

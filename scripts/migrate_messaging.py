@@ -3,7 +3,7 @@
 import argparse
 import asyncio
 
-from sqlalchemy import text
+from sqlalchemy import inspect, text
 
 from database.db import engine
 from database.encryption_state import (
@@ -17,8 +17,14 @@ from database.messaging_lifecycle import lifecycle_ready
 from utils.data_crypto import DataEncryptionError, decrypt_bytes, keyring
 
 
-def create_tables(conn):
+def create_tables(conn, structure_only=False):
+    if not inspect(conn).get_table_names():
+        Base.metadata.create_all(conn)
+        return
     if not lifecycle_ready(conn):
+        if structure_only:
+            # The common manifest runs legacy upgrades between this pass and final enrollment.
+            return
         raise RuntimeError(
             "Complete the preceding user, cell and region migrations before messaging."
         )
@@ -30,7 +36,7 @@ def create_tables(conn):
 
 async def migrate(*, structure_only=False):
     async with engine.begin() as conn:
-        await conn.run_sync(create_tables)
+        await conn.run_sync(create_tables, structure_only)
         if not structure_only:
             await ensure_encryption_ready(conn)
 

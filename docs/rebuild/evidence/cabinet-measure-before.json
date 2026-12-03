@@ -1,0 +1,29 @@
+{
+  "revision": "cee5544b6490b316445dced07bca17406b9fdb60",
+  "browser": "158.0.4370.45",
+  "roles": [],
+  "samples": [
+    {
+      "firstMs": 774,
+      "jsMs": 21,
+      "searchMs": 838,
+      "scriptRequests": 3,
+      "scriptTransferBytes": 151288
+    },
+    {
+      "firstMs": 341,
+      "jsMs": 21,
+      "searchMs": 823,
+      "scriptRequests": 3,
+      "scriptTransferBytes": 151288
+    },
+    {
+      "firstMs": 348,
+      "jsMs": 23,
+      "searchMs": 827,
+      "scriptRequests": 3,
+      "scriptTransferBytes": 151288
+    }
+  ],
+  "status": "passed"
+}

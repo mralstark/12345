@@ -16,6 +16,39 @@ from services.messaging.access import now
 from services.tasks import change_status, create_task, delete_task
 
 
+async def test_migration_initializes_empty_base_and_defers_incomplete_legacy_schema(
+    tmp_path, monkeypatch
+):
+    from sqlalchemy import inspect
+    from sqlalchemy.ext.asyncio import create_async_engine
+    from scripts import migrate_messaging
+
+    for mode in ("empty", "legacy"):
+        local = create_async_engine(
+            f"sqlite+aiosqlite:///{(tmp_path / (mode + '.sqlite')).as_posix()}"
+        )
+        monkeypatch.setattr(migrate_messaging, "engine", local)
+        try:
+            if mode == "legacy":
+                async with local.begin() as conn:
+                    await conn.exec_driver_sql("CREATE TABLE users (id INTEGER PRIMARY KEY)")
+                    await conn.exec_driver_sql("INSERT INTO users VALUES (27)")
+            await migrate_messaging.migrate(structure_only=True)
+            if mode == "empty":
+                await migrate_messaging.migrate()
+                async with local.begin() as conn:
+                    await ensure_encryption_ready(conn)
+                    tables = await conn.run_sync(lambda sync: inspect(sync).get_table_names())
+                    assert {"users", "messaging_messages"} <= set(tables)
+            else:
+                with pytest.raises(RuntimeError, match="preceding"):
+                    await migrate_messaging.migrate()
+                async with local.begin() as conn:
+                    assert await conn.scalar(text("SELECT id FROM users")) == 27
+        finally:
+            await local.dispose()
+
+
 async def test_moderation_and_expired_cursor_show_only_intended_material(session, world):
     from datetime import timedelta
     from sqlalchemy import update

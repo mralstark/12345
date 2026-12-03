@@ -54,6 +54,8 @@ def main():
         from sqlalchemy import select
         import uvicorn
         from api.main import app, WEBAPP_DIR
+        if not args.measure_only:
+            audit_preview.register_gallery(app)
         if WEBAPP_DIR.resolve() != source / 'webapp':
             raise RuntimeError('Serving assets from a different checkout')
 

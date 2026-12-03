@@ -5,7 +5,7 @@ umask 077
 app=$1
 archive=$2
 checksum=$3
-[[ "$app" == /opt/bratstvo && -f "$app/.env" && -d "$app/.venv" ]]
+[[ "$app" == /opt/bratstvo && ! -L "$app" && -f "$app/.env" && ! -L "$app/.env" && -d "$app/.venv" ]]
 [[ "$checksum" =~ ^[0-9a-f]{64}$ ]]
 exec 9>/run/lock/bratstvo-deploy.lock
 flock -n 9 || { echo 'Another deployment is running'; exit 1; }
@@ -28,6 +28,22 @@ tar --no-same-owner -xzf "$bundle/source.tar.gz" -C "$bundle/source"
 install -m 0644 "$bundle/source/deploy/release_bundle.py" "$bundle/release_bundle.py"
 mapfile -t runtime < <(python3 "$bundle/release_bundle.py" paths)
 (( ${#runtime[@]} > 0 ))
+# Older bootstrap versions made the service user the owner of the release tree.
+# Protect only executable source/venv paths, including those a rollback will restore.
+chown root:root "$app"
+chmod 0755 "$app"
+for item in "${runtime[@]}" .venv; do
+    entry="$app/$item"
+    if [[ -L "$entry" ]]; then
+        [[ "$item" == .venv && "$(realpath -e "$entry")" == "$releases"/release-*/env ]] || {
+            echo "Unexpected symlink in the existing runtime: $item" >&2; exit 1;
+        }
+        continue  # versioned environments are installed read-only for the service
+    fi
+    if [[ -e "$entry" ]]; then
+        find -P "$entry" -xdev \( -type f -o -type d \) -exec chown root:bratstvo {} + -exec chmod u=rwX,g=rX,o= {} +
+    fi
+done
 chmod -R u=rwX,go=rX "$bundle/source"
 python3 -m venv "$bundle/env"
 "$bundle/env/bin/python" -m pip install --quiet --require-hashes -r "$bundle/source/requirements.lock"
@@ -42,7 +58,6 @@ for unit in "${units[@]}"; do
 done
 for unit in "${timers[@]}"; do
     if systemctl is-active --quiet "$unit"; then touch "$bundle/units/$unit.active"; fi
-    if systemctl is-enabled --quiet "$unit"; then touch "$bundle/units/$unit.enabled"; fi
 done
 # Some legacy installs predate the backup unit. Use the reviewed new unit only
 # when one is absent; operator-managed unit overrides remain intact.
@@ -73,8 +88,11 @@ run_app() {
 probe() {
     local host port
     read -r host port < <(run_app -c 'from config import WEBAPP_URL, API_BASE_URL; from urllib.parse import urlsplit; print(urlsplit(WEBAPP_URL).hostname, urlsplit(API_BASE_URL).port or 80)')
-    python3 "$bundle/release_bundle.py" probe "$host" "$port"
+    python3 "$bundle/release_bundle.py" probe "$host" "$port" "$@"
 }
+candidate_version=$(cd "$bundle/source"; python3 -B -c 'from pathlib import Path; from utils.client_assets import asset_names,release_id; web=Path("webapp"); print(release_id(web,asset_names(web)))')
+probe > "$bundle/previous-client.json"
+previous_version=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$bundle/previous-client.json")
 restore() {
     local failure=${1:-1}
     trap - ERR INT TERM HUP
@@ -97,7 +115,7 @@ restore() {
     systemctl reload nginx
     restore_units
     systemctl start bratstvo-api.socket bratstvo-api
-    probe > "$bundle/restored-client.json"
+    probe --version "$previous_version" > "$bundle/restored-client.json"
     systemctl start bratstvo-bot
     systemctl is-active --quiet bratstvo-api
     systemctl is-active --quiet bratstvo-bot
@@ -114,7 +132,9 @@ pause_timers() {
         service="${timer%.timer}.service"
         # A timer can already have started a job. Let that job complete before replacing files.
         if systemctl cat "$service" >/dev/null 2>&1; then
-            while systemctl is-active --quiet "$service"; do sleep 1; done
+            while [[ "$(systemctl show "$service" -p ActiveState --value)" =~ ^(activating|active|deactivating)$ ]]; do
+                sleep 1
+            done
         fi
     done
 }
@@ -133,7 +153,7 @@ restore_units() {
 }
 {
     printf '#!/usr/bin/env bash\nset -euo pipefail\n'
-    declare -p app bundle releases cert_site stamp units timers
+    declare -p app bundle releases cert_site stamp units timers previous_version
     declare -f run_app probe pause_timers resume_timers restore_units restore
     printf '%s\n' 'exec 9>/run/lock/bratstvo-deploy.lock' 'flock -n 9' \
         '[[ "$(readlink "$releases/incomplete")" == "$bundle" ]]' 'restore 0'
@@ -150,7 +170,7 @@ APP_DIR="$app" BRATSTVO_DEFER_START=1 bash "$app/deploy/sync_units.sh"
 touch "$bundle/migrations-started"
 run_app -m scripts.release_migrations
 systemctl start bratstvo-api.socket bratstvo-api
-probe > "$bundle/client-version.json"
+probe --version "$candidate_version" > "$bundle/client-version.json"
 systemctl start bratstvo-bot
 systemctl is-active --quiet bratstvo-api
 systemctl is-active --quiet bratstvo-bot

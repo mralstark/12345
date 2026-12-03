@@ -133,11 +133,7 @@ async def seed(directory: Path) -> None:
     await engine.dispose()
 
 
-def serve(directory: Path, role: str, listener: socket.socket) -> None:
-    configure(directory, role, listener.getsockname()[1])
-    import uvicorn
-    from api.main import app
-
+def register_gallery(app) -> None:
     from starlette.responses import FileResponse
 
     @app.get("/audit/components", include_in_schema=False)
@@ -148,6 +144,13 @@ def serve(directory: Path, role: str, listener: socket.socket) -> None:
     async def component_controls():
         return FileResponse(ROOT / "docs/rebuild/components.js", media_type="text/javascript")
 
+
+def serve(directory: Path, role: str, listener: socket.socket) -> None:
+    configure(directory, role, listener.getsockname()[1])
+    import uvicorn
+    from api.main import app
+
+    register_gallery(app)
     server = uvicorn.Server(uvicorn.Config(app, host=HOST, proxy_headers=False, access_log=False))
     server.run(sockets=[listener])
 

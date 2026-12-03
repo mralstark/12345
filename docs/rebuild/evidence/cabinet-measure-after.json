@@ -1,0 +1,77 @@
+{
+  "revision": "25cdc3b2db67259600f4912075b6d524b38c99f7",
+  "browser": "158.0.4370.45",
+  "roles": [
+    {
+      "fixture": "participant",
+      "baseRole": "participant",
+      "passed": true
+    },
+    {
+      "fixture": "leader",
+      "baseRole": "leader",
+      "passed": true
+    },
+    {
+      "fixture": "superuser",
+      "baseRole": "superuser",
+      "passed": true
+    },
+    {
+      "fixture": "coordinator",
+      "baseRole": "coordinator",
+      "passed": true
+    },
+    {
+      "fixture": "federal",
+      "baseRole": "federal",
+      "passed": true
+    },
+    {
+      "fixture": "cell-leader",
+      "baseRole": "cell_leader",
+      "passed": true
+    },
+    {
+      "fixture": "corporant",
+      "baseRole": "participant",
+      "passed": true
+    },
+    {
+      "fixture": "alumni",
+      "baseRole": "participant",
+      "passed": true
+    }
+  ],
+  "samples": [
+    {
+      "firstMs": 1172,
+      "jsMs": 12,
+      "searchMs": 842,
+      "scriptRequests": 19,
+      "scriptTransferBytes": 145303
+    },
+    {
+      "firstMs": 440,
+      "jsMs": 9,
+      "searchMs": 832,
+      "scriptRequests": 19,
+      "scriptTransferBytes": 145303
+    },
+    {
+      "firstMs": 362,
+      "jsMs": 9,
+      "searchMs": 823,
+      "scriptRequests": 19,
+      "scriptTransferBytes": 145303
+    }
+  ],
+  "switchMs": {
+    "leader": 174,
+    "superuser": 133,
+    "coordinator": 156,
+    "federal": 124,
+    "cell-leader": 152
+  },
+  "status": "passed"
+}

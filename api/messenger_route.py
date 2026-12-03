@@ -1,4 +1,5 @@
 """Bound private JSON before parsing. Validation responses must not echo chat contents."""
+
 from fastapi import HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
@@ -9,10 +10,17 @@ class MessengerRoute(APIRoute):
         handler = super().get_route_handler()
 
         async def route(request: Request):
-            if request.method in {"POST", "PUT", "PATCH", "DELETE"} and not self.path.endswith("/attachments"):
+            if request.method in {"POST", "PUT", "PATCH", "DELETE"} and not self.path.endswith(
+                "/attachments"
+            ):
                 limit = 128 * 1024
                 size = request.headers.get("content-length")
-                if size and (not size.isascii() or not size.isdecimal() or len(size)>12 or int(size)>limit):
+                if size and (
+                    not size.isascii()
+                    or not size.isdecimal()
+                    or len(size) > 12
+                    or int(size) > limit
+                ):
                     raise HTTPException(413, "Слишком большой запрос")
                 receive = request.receive
                 count = 0
@@ -30,4 +38,5 @@ class MessengerRoute(APIRoute):
                 return await handler(request)
             except RequestValidationError:
                 raise HTTPException(422, "Проверьте поля и размер запроса") from None
+
         return route

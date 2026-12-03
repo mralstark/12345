@@ -106,6 +106,19 @@ async function main() {
             (results.switchMs ||= {})[role]=Math.round(performance.now()-switched);
             await picture(page,role+'-work');
           }
+          if(role==='corporant') {
+            await page.goto(origin+'/audit/components');
+            await page.locator('#theme').selectOption('light');
+            await page.getByRole('button',{name:'Я поручил'}).click();
+            assert.equal(await page.getByRole('button',{name:'Я поручил'}).getAttribute('aria-pressed'),'true');
+            await page.getByRole('button',{name:'Вернуть на доработку'}).click();
+            assert.equal(await page.locator('#reason').evaluate(el=>el.validity.valueMissing),true);
+            await page.locator('#attachment').click();
+            await page.getByRole('dialog').waitFor();
+            await page.keyboard.press('Escape');
+            assert.equal(await page.locator('#attachment').evaluate(el=>document.activeElement===el),true);
+            await picture(page,'components-light-320');
+          }
           assert.deepEqual(errors,[],role+' JS errors');
           results.roles.push({fixture:role,baseRole:account.role,passed:true});
         } finally {await context.close();}

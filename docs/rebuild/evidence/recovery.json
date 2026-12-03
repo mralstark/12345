@@ -1,0 +1,14 @@
+{
+  "postgres_major": "16",
+  "old_revision_verified": "cee5544b6490b316445dced07bca17406b9fdb60",
+  "started_with_previous_populated_schema": true,
+  "old_reader_after_partial_upgrade": true,
+  "private_file_bytes_verified": 83,
+  "restored_protected_old_field": true,
+  "restored_message_and_receipt": true,
+  "wrong_key_rejected": true,
+  "old_release_opened_after_inventory_rollback": true,
+  "reenrolled_without_message_loss": true,
+  "seconds_restore_to_verified": 6.78,
+  "seconds_including_rollback_and_return": 13.85
+}
