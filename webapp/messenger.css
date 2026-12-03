@@ -179,6 +179,7 @@
   font-weight: 650;
 }
 .chat-rows {
+  flex: 1 1 0;
   overflow: auto;
   overscroll-behavior: contain;
   min-height: 0;

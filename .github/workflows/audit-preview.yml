@@ -46,6 +46,7 @@ jobs:
           .venv/bin/python -m pip install --require-hashes -r requirements.lock
           npm ci --prefix scripts/browser-tests --ignore-scripts
           node scripts/browser-tests/node_modules/playwright/cli.js install --with-deps chromium
+          if ! command -v ffmpeg >/dev/null; then sudo apt-get install -y --no-install-recommends ffmpeg; fi
       - name: Open the three synthetic accounts
         shell: bash
         run: |
@@ -57,10 +58,12 @@ jobs:
           done
           export CABINET_PLAYWRIGHT_PATH="$PWD/scripts/browser-tests/node_modules/playwright"
           export NODE_PATH="$PWD/scripts/browser-tests/node_modules"
+          export PLAYWRIGHT_CHROMIUM_CHANNEL=chromium
           node scripts/check_audit_preview_ui.cjs test-artifacts/live-audit 8761
           node scripts/check_messenger_ui.cjs test-artifacts/live-audit/messenger 8761
           git rev-parse HEAD > test-artifacts/live-audit/commit.txt
       - name: Save mobile screenshots and results
+        if: always()
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         with:
           name: mobile-audit-preview

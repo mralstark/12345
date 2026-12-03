@@ -465,6 +465,21 @@ async def reactivate_user(session: AsyncSession, user_id: int) -> User:
 # перечень писался руками и отстал от схемы на пять таблиц. Считать ссылки
 # глазами оказалось нельзя — теперь их считает тест.
 EXCLUDE_HANDLES_USER_REFS = frozenset({
+    # cabinet_msg_user_delete removes private grants, preferences and deliveries.
+    "messaging_memberships.user_id",
+    "messaging_reactions.user_id",
+    "messaging_mentions.user_id",
+    "messaging_blocks.owner_id",
+    "messaging_blocks.user_id",
+    "messaging_contact_codes.user_id",
+    "messaging_contact_preferences.user_id",
+    "messaging_notification_deliveries.user_id",
+    "messaging_request_log.user_id",
+    # Shared messages, files and moderation records are retained with anonymized actors.
+    "messaging_messages.author_id",
+    "messaging_attachments.uploader_id",
+    "messaging_reports.reporter_id",
+    "messaging_reports.reviewer_id",
     "ball_participants.user_id",
     "ball_participants.updated_by_user_id",
     "ball_audits.participant_user_id",

@@ -18,7 +18,7 @@ from services import messenger_media as media
 from services.messenger_notifications import claim_inapp, inbox_summary
 from services import messenger_presence as presence
 from services.messaging.access import access, missing
-from database.messaging_models import MessagingMessage
+from database.messaging_models import MessagingConversation, MessagingMessage
 from sqlalchemy import select
 
 router = APIRouter(prefix="/messenger", tags=["messenger"], route_class=MessengerRoute)
@@ -390,10 +390,22 @@ async def events(
         if result.get("events") or result.get("reset"):
             return result
         await session.commit()  # release the connection during the bounded wait
-        try:
-            await asyncio.wait_for(signal.wait(), timeout=wait)
-        except TimeoutError:
-            pass
+        deadline = asyncio.get_running_loop().time() + wait
+        while (remaining := deadline - asyncio.get_running_loop().time()) > 0:
+            try:
+                await asyncio.wait_for(signal.wait(), timeout=min(remaining, 0.8))
+                break
+            except TimeoutError:
+                if remaining <= 0.8:
+                    break
+            # Other processes commit to the same journal. Check one indexed scalar,
+            # then release the DB connection before waiting for the next wake-up.
+            cursor = await session.scalar(
+                select(MessagingConversation.cursor).where(MessagingConversation.id == cid)
+            )
+            await session.commit()
+            if cursor != after:
+                break
         # A cookie may have been revoked or initData may have expired while waiting.
         current = await get_current_user(request, request.headers.get("authorization", ""))
         await messenger_actor(request, current, actor.id)

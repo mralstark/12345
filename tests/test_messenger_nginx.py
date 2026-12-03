@@ -59,7 +59,10 @@ async def test_real_nginx_upload_long_poll_and_grant_revocation(encryption_heade
             .replace("/var/log/nginx/bratstvo.access.log", "logs/access.log")
         )
         conf = (
-            "daemon off; master_process off; worker_processes 1; events { worker_connections 128; }\nhttp {\n"
+            "daemon off; master_process off; worker_processes 1; pid logs/nginx.pid; "
+            "error_log logs/error.log; events { worker_connections 128; }\nhttp {\n"
+            "access_log logs/access.log; client_body_temp_path temp/client; proxy_temp_path temp/proxy; "
+            "fastcgi_temp_path temp/fastcgi; uwsgi_temp_path temp/uwsgi; scgi_temp_path temp/scgi;\n"
             + host
             + "\n}\n"
         )

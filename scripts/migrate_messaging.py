@@ -13,10 +13,15 @@ from database.encryption_state import (
     verify_messaging_fields,
 )
 from database.models import Base
+from database.messaging_lifecycle import lifecycle_ready
 from utils.data_crypto import DataEncryptionError, decrypt_bytes, keyring
 
 
 def create_tables(conn):
+    if not lifecycle_ready(conn):
+        raise RuntimeError(
+            "Complete the preceding user, cell and region migrations before messaging."
+        )
     tables = [
         table for table in Base.metadata.tables.values() if table.name.startswith("messaging_")
     ]

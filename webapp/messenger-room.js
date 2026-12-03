@@ -93,7 +93,9 @@
     stream.setAttribute('role', 'region');
     stream.setAttribute('aria-label', 'История разговора');
     lines.setAttribute('aria-live', 'off');
-    stream.append(olderBtn, lines);
+    const pendingLine = el('div', 'chat-message chat-message--own chat-pending');
+    pendingLine.hidden = true;
+    stream.append(olderBtn, lines, pendingLine);
     olderBtn.hidden = true;
     newer.hidden = true;
     text.rows = 1;
@@ -309,6 +311,11 @@
     }
     function renderLines({stick = false, focusId = null} = {}) {
       if (!valid()) return;
+      if (draft.pending && messages.some((m) =>
+        m.author_id === ctx.actor && m.client_message_id === draft.pending.client_message_id)) {
+        pendingLine.hidden = true;
+        pendingLine.replaceChildren();
+      }
       const sig = historySignature(messages);
       const first = visibleAnchor(),
         old = first?.dataset.id,
@@ -491,6 +498,7 @@
         }
         cursor = Math.max(cursor, Number(events.cursor) || 0);
         if (valid()) await acknowledge();
+        return true;
       } catch (e) {
         if (valid()) failure(e);
       } finally {
@@ -1025,6 +1033,20 @@
       composeState.replaceChildren();
       attachments.replaceChildren();
       const locked = Boolean(draft.pending) || sendBusy;
+      const local = draft.pending;
+      const showPending = Boolean(local && !messages.some((m) =>
+        m.author_id === ctx.actor && m.client_message_id === local.client_message_id));
+      const newlyPending = showPending && pendingLine.hidden;
+      const follow = newlyPending && !historyMode && nearBottom();
+      pendingLine.hidden = !showPending;
+      pendingLine.replaceChildren();
+      if (showPending) {
+        const bubble = el('article', 'chat-bubble');
+        bubble.append(el('p', 'chat-body', local.text || draft.files?.[0]?.filename || 'Вложение'));
+        bubble.append(el('small', 'chat-muted', sendBusy ? 'Отправляем…' : 'Ожидает подтверждения'));
+        pendingLine.append(bubble);
+        if (follow) stream.scrollTop = stream.scrollHeight;
+      }
       text.readOnly = locked;
       send.disabled =
         locked ||

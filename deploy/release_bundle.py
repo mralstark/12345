@@ -96,8 +96,13 @@ def restore(app, bundle):
     record(path,{"phase":"restored","original":entries})
 
 
+class LocalOnly(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 def verify_http(host,port,attempts=8):
-    opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    opener=urllib.request.build_opener(urllib.request.ProxyHandler({}), LocalOnly())
     def get(path):
         req=urllib.request.Request(f"http://127.0.0.1:{port}"+path, headers={"Host":host})
         try:

@@ -1,5 +1,7 @@
 # Personal data encryption and key recovery
 
+Для новой переписки инвентарь включает защищённые имена, тексты, квитанции и метаданные вложений. [Политика поиска, вложений и хранения](rebuild/MESSENGER_SPEC.md) и [репетиция восстановления](rebuild/RELEASE_AND_RECOVERY.md).
+
 The shared ORM encrypts the 49 fields inventoried in
 `database/protected_fields.py`. These include identity/provider identifiers,
 contacts, names, birth/member dates, application details, free text, private

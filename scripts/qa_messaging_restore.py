@@ -51,11 +51,8 @@ async def seed():
     await check_database_encryption()
     try:
         async with async_session() as db:
-            if await db.scalar(select(User.id).limit(1)):
-                raise RuntimeError("Expected a new empty fixture")
-            user = User(full_name=PERSON, role="participant")
-            db.add(user)
-            await db.flush()
+            user = (await db.scalars(select(User))).one()
+            assert user.full_name == PERSON
             room = await messaging.create_room(db, user, "group", title="Учебный разговор")
             blob = Path(os.environ["STORAGE_DIR"]) / ATTACHMENT
             blob.parent.mkdir(parents=True, exist_ok=True)
@@ -140,7 +137,7 @@ async def verify(mode):
         await engine.dispose()
 
 
-def old_read(work, env):
+def old_read(work, env, *, create=False):
     directory = work / "previous-source"
     # Only import the pinned previous release's schema, encryption, and settings. No production config.
     files = [
@@ -163,16 +160,34 @@ def old_read(work, env):
         dest = directory / file
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(subprocess.check_output(["git", "show", PREVIOUS + ":" + file]))
-    code = (
-        "import asyncio, os\nfrom sqlalchemy import select\nfrom database.db import async_session, check_database_encryption, engine\n"
-        "from database.models import User\nasync def check():\n await check_database_encryption()\n"
-        " async with async_session() as db:\n  assert (await db.scalar(select(User.full_name))) == os.environ['CABINET_EXPECTED_FIXTURE_NAME']\n"
-        " await engine.dispose()\nasyncio.run(check())\n"
-    )
+    code = """
+import asyncio, os
+from sqlalchemy import select
+from database.db import async_session, check_database_encryption, init_db, engine
+from database.models import User
+
+async def check():
+    creating = os.environ.get('CABINET_OLD_SEED') == '1'
+    if creating:
+        await init_db()
+    await check_database_encryption()
+    name = os.environ['CABINET_EXPECTED_FIXTURE_NAME']
+    async with async_session() as db:
+        if creating:
+            assert await db.scalar(select(User.id)) is None
+            db.add(User(full_name=name, role='participant'))
+            await db.commit()
+        assert (await db.scalars(select(User.full_name))).one() == name
+    await engine.dispose()
+
+asyncio.run(check())
+"""
     subprocess.run(
         [sys.executable, "-B", "-c", code],
         cwd=directory,
-        env=dict(env, CABINET_EXPECTED_FIXTURE_NAME=PERSON),
+        env=dict(
+            env, CABINET_EXPECTED_FIXTURE_NAME=PERSON, CABINET_OLD_SEED="1" if create else "0"
+        ),
         check=True,
     )
 
@@ -181,13 +196,26 @@ def exercise():
     work, db = require_harness()
     if (work / "backup-set").exists():
         raise RuntimeError("Use a fresh throwaway cluster")
-    asyncio.run(seed())
     tools = Path(os.environ["CABINET_TEST_PG_BIN"])
     extension = ".exe" if os.name == "nt" else ""
     env = dict(os.environ)
     env.pop("PYTHONPATH", None)
     env["MIN_FREE_STORAGE_MB"] = "0"
     env["PYTHONDONTWRITEBYTECODE"] = "1"
+    old_read(work, env, create=True)
+    subprocess.run(
+        [sys.executable, "-B", "-m", "scripts.migrate_messaging", "--structure-only"],
+        env=env,
+        check=True,
+    )
+    # Simulate interruption between additive DDL and inventory enrollment.
+    old_read(work, env)
+    subprocess.run(
+        [sys.executable, "-B", "-m", "scripts.migrate_messaging", "--structure-only"],
+        env=env,
+        check=True,
+    )
+    asyncio.run(seed())
     backup = work / "backup-set"
     backup.mkdir(mode=0o700)
     owner = work / "independent-recovery"
@@ -243,6 +271,8 @@ def exercise():
     return {
         "postgres_major": (work / "pgdata" / "PG_VERSION").read_text().strip(),
         "old_revision_verified": PREVIOUS,
+        "started_with_previous_populated_schema": True,
+        "old_reader_after_partial_upgrade": True,
         "private_file_bytes_verified": len(CONTENT),
         "restored_protected_old_field": True,
         "restored_message_and_receipt": True,

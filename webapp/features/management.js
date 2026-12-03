@@ -1,5 +1,5 @@
 import {
-  needRegion, refreshMe, state, tabIcon,
+  needRegion, refreshMe, state, tabIcon, wireWorkQueue, workQueueHtml,
   view
 } from "../app.js";
 import {
@@ -61,7 +61,7 @@ async function renderDashboard(gen) {
       '<div class="row__sub">' + dateRu(person.date) + ' · ' + person.turns + ' лет</div></div></div>').join('')
     : '';
 
-  setView(
+  setView(workQueueHtml() +
     (events ? '<div class="card"><div class="card__title">Ближайшие события</div>' + events + '</div>' : '') +
     '<div class="grid">' +
     '<div class="stat"><div class="stat__label">' + (state.me.cell ? 'Баланс ячейки' : 'Баланс региона') + '</div>' +
@@ -79,7 +79,9 @@ async function renderDashboard(gen) {
     '<div class="card"><div class="card__title">Состав по статусам</div>' + statuses + '</div>' +
     (birthdays ? '<div class="card"><div class="card__title">Дни рождения</div>' + birthdays + '</div>' : '')
   , gen);
-  if (gen === viewGen) on('[data-upcoming]', 'click', e => eventCard(Number(e.currentTarget.dataset.upcoming)).catch(fail), view());
+  if (gen !== viewGen) return;
+  wireWorkQueue();
+  on('[data-upcoming]', 'click', e => eventCard(Number(e.currentTarget.dataset.upcoming)).catch(fail), view());
 }
 
 // --- Каталог вузов --------------------------------------------------------

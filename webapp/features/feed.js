@@ -26,9 +26,7 @@ import {
   newsDrafts,
   photoViewer
 } from "./people.js";
-import {
-  newsForm
-} from "./publication.js";
+
 
 
 // --- Новости --------------------------------------------------------------
@@ -179,7 +177,13 @@ async function renderFeed(gen) {
     '<span>' + (newsDrafts.get(scope)?.error ? 'Продолжить черновик новости' : 'Новость') + '</span></button>' +
     '<button class="more-list__item" id="newArticle">' + tabIcon('book') + '<span>Статья</span></button>' +
     '<button class="more-list__item" id="articleDrafts">' + tabIcon('documents') + '<span>Черновики</span></button></div>', () => {
-      on('#newPost', 'click', () => { closeModal(true); return newsForm(); });
+      on('#newPost', 'click', async () => {
+        closeModal(true);
+        try {
+          const {newsForm} = await import('./publication.js');
+          if (gen === viewGen) await newsForm();
+        } catch (error) { if (gen === viewGen) fail(error); }
+      });
       on('#newArticle', 'click', () => { closeModal(true); return articleUI.create(); });
       on('#articleDrafts', 'click', () => { closeModal(true); return articleUI.drafts(); });
     });

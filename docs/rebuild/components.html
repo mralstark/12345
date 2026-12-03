@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="ru" data-theme="dark"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Компоненты кабинета · Учебный стенд</title>
+<link rel="stylesheet" href="/static/styles.css"><link rel="stylesheet" href="/static/styles/tokens.css"><link rel="stylesheet" href="/static/product-ui.css"><link rel="stylesheet" href="/static/messenger.css">
+<style>main{width:min(100% - 32px,620px);margin:24px auto 80px;position:relative}section{margin-block:16px;padding:18px}.spec-controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center}h2{font-size:1.15rem}dialog{background:var(--surface);color:var(--text);border:0;border-radius:var(--radius);width:min(90vw,360px)}dialog::backdrop{background:#0009}</style>
+<body class="product-ui"><main><h1>Компоненты кабинета</h1>
+<section class="card"><h2>Оформление</h2><label>Тема <select id="theme"><option value="dark">Тёмная</option><option value="light">Светлая</option><option value="system">Системная</option></select></label></section>
+<section class="card"><h2>Выбор раздела</h2><div class="chips spec-controls" aria-label="Разделы"><button type="button" class="chip chip--active" aria-pressed="true" data-choice>Мне</button><button type="button" class="chip" aria-pressed="false" data-choice>Я поручил</button></div></section>
+<section class="card"><h2>Возврат задачи</h2><form id="review"><label class="field">Что исправить<textarea id="reason" required maxlength="1000"></textarea></label><div class="spec-controls"><button class="btn" type="submit">Вернуть на доработку</button><button class="btn btn--ghost" disabled>Уже принято</button></div><p role="status" id="status"></p></form></section>
+<section class="card"><h2>Сообщения</h2><p>Пока нет сообщений</p><div class="spec-controls"><button type="button" class="btn btn--ghost" id="attachment">Вложение</button><span class="row__sub" role="status">Ожидает сети</span></div></section>
+<dialog id="dialog"><form method="dialog"><h2>Вложение</h2><label class="field">Файл<input type="file"></label><button class="btn" autofocus>Вернуться</button></form></dialog></main>
+<script src="/audit/components.js" defer></script></body></html>

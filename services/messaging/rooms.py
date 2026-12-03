@@ -262,6 +262,10 @@ async def room_views(session, actor, pairs):
                 )
             latest[cid] = (mid, iso(created), label)
     result = []
+    may_publish=False
+    if posts:
+        from services.news import can_post_news
+        may_publish=can_post_news(await session.get(User, actor.id))
     for c, m in pairs:
         peer = peers.get(c.id)
         consent = m.state == "active" and (not peer or peer[2] == "active")
@@ -277,7 +281,7 @@ async def room_views(session, actor, pairs):
             "share_history": c.share_history,
             "awaiting_acceptance": m.state == "active" and not consent,
             "can_write": consent
-            and (c.kind != "announcements" or posts.get(c.context_id) == actor.id),
+            and (c.kind != "announcements" or (may_publish and posts.get(c.context_id) == actor.id)),
             "can_manage": m.state == "active"
             and c.kind == "group"
             and m.role in {"owner", "admin"},

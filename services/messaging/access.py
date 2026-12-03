@@ -252,13 +252,12 @@ async def access(session, actor, conversation_id, write=False):
     c, m = await admission(session, actor, conversation_id, pending=True, lock=write)
     if m.state != "active" or not await direct_accepted(session, c):
         raise MessagingError(403, "Для переписки нужно принять запрос")
-    if (
-        write
-        and c.kind == "announcements"
-        and actor.id
-        != await session.scalar(select(NewsPost.author_user_id).where(NewsPost.id == c.context_id))
-    ):
-        raise MessagingError(403, "Объявления публикует автор материала")
+    if write and c.kind == "announcements":
+        from services.news import can_post_news
+        source_author=await session.scalar(select(NewsPost.author_user_id).where(NewsPost.id==c.context_id))
+        current=await session.get(User,actor.id)
+        if source_author != actor.id or not can_post_news(current):
+            raise MessagingError(403, "Объявления публикует автор материала с правом публикации")
     return c, m
 
 

@@ -138,6 +138,16 @@ def serve(directory: Path, role: str, listener: socket.socket) -> None:
     import uvicorn
     from api.main import app
 
+    from starlette.responses import FileResponse
+
+    @app.get("/audit/components", include_in_schema=False)
+    async def component_examples():
+        return FileResponse(ROOT / "docs/rebuild/components.html")
+
+    @app.get("/audit/components.js", include_in_schema=False)
+    async def component_controls():
+        return FileResponse(ROOT / "docs/rebuild/components.js", media_type="text/javascript")
+
     server = uvicorn.Server(uvicorn.Config(app, host=HOST, proxy_headers=False, access_log=False))
     server.run(sockets=[listener])
 

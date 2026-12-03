@@ -16,34 +16,39 @@ from services.messaging.access import now
 from services.tasks import change_status, create_task, delete_task
 
 
-async def test_moderation_and_expired_cursor_show_only_intended_material(session,world):
+async def test_moderation_and_expired_cursor_show_only_intended_material(session, world):
     from datetime import timedelta
     from sqlalchemy import update
     from services.messaging.messages import prune_events
-    a,b=world["leader_moscow"],world["coordinator"]
-    admin=world["superuser"]
-    cid=await direct(session,a,b)
-    m=await msg.send(session,a,cid,"safe-report","Спорный учебный фрагмент")
-    await msg.send(session,a,cid,"never-report","Посторонний материал")
-    await msg.change_message(session,b,cid,m["id"],"pin",enabled=True)
+
+    a, b = world["leader_moscow"], world["coordinator"]
+    admin = world["superuser"]
+    cid = await direct(session, a, b)
+    m = await msg.send(session, a, cid, "safe-report", "Спорный учебный фрагмент")
+    await msg.send(session, a, cid, "never-report", "Посторонний материал")
+    await msg.change_message(session, b, cid, m["id"], "pin", enabled=True)
     await session.commit()
-    assert (await msg.history(session,b,cid))["items"][0]["pinned"]
-    rid=(await msg.report(session,b,cid,m["id"],reason="Просьба рассмотреть"))["id"]
+    assert (await msg.history(session, b, cid))["items"][0]["pinned"]
+    rid = (await msg.report(session, b, cid, m["id"], reason="Просьба рассмотреть"))["id"]
     await session.commit()
     with pytest.raises(msg.MessagingError):
-        await msg.complaints(session,b)
-    rows=await msg.complaints(session,admin)
-    assert len(rows)==1 and rows[0]["excerpt"]=="Спорный учебный фрагмент"
+        await msg.complaints(session, b)
+    rows = await msg.complaints(session, admin)
+    assert len(rows) == 1 and rows[0]["excerpt"] == "Спорный учебный фрагмент"
     with pytest.raises(msg.MessagingError):
-        await msg.history(session,admin,cid)
-    await msg.resolve_report(session,admin,rid)
+        await msg.history(session, admin, cid)
+    await msg.resolve_report(session, admin, rid)
     await session.commit()
-    assert await msg.complaints(session,admin)==[]
-    await session.execute(update(Outbox).where(Outbox.conversation_id==cid).values(created_at=now()-timedelta(days=8)))
-    assert await prune_events(session)>0
+    assert await msg.complaints(session, admin) == []
+    await session.execute(
+        update(Outbox)
+        .where(Outbox.conversation_id == cid)
+        .values(created_at=now() - timedelta(days=8))
+    )
+    assert await prune_events(session) > 0
     await session.commit()
-    reset=await msg.events(session,b,cid,after=1)
-    assert reset["reset"] and reset["cursor"]>1 and not reset["events"]
+    reset = await msg.events(session, b, cid, after=1)
+    assert reset["reset"] and reset["cursor"] > 1 and not reset["events"]
 
 
 async def test_removal_of_account_and_region_transfer_preserve_scoped_history(session, world):
@@ -100,6 +105,86 @@ async def test_addressed_invitation_cannot_read_until_accepted_and_cannot_replay
     sent = await msg.send(session, b, invitation["id"], "accepted", "Теперь доступно")
     await session.commit()
     assert (await msg.history(session, a, invitation["id"]))["items"][0]["id"] == sent["id"]
+
+
+async def test_exclusion_cleans_all_private_person_references(session, world):
+    from database import messaging_models as models
+    from database.models import Member, User
+    from services.admin_actions import exclude_member
+
+    other = world["leader_moscow"]
+    member = Member(full_name="Учебный участник", region_id=world["moscow"].id)
+    session.add(member)
+    await session.flush()
+    user = User(member_id=member.id, full_name=member.full_name, role="participant")
+    session.add(user)
+    await session.flush()
+    uid, mid = user.id, member.id
+    group = await msg.create_room(session, user, "group", title="Учебная группа")
+    sent = await msg.send(session, user, group["id"], "exclude-record", "Общая запись")
+    message_id = sent["id"]
+    await msg.invite_code(session, user)
+    await msg.contact_settings(session, user, allow_requests=True)
+    uploaded = Attachment(
+        id="exclude-example",
+        conversation_id=group["id"],
+        uploader_id=uid,
+        message_id=message_id,
+        filename="учебный.txt",
+        kind="file",
+        size_bytes=1,
+        mime_type="text/plain",
+        storage_key="messaging/exclude-example",
+        created_at=now(),
+    )
+    report = models.MessagingReport(
+        reporter_id=uid,
+        reviewer_id=uid,
+        message_id=message_id,
+        reason="Учебная проверка",
+        excerpt="Общая запись",
+        created_at=now(),
+    )
+    session.add_all(
+        [
+            uploaded,
+            report,
+            models.MessagingReaction(message_id=message_id, user_id=uid, emoji="👍"),
+            models.MessagingMention(message_id=message_id, user_id=uid),
+            models.MessagingBlock(owner_id=uid, user_id=other.id),
+            models.MessagingBlock(owner_id=other.id, user_id=uid),
+            models.MessagingDelivery(
+                message_id=message_id, user_id=uid, channel="telegram", available_at=now()
+            ),
+            models.MessagingRequestLog(user_id=uid, category="contact", created_at=now()),
+        ]
+    )
+    await session.commit()
+    report_id = report.id
+    private_refs = [
+        models.MessagingMembership.user_id,
+        models.MessagingReaction.user_id,
+        models.MessagingMention.user_id,
+        models.MessagingBlock.owner_id,
+        models.MessagingBlock.user_id,
+        models.MessagingContactCode.user_id,
+        models.MessagingContactPreference.user_id,
+        models.MessagingDelivery.user_id,
+        models.MessagingRequestLog.user_id,
+    ]
+    for column in private_refs:
+        assert await session.scalar(select(func.count()).where(column == uid))
+
+    await exclude_member(session, mid)
+    session.expire_all()
+    for column in private_refs:
+        assert await session.scalar(select(func.count()).where(column == uid)) == 0
+    saved = await session.get(Message, message_id)
+    assert saved.author_id is None and saved.body == "Общая запись"
+    saved_file = await session.get(Attachment, "exclude-example")
+    assert saved_file.uploader_id is None and saved_file.message_id == message_id
+    saved_report = await session.get(models.MessagingReport, report_id)
+    assert saved_report.reporter_id is None and saved_report.reviewer_id is None
 
 
 async def test_announcement_only_points_to_published_source_and_expires_with_source(session, world):

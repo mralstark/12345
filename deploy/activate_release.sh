@@ -34,6 +34,16 @@ python3 -m venv "$bundle/env"
 chmod -R go+rX "$bundle/env"
 (cd "$bundle/source"; "$bundle/env/bin/python" -m scripts.release_migrations --plan) > "$bundle/migrations.txt"
 printf '%s\n' "$checksum" > "$bundle/source.sha256"
+units=(bratstvo-api.socket bratstvo-api.service bratstvo-bot.service bratstvo-monitor.service bratstvo-monitor.timer bratstvo-backup.service bratstvo-backup.timer)
+timers=(bratstvo-monitor.timer bratstvo-backup.timer)
+install -d -m 0700 "$bundle/units"
+for unit in "${units[@]}"; do
+    if [[ -e /etc/systemd/system/$unit ]]; then cp -p "/etc/systemd/system/$unit" "$bundle/units/$unit"; fi
+done
+for unit in "${timers[@]}"; do
+    if systemctl is-active --quiet "$unit"; then touch "$bundle/units/$unit.active"; fi
+    if systemctl is-enabled --quiet "$unit"; then touch "$bundle/units/$unit.enabled"; fi
+done
 # Some legacy installs predate the backup unit. Use the reviewed new unit only
 # when one is absent; operator-managed unit overrides remain intact.
 if ! systemctl cat bratstvo-backup.service >/dev/null 2>&1; then
@@ -53,7 +63,10 @@ done
 tar --exclude='__pycache__' -czf "$bundle/previous-code.tar.gz" -C "$app" -- "${existing[@]}"
 chgrp bratstvo "$bundle/previous-code.tar.gz"
 chmod 0640 "$bundle/previous-code.tar.gz"
-run_app() { (cd "$app"; sudo -u bratstvo "$app/.venv/bin/python" "$@"); }
+run_app() {
+    systemd-run --quiet --wait --pipe --collect --property=User=bratstvo --property="WorkingDirectory=$app" \
+        --property=LoadCredential=data-keyring:/run/bratstvo-keys/data-keyring.json "$app/.venv/bin/python" "$@"
+}
 
 # Persist ownership of the old and new paths before the switch. No data backup
 # is automatically restored: writes acknowledged after a cutover must survive.
@@ -66,6 +79,7 @@ restore() {
     local failure=${1:-1}
     trap - ERR INT TERM HUP
     set -e
+    pause_timers
     systemctl stop bratstvo-api.socket bratstvo-api bratstvo-bot
     if [[ -f "$bundle/migrations-started" ]] && ! run_app -m scripts.check_rollback_compatibility "$bundle/previous-code.tar.gz"; then
         if run_app -m scripts.check_rollback_compatibility --pre-messaging "$bundle/previous-code.tar.gz"; then
@@ -87,16 +101,29 @@ restore() {
     systemctl start bratstvo-bot
     systemctl is-active --quiet bratstvo-api
     systemctl is-active --quiet bratstvo-bot
+    resume_timers
     unlink "$releases/incomplete"
     echo "Previous code, environment and proxy restored. Bundle $bundle" >&2
     exit "$failure"
 }
 # Restore rendered host units, including local variations and absent old units.
-units=(bratstvo-api.socket bratstvo-api.service bratstvo-bot.service bratstvo-monitor.service bratstvo-monitor.timer bratstvo-backup.service bratstvo-backup.timer)
-install -d -m 0700 "$bundle/units"
-for unit in "${units[@]}"; do
-    if [[ -e /etc/systemd/system/$unit ]]; then cp -p "/etc/systemd/system/$unit" "$bundle/units/$unit"; fi
-done
+pause_timers() {
+    local timer service
+    for timer in "${timers[@]}"; do
+        if systemctl is-active --quiet "$timer"; then systemctl stop "$timer"; fi
+        service="${timer%.timer}.service"
+        # A timer can already have started a job. Let that job complete before replacing files.
+        if systemctl cat "$service" >/dev/null 2>&1; then
+            while systemctl is-active --quiet "$service"; do sleep 1; done
+        fi
+    done
+}
+resume_timers() {
+    local timer
+    for timer in "${timers[@]}"; do
+        if [[ -f "$bundle/units/$timer.active" ]]; then systemctl start "$timer"; fi
+    done
+}
 restore_units() {
     for unit in "${units[@]}"; do
         if [[ -e "$bundle/units/$unit" ]]; then cp -p "$bundle/units/$unit" "/etc/systemd/system/$unit"
@@ -106,8 +133,8 @@ restore_units() {
 }
 {
     printf '#!/usr/bin/env bash\nset -euo pipefail\n'
-    declare -p app bundle releases cert_site stamp units
-    declare -f run_app probe restore_units restore
+    declare -p app bundle releases cert_site stamp units timers
+    declare -f run_app probe pause_timers resume_timers restore_units restore
     printf '%s\n' 'exec 9>/run/lock/bratstvo-deploy.lock' 'flock -n 9' \
         '[[ "$(readlink "$releases/incomplete")" == "$bundle" ]]' 'restore 0'
 } > "$bundle/recover.sh"
@@ -116,6 +143,7 @@ ln -s "$bundle" "$releases/incomplete"
 trap 'failure=$?; if (( BASH_SUBSHELL > 0 )); then exit "$failure"; fi; restore "$failure"' ERR
 trap 'restore 130' INT
 trap 'restore 143' TERM HUP
+pause_timers
 systemctl stop bratstvo-api.socket bratstvo-api bratstvo-bot
 python3 "$bundle/release_bundle.py" switch "$app" "$bundle"
 APP_DIR="$app" BRATSTVO_DEFER_START=1 bash "$app/deploy/sync_units.sh"
@@ -126,7 +154,7 @@ probe > "$bundle/client-version.json"
 systemctl start bratstvo-bot
 systemctl is-active --quiet bratstvo-api
 systemctl is-active --quiet bratstvo-bot
-systemctl enable --now bratstvo-backup.timer bratstvo-monitor.timer
+resume_timers
 unlink "$releases/incomplete"
 trap - ERR INT TERM HUP
 echo "Release active. Previous code and dependencies: $bundle"

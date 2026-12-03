@@ -736,6 +736,7 @@
     async function tick() {
       clearTimeout(timer);
       if (!valid()) return;
+      let completedPoll = false;
       if (!document.hidden && navigator.onLine !== false) {
         try {
           if (first || !active || active.listDue()) await refreshList();
@@ -745,7 +746,7 @@
             await resolveLink(ctx.link);
           }
           first = false;
-          if (active) await active.sync();
+          if (active) completedPoll = await active.sync();
           retryCount = 0;
         } catch (e) {
           if (!valid()) return;
@@ -760,8 +761,10 @@
           listStatus.textContent = e.message;
         }
       }
-      if (valid())
-        timer = setTimeout(tick, (active ? 850 : 4500) * Math.min(8, 2 ** retryCount) + Math.random() * 350);
+      if (valid()) {
+        const delay = completedPoll ? 120 : active ? 850 : 4500;
+        timer = setTimeout(tick, delay * Math.min(8, 2 ** retryCount) + Math.random() * 120);
+      }
     }
     function wake() {
       if (!document.hidden && !signal.aborted) {

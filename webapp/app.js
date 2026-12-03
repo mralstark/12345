@@ -26,10 +26,6 @@ import {
   submitOnce
 } from "./ui/dialogs.js";
 import {
-  renderAcademyManage, renderDashboard, renderMembers,
-  renderUniversities
-} from "./features/management.js";
-import {
   renderFinance,
   renderFunding
 } from "./features/finance.js";
@@ -37,9 +33,6 @@ import {
   renderEvents,
   renderParticipantEvents
 } from "./features/events.js";
-import {
-  renderDocuments
-} from "./features/documents.js";
 import {
   renderCells
 } from "./features/cells.js";
@@ -63,9 +56,6 @@ import {
   renderBallManagement
 } from "./features/academy.js";
 import {
-  renderShop
-} from "./features/shop.js";
-import {
   articleUI, openLinkedPost, refreshMedia, rememberNewsPhotoSize, renderHome, renderNews,
   renewVisibleMedia
 } from "./features/feed.js";
@@ -73,10 +63,23 @@ import {
   renderBureau,
   renderPersonPage
 } from "./features/people.js";
-import {
-  renderRegisterView
-} from "./features/registration.js";
 
+
+// Load infrequent screens only on entry; a slow import cannot reopen a screen the user left.
+function deferredScreen(load, name) {
+  return async (generation, ...args) => {
+    const feature = await load();
+    if (generation === viewGen) return feature[name](generation, ...args);
+  };
+}
+const management = () => import('./features/management.js');
+const renderDashboard = deferredScreen(management, 'renderDashboard');
+const renderMembers = deferredScreen(management, 'renderMembers');
+const renderUniversities = deferredScreen(management, 'renderUniversities');
+const renderAcademyManage = deferredScreen(management, 'renderAcademyManage');
+const renderDocuments = deferredScreen(() => import('./features/documents.js'), 'renderDocuments');
+const renderShop = deferredScreen(() => import('./features/shop.js'), 'renderShop');
+const renderRegisterView = deferredScreen(() => import('./features/registration.js'), 'renderRegisterView');
 
 let messengerScreen = null, messengerLink = null, messengerOwner = null, messengerUnread = 0;
 const messengerDraftKey = 'academist.messages.v1';
@@ -846,7 +849,10 @@ function forgetMessengerAccount() {
   messengerLink = null; messengerUnread = 0; messengerOwner = null;
   window.CabinetMessenger?.clearMemory();
   clearTimeout(summaryTimer); summaryController?.abort(); summaryController=null;
-  if (summaryWake) document.removeEventListener('visibilitychange',summaryWake);
+  if (summaryWake) {
+    document.removeEventListener('visibilitychange',summaryWake);
+    window.removeEventListener('focus',summaryWake);
+  }
   summaryWake=null;summaryMarks.clear();summaryReady=false;
   try { sessionStorage.removeItem(messengerDraftKey); } catch (_) {}
 }
@@ -867,7 +873,7 @@ function syncMessengerIdentity() {
   if (owner && !summaryController) {
     summaryController=new AbortController();
     const ownerSignal=summaryController.signal;
-    let busy=false;
+    let busy=false, wakeRequested=false;
     const pulse=async()=>{
       clearTimeout(summaryTimer);
       if (ownerSignal.aborted || busy) return;
@@ -878,7 +884,11 @@ function syncMessengerIdentity() {
         if (ownerSignal.aborted || owner!==messengerOwner || document.hidden) return;
         const incoming=summaryReady && (result.items||[]).find(item=>item.notify_unread>0 &&
           item.notify_seq>(summaryMarks.get(item.id)||0));
-        summaryMarks=new Map((result.items||[]).map(item=>[item.id,item.notify_seq||0]));
+        // A visible background window can refresh its badge. Keep a new signal
+        // claimable when this window gains focus again.
+        if (!summaryReady || state.tab==='messenger' || document.hasFocus()) {
+          summaryMarks=new Map((result.items||[]).map(item=>[item.id,item.notify_seq||0]));
+        }
         summaryReady=true;
         if (incoming && state.tab!=='messenger' && document.hasFocus()) {
           const claimed=await messengerRequest(owner,'/notifications/claim',{method:'POST',signal:ownerSignal});
@@ -898,9 +908,16 @@ function syncMessengerIdentity() {
         }
         if (messengerUnread!==result.unread) {messengerUnread=result.unread;renderTabs();}
       } catch(e) { if (!ownerSignal.aborted && [401,403].includes(e.status)) forgetMessengerAccount(); }
-      finally {busy=false;if(!ownerSignal.aborted && !document.hidden)summaryTimer=setTimeout(pulse,18000);}
+      finally {
+        busy=false;
+        if(!ownerSignal.aborted && !document.hidden)summaryTimer=setTimeout(pulse,wakeRequested ? 0 : 18000);
+        wakeRequested=false;
+      }
     };
-    summaryWake=pulse;document.addEventListener('visibilitychange',summaryWake);summaryTimer=setTimeout(pulse,500);
+    summaryWake=()=>{if(busy)wakeRequested=true;else void pulse();};
+    document.addEventListener('visibilitychange',summaryWake);
+    window.addEventListener('focus',summaryWake);
+    summaryTimer=setTimeout(pulse,500);
   }
 }
 
@@ -966,7 +983,8 @@ function workQueueHtml() {
     ? [['tasks', 'Новые задачи', counts.new_tasks], ['myEvents', 'Новые события', counts.personal_events]]
     : state.cabinetMode === 'own'
       ? [['tasks', 'Новые сдачи на проверку', counts.unseen_reviews], ['applications', 'Новые заявки', state.me.is_supervisor && counts.pending_applications]]
-      : [];
+      : [['tasks', 'Новые сдачи на проверку', !hasOwnCabinet() && counts.unseen_reviews],
+         ['members', 'Участники с новыми покупками', counts.regions?.[state.regionId]?.new_purchases]];
   const items = links.filter(([, , count]) => Number(count) > 0);
   if (!items.length) return '';
   return '<nav class="work-queue" aria-label="Требуют внимания">' + items.map(([id, label, count]) =>

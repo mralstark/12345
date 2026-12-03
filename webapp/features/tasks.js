@@ -241,9 +241,9 @@ function taskCard(task, back = closeModal) {
           note.required = true;
           note.focus();
           if (note.dataset.prompted) note.reportValidity();
+          else protectDraft(originDialog, originDialog.querySelector('#taskClose'), () => Boolean(note.value.trim()), 'Закрыть без отправки причины?');
           note.dataset.prompted = '1';
           event.currentTarget.textContent = 'Отправить на доработку';
-          protectDraft(originDialog, originDialog.querySelector('#taskClose'), () => Boolean(note.value.trim()), 'Закрыть без отправки причины?');
           return;
         }
         // Снятие — не статус, а удаление: спрашиваем, потому что вернуть

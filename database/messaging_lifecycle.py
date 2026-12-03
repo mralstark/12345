@@ -5,6 +5,27 @@ from sqlalchemy import event, inspect
 from database.base import Base
 
 
+# Earlier migrations call create_all() while upgrading populated legacy tables.
+# SQLite accepts a trigger with missing columns and then rejects unrelated ALTERs.
+SOURCE_COLUMNS = {
+    "users": {"id", "member_id", "is_active"},
+    "members": {"id", "region_id", "cell_id", "is_active"},
+    "regions": {"id", "leader_user_id", "is_active"},
+    "university_cells": {"id", "region_id", "leader_user_id", "is_active"},
+    "coordinator_regions": {"region_id", "coordinator_user_id"},
+    "tasks": {"id"},
+    "news_posts": {"id"},
+}
+
+
+def lifecycle_ready(conn):
+    columns = inspect(conn).get_multi_columns(filter_names=list(SOURCE_COLUMNS))
+    available = {table: {col["name"] for col in fields} for (_, table), fields in columns.items()}
+    return all(
+        required <= available.get(table, set()) for table, required in SOURCE_COLUMNS.items()
+    )
+
+
 # Every template below is application-owned DDL. Identifiers and predicates never use request data.
 def revoke(kind, context, uid):
     return (
@@ -152,6 +173,12 @@ def install(metadata, conn, **kw):
         return
     tables = set(inspect(conn).get_table_names())
     if not {"messaging_messages", "messaging_memberships", "messaging_contact_codes"} <= tables:
+        return
+    if not lifecycle_ready(conn):
+        if dialect == "sqlite":
+            # Repair an interrupted upgrade that already installed invalid legacy triggers.
+            for _, name, *_ in specs():
+                conn.exec_driver_sql(f"DROP TRIGGER IF EXISTS cabinet_msg_{name}")
         return
     for relation, name, action, condition, statements in specs():
         if relation not in tables:

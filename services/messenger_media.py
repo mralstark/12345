@@ -217,6 +217,12 @@ async def upload(session, actor, cid, request, kind, encoded_name):
             mime, suffix = await _work(_validated_document, payload, name)
         if len(payload) > maximum:
             raise HTTPException(413, "Подготовленный файл превышает разрешённый размер")
+        if getattr(request.state, "audit_actor_id", None) is not None:
+            from api.auth import get_current_user
+            from api.messenger_access import messenger_actor
+
+            current = await get_current_user(request, request.headers.get("authorization", ""))
+            actor = await messenger_actor(request, current, actor.id)
         # Check again under the transaction gate after potentially lengthy decoding.
         await access(session, actor, cid, write=True)
         count, total = (

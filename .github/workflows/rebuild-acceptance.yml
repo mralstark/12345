@@ -70,6 +70,41 @@ jobs:
         with:
           name: postgres-acceptance
           path: test-artifacts/postgres/
+  roles:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.12'
+          cache: pip
+      - uses: actions/setup-node@395ad3262231945c25e8478fd5baf05154b1d79f
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: python -m pip install --require-hashes -r requirements.lock
+      - run: npm ci --prefix scripts/browser-tests --ignore-scripts
+      - run: node scripts/browser-tests/node_modules/playwright/cli.js install --with-deps chromium
+      - name: Compare eight accounts on an isolated real API
+        env:
+          NODE_PATH: ${{ github.workspace }}/scripts/browser-tests/node_modules
+          CABINET_PLAYWRIGHT_PATH: ${{ github.workspace }}/scripts/browser-tests/node_modules/playwright
+        run: |
+          git clone --quiet --no-checkout . "$RUNNER_TEMP/cabinet-baseline"
+          git -C "$RUNNER_TEMP/cabinet-baseline" checkout --quiet --detach cee5544b6490b316445dced07bca17406b9fdb60
+          python -m scripts.qa_cabinet_roles --source "$RUNNER_TEMP/cabinet-baseline" --out test-artifacts/roles-before --measure-only
+          python -m scripts.qa_cabinet_roles --out test-artifacts/roles
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        if: always()
+        with:
+          name: cabinet-role-evidence
+          path: test-artifacts/roles*
+          retention-days: 7
+
   browser:
     runs-on: ubuntu-24.04
     timeout-minutes: 30

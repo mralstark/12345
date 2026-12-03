@@ -85,12 +85,39 @@ async function main() {
       await user.room.getByRole('button', {name: 'Отправить сообщение', exact: true}).click();
     }
     await check('M05/M08 · Два браузерных сеанса и получение сообщения', async () => {
-      const time = performance.now();
-      await send(p, sample);
-      await p.room.getByText(sample, {exact: true}).waitFor();
-      timings.ack_ms = Math.round(performance.now() - time);
-      await l.room.getByText(sample, {exact: true}).waitFor();
-      timings.second_client_ms = Math.round(performance.now() - time);
+      async function markPaint(user, selector) {
+        await user.page.evaluate(({selector, sample}) => {
+          window.renderStamp = null;
+          const observer = new MutationObserver(() => {
+            if ([...document.querySelectorAll(selector)].some((node) => node.textContent === sample)) {
+              window.renderStamp = performance.timeOrigin + performance.now();
+              observer.disconnect();
+            }
+          });
+          observer.observe(document.querySelector('.chat-room'), {childList:true, subtree:true});
+        }, {selector, sample});
+      }
+      await p.room.getByRole('textbox', {name: 'Текст сообщения'}).fill(sample);
+      await markPaint(p, '.chat-pending .chat-body');
+      await markPaint(l, '.chat-lines .chat-body');
+      timings.visibility = await Promise.all([p, l].map((r) => r.page.evaluate(() => document.visibilityState)));
+      assert.deepEqual(timings.visibility, ['visible', 'visible']);
+      await p.room.locator('.chat-send').evaluate(n => n.addEventListener('click', () => {
+        window.clickStamp = performance.timeOrigin + performance.now();
+      }, {capture:true, once:true}));
+      const ack = p.page.waitForResponse(r => r.url().endsWith('/' + cid + '/messages') && r.request().method() === 'POST');
+      await p.room.locator('.chat-send').click();
+      const response = await ack;
+      assert(response.ok());
+      await response.finished();
+      const net = response.request().timing();
+      await l.page.waitForFunction(() => Number.isFinite(window.renderStamp));
+      const click = await p.page.evaluate(() => window.clickStamp);
+      timings.local_echo_ms = Math.round((await p.page.evaluate(() => window.renderStamp)) - click);
+      timings.ack_ms = Math.round(net.startTime + net.responseEnd - click);
+      timings.second_client_ms = Math.round((await l.page.evaluate(() => window.renderStamp)) - click);
+      assert(timings.local_echo_ms >= 0 && timings.local_echo_ms <= 250);
+      assert(timings.ack_ms >= 0 && timings.second_client_ms >= 0);
     });
     const findItem = (user, value) =>
       user.room
@@ -155,8 +182,19 @@ async function main() {
       await startVoice();
       await p.room.getByText(/Нет доступа к микрофону/).waitFor();
       await p.ctx.grantPermissions(['microphone'], {origin: p.origin});
+      await p.page.goto(p.origin + '/?conversation=' + cid);
+      result.microphone = await p.page.evaluate(async () => ({
+        secure: isSecureContext,
+        permission: (await navigator.permissions.query({name:'microphone'})).state,
+        inputs: (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'audioinput').length,
+        formats: ['audio/webm;codecs=opus','audio/ogg;codecs=opus','audio/mp4'].filter(t => MediaRecorder.isTypeSupported(t)),
+        serverFormats: (await (await fetch('/api/messenger/capabilities')).json()).voice_formats
+      }));
       await startVoice();
-      await p.room.getByText('Идёт запись', {exact: true}).waitFor();
+      await p.room.getByText('Идёт запись', {exact: true}).waitFor({timeout:5000}).catch(async () => {
+        throw new Error('Микрофон со включённым доступом: ' + JSON.stringify(result.microphone) +
+          ' · ' + (await p.room.locator('.chat-composer [role=status]').allTextContents()).join(' '));
+      });
       await p.room.getByRole('button', {name: 'Отменить запись', exact: true}).click();
       await p.room.getByText('Запись отменена.', {exact: true}).waitFor();
       await startVoice();
@@ -182,6 +220,12 @@ async function main() {
       await l.page.waitForFunction(() => document.querySelector('.chat-dialog audio')?.currentTime > 0);
       await l.page.screenshot({path: path.join(out, 'voice-playback.png')});
       await l.page.getByRole('dialog').getByRole('button', {name: 'Закрыть', exact: true}).click();
+      await p.page.evaluate(() => Object.defineProperty(window, 'MediaRecorder', {configurable:true, value:undefined}));
+      await p.room.getByRole('button', {name:'Голосовое сообщение',exact:true}).click();
+      const fallback = p.page.getByRole('dialog');
+      await fallback.getByText('В этом браузере можно отправить готовую аудиозапись.').waitFor();
+      await fallback.getByRole('button', {name:'Выбрать аудиофайл'}).waitFor();
+      await fallback.getByRole('button', {name:'Закрыть',exact:true}).click();
     });
     await check('M06/M11 · Поиск, переход, правка и удаление', async () => {
       await p.room.getByRole('button', {name: 'Действия с чатом'}).click();
@@ -365,6 +409,7 @@ async function main() {
       }
       async function notify(suffix) {
         await p.page.bringToFront();
+        await p.page.goto(p.origin);
         await p.page.locator('[data-tab=tasks]').click();
         await p.page.locator('#taskList').waitFor();
         await pulse();
@@ -373,9 +418,15 @@ async function main() {
           data: {text: fake, client_message_id: 'test-inapp-' + stamp + '-' + suffix}
         });
         assert(response.ok());
-        await pulse();
+        const snapshot = await (await pulse()).json();
         const toast = p.page.locator('[data-messenger-private-toast]');
-        await toast.waitFor();
+        await toast.waitFor({timeout:4000}).catch(async () => {
+          const seen = snapshot.items?.find(i=>i.id===cid);
+          const state = await p.page.evaluate(()=>({focus:document.hasFocus(), visible:document.visibilityState,
+            active:document.querySelector('[data-tab][aria-current=page]')?.dataset.tab}));
+          throw new Error('Всплывающее уведомление ' + suffix + ' не появилось ' +
+            JSON.stringify({state, notify:seen?.notify_seq, unread:seen?.notify_unread, preview:seen?.preview===fake}));
+        });
         assert.equal(await toast.textContent(), fake);
         return toast;
       }

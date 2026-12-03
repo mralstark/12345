@@ -8,6 +8,11 @@ const output = process.argv[2];
 const origin = process.env.CABINET_QA_ORIGIN;
 if (new URL(origin).hostname !== '127.0.0.1') throw Error('This runner requires a loopback test API');
 
+async function ready(page) {
+  await page.waitForFunction(()=>{ const view=document.querySelector('#view');
+    return view && view.children.length>0 && view.getAttribute('aria-busy')!=='true' && !view.querySelector('.section-refresh,.section-skeleton,.loader'); });
+}
+
 async function destination(page, id, label) {
   const button = page.locator('#tabs button[data-tab="' + id + '"]');
   if (await button.isVisible()) return button.click();
@@ -24,16 +29,20 @@ async function start(browser, account, width, scale=1) {
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
+  const cdp=browser.browserType().name()==='chromium' ? await context.newCDPSession(page) : null;
+  if(cdp) await cdp.send('Performance.enable');
   const started = performance.now();
   const [identity] = await Promise.all([page.waitForResponse(r=>r.url()===origin+'/api/me'),page.goto(origin)]);
   const me = await identity.json();
   assert.equal(me.id, account.id); assert.equal(me.role, account.role);
   await page.locator('#tabs .tab--active').waitFor();
-  await page.locator('#view .loader').waitFor({state:'hidden'});
+  await ready(page);
   const firstMs = Math.round(performance.now()-started);
+  const metrics=cdp ? (await cdp.send('Performance.getMetrics')).metrics : [];
+  const jsMs=cdp ? Math.round((metrics.find(m=>m.name==='ScriptDuration')?.value || 0)*1000) : null;
   if (scale!==1) await page.evaluate(f=>{document.documentElement.style.fontSize=f+'%';},scale*100);
   await page.evaluate(()=>document.fonts.ready);
-  return {context,page,errors,firstMs};
+  return {context,page,errors,firstMs,jsMs};
 }
 
 async function main() {
@@ -49,16 +58,16 @@ async function main() {
   }
   try {
     for(let i=0;i<3;i++) {
-      const {context,page,firstMs,errors}=await start(browser,accounts.participant,390);
+      const {context,page,firstMs,errors,jsMs}=await start(browser,accounts.participant,390);
       try {
         await page.getByRole('button',{name:'Поиск по всем публикациям'}).click();
         const from=performance.now();
         await page.getByRole('searchbox',{name:'Поиск по ленте'}).fill('секретаря');
         await page.locator('#feedArchive button').filter({hasText:'Как вести протокол встречи'}).first().waitFor();
         const searchMs=Math.round(performance.now()-from);
-        const timing=await page.evaluate(()=>{const entries=performance.getEntriesByType('resource').filter(x=>x.initiatorType==='script');
+        const timing=await page.evaluate(()=>{const entries=performance.getEntriesByType('resource').filter(x=>new URL(x.name).pathname.endsWith('.js'));
           return {scriptRequests:entries.length,scriptTransferBytes:entries.reduce((a,x)=>a+x.transferSize,0)};});
-        results.samples.push({firstMs,searchMs,...timing}); assert.deepEqual(errors,[]);
+        results.samples.push({firstMs,jsMs,searchMs,...timing}); assert.deepEqual(errors,[]);
       } finally {await context.close();}
     }
     if (!process.argv.includes('--measure-only')) {
@@ -90,9 +99,11 @@ async function main() {
             assert.ok(await sheet.locator('[data-cabinet]').count()>=2);
             await picture(page,role+'-contexts');
             const org=sheet.locator('[data-cabinet]').filter({hasText:/Москва|Управлен|ячейк/i}).first();
+            const switched=performance.now();
             await org.click();
             await sheet.waitFor({state:'hidden'});
-            await page.locator('#view .loader').waitFor({state:'hidden'});
+            await ready(page);
+            (results.switchMs ||= {})[role]=Math.round(performance.now()-switched);
             await picture(page,role+'-work');
           }
           assert.deepEqual(errors,[],role+' JS errors');

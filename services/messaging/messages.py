@@ -548,23 +548,12 @@ async def search(
     # A direct request in a pending state never exposes any messages.
     pending = select(Membership.conversation_id).where(Membership.state != "active")
     allowed = allowed.where(or_(Conversation.kind != "direct", ~Conversation.id.in_(pending)))
-    floors = {c.id: m.since_seq for c, m in (await session.execute(allowed)).all()}
-    if not floors:
-        return {"items": [], "next_before": None}
+    scope = allowed.with_only_columns(
+        Conversation.id.label("room_id"), Membership.since_seq
+    ).subquery()
+    visible = and_(Message.conversation_id == scope.c.room_id, Message.seq >= scope.c.since_seq)
     query = (
-        select(Message.id, Message.body)
-        .join(
-            Membership,
-            and_(
-                Membership.conversation_id == Message.conversation_id,
-                Membership.user_id == actor.id,
-            ),
-        )
-        .where(
-            Message.conversation_id.in_(floors),
-            Message.seq >= Membership.since_seq,
-            Message.deleted_at.is_(None),
-        )
+        select(Message.id, Message.body).join(scope, visible).where(Message.deleted_at.is_(None))
     )
     if before is not None:
         query = query.where(Message.id < before)
@@ -589,13 +578,16 @@ async def search(
                     break
     finally:
         await rows.close()
-    page = list(
-        await session.scalars(
-            select(Message).where(Message.id.in_(found[:size])).order_by(Message.id.desc())
-        )
+    page = await session.execute(
+        select(Message, scope.c.since_seq)
+        .join(scope, visible)
+        .where(Message.id.in_(found[:size]), Message.deleted_at.is_(None))
+        .order_by(Message.id.desc())
     )
+    matches = page.all()
+    floors = {row.conversation_id: floor for row, floor in matches}
     return {
-        "items": await render(session, actor, page, floors),
+        "items": await render(session, actor, [row for row, _ in matches], floors),
         "next_before": found[size - 1] if len(found) > size else None,
     }
 
