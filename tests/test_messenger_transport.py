@@ -262,6 +262,7 @@ async def test_muted_revoked_and_leased_external_notifications(client, world):
     login(recipient)
     summary = (await client.get(BASE + "/summary")).json()
     assert summary["unread"] == 1 and summary["items"][0]["notify_unread"] == 0
+    assert not summary["items"][0]["pending_inapp"]
     login(world["leader_moscow"])
     async with async_session() as s:
         assert await claim(s) is None
@@ -269,6 +270,7 @@ async def test_muted_revoked_and_leased_external_notifications(client, world):
     login(recipient)
     summary = (await client.get(BASE + "/summary")).json()
     assert summary["unread"] == 2 and summary["items"][0]["notify_unread"] == 1
+    assert summary["items"][0]["pending_inapp"]
     assert summary["items"][0]["preview"] == ""
     await client.patch(address + "/preferences", json={"preview": True})
     assert (await client.get(BASE + "/summary")).json()["items"][0][
@@ -278,6 +280,8 @@ async def test_muted_revoked_and_leased_external_notifications(client, world):
         client.post(BASE + "/notifications/claim"), client.post(BASE + "/notifications/claim")
     )
     assert sorted(len(r.json()["items"]) for r in (first, second)) == [0, 1]
+    after_claim = (await client.get(BASE + "/summary")).json()
+    assert after_claim["unread"] == 2 and not after_claim["items"][0]["pending_inapp"]
     await client.patch(address + "/preferences", json={"preview": False})
     login(world["leader_moscow"])
     async with async_session() as s:
@@ -296,6 +300,53 @@ async def test_muted_revoked_and_leased_external_notifications(client, world):
     assert provider.await_count == 1
     async with async_session() as s:
         assert (await s.get(MessagingDelivery, ticket[0])).state == "suppressed"
+
+
+async def test_inapp_claim_uses_only_deliveries_matching_current_preferences(client, world):
+    address = await group(client, world)
+    recipient = world["coordinator"]
+
+    async def preferences(mode):
+        login(recipient)
+        response = await client.patch(
+            address + "/preferences", json={"notify_mode": mode, "preview": True}
+        )
+        assert response.status_code == 200, response.text
+
+    async def publish(key, mention=False):
+        login(world["leader_moscow"])
+        response = await client.post(
+            address + "/messages",
+            json={
+                "text": key,
+                "client_message_id": "notification-" + key,
+                "mention_ids": [recipient.id] if mention else [],
+            },
+        )
+        assert response.status_code == 200, response.text
+        return response.json()["seq"]
+
+    async def claim_items():
+        response = await client.post(BASE + "/notifications/claim")
+        assert response.status_code == 200, response.text
+        return [(r["notify_seq"], r["preview"], r["count"]) for r in response.json()["items"]]
+
+    await preferences("mentions")
+    a = await publish("A", mention=True)
+    await publish("B")
+    await preferences("all")
+    assert await claim_items() == [(a, "A", 1)]
+    assert await claim_items() == []
+
+    c = await publish("C")
+    d = await publish("D", mention=True)
+    await preferences("mentions")
+    assert await claim_items() == [(d, "D", 1)]
+    assert await claim_items() == []
+    await preferences("all")
+    assert await claim_items() == [(c, "C", 1)]
+    assert await claim_items() == []
+    assert (await client.get(BASE + "/summary")).json()["unread"] == 4
 
 
 async def test_vk_only_account_uses_same_message_in_its_browser_session(

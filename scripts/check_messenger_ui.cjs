@@ -140,17 +140,23 @@ async function main() {
     });
     await check('M03/M09 · Потерянный ACK и перезагрузка', async () => {
       const value = 'Доставка после перерыва ' + stamp;
-      await p.page.route(
-        '**/api/messenger/conversations/' + cid + '/messages',
-        async (route) => {
-          if (route.request().method() !== 'POST') return route.continue();
-          await route.fetch();
-          await route.abort('failed');
-        },
-        {times: 1}
-      );
-      await send(p, value);
-      await p.room.getByText('В очереди · отправка не подтверждена', {exact: true}).waitFor();
+      const base = '/api/messenger/conversations/' + cid + '/';
+      const delivery = url => url.origin === p.origin &&
+        (url.pathname === base + 'messages' || url.pathname === base + 'events' || url.pathname.startsWith(base + 'receipts/'));
+      let committed = false;
+      // Only the sender loses the response and incoming updates. The recipient and database stay online.
+      const interrupt = async route => {
+        if (route.request().method() === 'POST') committed = (await route.fetch()).ok();
+        await route.abort('failed');
+      };
+      await p.page.route(delivery, interrupt);
+      try {
+        await send(p, value);
+        await p.room.getByText('В очереди · отправка не подтверждена', {exact: true}).waitFor();
+        assert(committed, 'Сервер должен сохранить сообщение до потери ответа');
+      } finally {
+        await p.page.unroute(delivery, interrupt);
+      }
       await p.page.goto(p.origin + '/?conversation=' + cid);
       await p.room.getByText(value, {exact: true}).waitFor();
       await p.room
@@ -279,9 +285,14 @@ async function main() {
         .waitFor();
       assert.equal(await l.room.getByText(changed, {exact: true}).count(), 0);
     });
-    async function toRoom(who, id) {
+    async function toRoom(who, id, step = 'открытие разговора') {
       await who.page.goto(who.origin + '/?conversation=' + id);
-      await who.room.locator('h2').waitFor();
+      try {
+        await who.room.locator('h2').waitFor();
+      } catch (error) {
+        const status = await who.page.locator('.chat-list [data-status]').allTextContents();
+        throw new Error(step + ': ' + (status.join(' ') || error.message));
+      }
     }
     await check('B06 · Поручение, обсуждение, возврат с причиной и приёмка', async () => {
       await l.page.locator('#cabinetSwitch').click();
@@ -389,13 +400,21 @@ async function main() {
       assert.equal(await p.page.getByText('Участие подтверждаю.', {exact: true}).count(), 0);
     });
     await check('M09/M10 · Офлайн-черновик, перезагрузка, смена учебной личности', async () => {
-      await toRoom(p, cid);
+      // The hidden room is reachable by its link even when that first request briefly fails.
+      const roomUrl = p.origin + '/api/messenger/conversations/' + cid;
+      let interrupted = false;
+      await p.page.route(roomUrl, async route => {
+        interrupted = true;
+        await route.fulfill({status: 503, json: {detail: 'Временный перерыв связи'}});
+      }, {times: 1});
+      await toRoom(p, cid, 'Возвращение в скрытый разговор');
+      assert(interrupted);
       const compose = p.room.getByRole('textbox', {name: 'Текст сообщения'});
       await p.ctx.setOffline(true);
       const secret = 'Черновик участника ' + stamp;
       await compose.fill(secret);
       await p.ctx.setOffline(false);
-      await toRoom(p, cid);
+      await toRoom(p, cid, 'Перезагрузка с черновиком');
       assert.equal(await compose.inputValue(), secret);
       const pattern = p.origin + '/api/**';
       // Simulate changing the browser session on this origin. Both API servers are real,
@@ -410,7 +429,7 @@ async function main() {
           if (!/already handled|has been closed|was disposed|aborted|cancelled/i.test(e.message)) throw e;
         }
       });
-      await toRoom(p, cid);
+      await toRoom(p, cid, 'Вход другого владельца');
       assert.equal(await compose.inputValue(), '');
       assert.equal(
         await p.page.evaluate(
@@ -421,7 +440,7 @@ async function main() {
       );
       await p.page.goto('about:blank');
       await p.page.unrouteAll({behavior: 'wait'});
-      await toRoom(p, cid);
+      await toRoom(p, cid, 'Возвращение прежнего владельца');
       assert.equal(await compose.inputValue(), '');
     });
     await check('M10/M16 · Приватное уведомление очищается при отказе доступа и выходе', async () => {
@@ -429,7 +448,7 @@ async function main() {
       const prefs = await p.ctx.request.patch(p.origin + base + '/preferences', {
         data: {notify_mode: 'all', preview: true, sound: false}
       });
-      assert(prefs.ok());
+      assert(prefs.ok(), 'Настройки уведомлений, HTTP ' + prefs.status());
       const wake = () => p.page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
       async function pulse() {
         const reply = p.page.waitForResponse((r) => new URL(r.url()).pathname === '/api/messenger/summary');
@@ -442,13 +461,25 @@ async function main() {
         await p.page.locator('[data-tab=tasks]').click();
         await p.page.locator('#taskList').waitFor();
         await pulse();
+        const claimPath = p.origin + '/api/messenger/notifications/claim';
+        let refusedClaim;
+        if (suffix === 'B') {
+          await p.page.route(claimPath, route => route.fulfill({
+            status: 503, contentType: 'application/json', body: JSON.stringify({detail: 'Повторите запрос'})
+          }), {times: 1});
+          refusedClaim = p.page.waitForResponse(r => r.url() === claimPath && r.status() === 503);
+        }
         const fake = 'Пункт учебной повестки ' + stamp + ' ' + suffix;
         const response = await l.ctx.request.post(l.origin + base + '/messages', {
           data: {text: fake, client_message_id: 'test-inapp-' + stamp + '-' + suffix}
         });
         assert(response.ok());
+        if (refusedClaim) {
+          await pulse();
+          await refusedClaim;
+        }
         const snapshot = await (await pulse()).json();
-        const toast = p.page.locator('[data-messenger-private-toast]');
+        const toast = p.page.locator('[data-messenger-private-toast]').filter({hasText:fake});
         await toast.waitFor({timeout:4000}).catch(async () => {
           const seen = snapshot.items?.find(i=>i.id===cid);
           const state = await p.page.evaluate(()=>({focus:document.hasFocus(), visible:document.visibilityState,

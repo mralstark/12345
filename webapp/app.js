@@ -83,7 +83,7 @@ const renderRegisterView = deferredScreen(() => import('./features/registration.
 
 let messengerScreen = null, messengerLink = null, messengerOwner = null, messengerUnread = 0;
 const messengerDraftKey = 'academist.messages.v1';
-let summaryTimer=null, summaryWake=null, summaryController=null, summaryMarks=new Map(), summaryReady=false;
+let summaryTimer=null, summaryWake=null, summaryController=null;
 const state = {
   me: null,
   regionId: null,
@@ -853,7 +853,7 @@ function forgetMessengerAccount() {
     document.removeEventListener('visibilitychange',summaryWake);
     window.removeEventListener('focus',summaryWake);
   }
-  summaryWake=null;summaryMarks.clear();summaryReady=false;
+  summaryWake=null;
   try { sessionStorage.removeItem(messengerDraftKey); } catch (_) {}
 }
 
@@ -882,19 +882,16 @@ function syncMessengerIdentity() {
       try {
         const result=await messengerRequest(owner,'/summary',{signal:ownerSignal});
         if (ownerSignal.aborted || owner!==messengerOwner || document.hidden) return;
-        const incoming=summaryReady && (result.items||[]).find(item=>item.notify_unread>0 &&
-          item.notify_seq>(summaryMarks.get(item.id)||0));
-        // A visible background window can refresh its badge. Keep a new signal
-        // claimable when this window gains focus again.
-        if (!summaryReady || state.tab==='messenger' || document.hasFocus()) {
-          summaryMarks=new Map((result.items||[]).map(item=>[item.id,item.notify_seq||0]));
-        }
-        summaryReady=true;
+        const incoming=(result.items||[]).some(item=>item.pending_inapp);
         if (incoming && state.tab!=='messenger' && document.hasFocus()) {
           const claimed=await messengerRequest(owner,'/notifications/claim',{method:'POST',signal:ownerSignal});
-          if(ownerSignal.aborted || owner!==messengerOwner || document.hidden)return;
-          const signalItem=claimed.items?.[0];
-          if(signalItem)toast(signalItem.preview || 'Новое сообщение в чатах').dataset.messengerPrivateToast='';
+          if(ownerSignal.aborted || owner!==messengerOwner || document.hidden || !document.hasFocus() || state.tab==='messenger')return;
+          const items=claimed.items||[];
+          const signalItem=items[0];
+          if(signalItem) {
+            const text=items.length>1 ? 'Новые сообщения в нескольких чатах' : signalItem.preview || 'Новое сообщение в чатах';
+            toast(text).dataset.messengerPrivateToast='';
+          }
           if(signalItem?.sound && navigator.userActivation?.hasBeenActive && window.AudioContext) {
             try {
               const audio=new AudioContext(),tone=audio.createOscillator(),gain=audio.createGain();

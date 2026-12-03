@@ -188,6 +188,7 @@
       fingerprint = '',
       pull = 0,
       retryCount = 0,
+      initialLink = ctx.link,
       roomReturn = null,
       searchRooms = null;
     root.className = 'chat-workspace';
@@ -327,6 +328,7 @@
     }
     filter.oninput = paintList;
     function clearRoom(purge = false) {
+      initialLink = null;
       generation++;
       if (purge && room) draftStore.remove(room.id);
       active?.dispose();
@@ -430,11 +432,13 @@
       await active.start(around);
     }
     async function resolveLink(link) {
+      const before = generation;
       let target;
       if (link.kind) target = await api('/conversations', {method: 'POST', body: link});
       else target = listItems.find((r) => r.id === link.id) || (await api('/conversations/' + link.id));
       if (!valid()) return;
       if (link.kind) await refreshList();
+      if (!valid() || generation !== before) return;
       const returnAction = link.kind === 'task'
         ? () => ctx.task(link.context_id)
         : target.id === room?.id ? roomReturn : null;
@@ -826,20 +830,26 @@
         };
       });
     }
-    let first = true;
     async function tick() {
       clearTimeout(timer);
       if (!valid()) return;
       let completedPoll = false;
       if (!document.hidden && navigator.onLine !== false) {
         try {
-          if (first || !active || active.listDue()) await refreshList();
+          if (!active || active.listDue()) await refreshList();
           if (!valid()) return;
-          if (first && ctx.link) {
-            first = false;
-            await resolveLink(ctx.link);
+          if (initialLink) {
+            const link = initialLink, before = generation;
+            initialLink = null;
+            try {
+              await resolveLink(link);
+              if (valid()) listStatus.textContent = '';
+            } catch (e) {
+              const temporary = !e.status || e.status === 408 || e.status === 429 || e.status >= 500;
+              if (valid() && generation === before && temporary) initialLink = link;
+              throw e;
+            }
           }
-          first = false;
           if (active) completedPoll = await active.sync();
           retryCount = 0;
         } catch (e) {

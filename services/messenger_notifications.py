@@ -28,6 +28,7 @@ from services.messaging.access import (
 
 log = logging.getLogger(__name__)
 MAX_ATTEMPTS = 5
+INAPP_WINDOW = timedelta(minutes=10)
 
 
 async def enqueue(session, conversation_id, message):
@@ -106,13 +107,12 @@ def _quiet_until(m, moment):
         )
 
 
-async def inbox_summary(session, actor):
+def _inbox_query(user_id, moment):
     from database.messaging_models import MessagingConversation as Conversation
 
-    await identity(session, actor)
     pending = select(Membership.conversation_id).where(Membership.state != "active")
     scope = (
-        available_memberships(actor.id)
+        available_memberships(user_id)
         .where(
             Membership.archived.is_(False),
             or_(
@@ -138,35 +138,51 @@ async def inbox_summary(session, actor):
     mention = exists(
         select(1)
         .select_from(Mention)
-        .where(Mention.message_id == Message.id, Mention.user_id == actor.id)
+        .where(Mention.message_id == Message.id, Mention.user_id == user_id)
     )
     eligible = and_(
-        ~peer_blocked(actor.id, Message.author_id),
+        ~peer_blocked(user_id, Message.author_id),
         or_(s.notify_mode == "all", and_(s.notify_mode == "mentions", mention)),
     )
+    query = (
+        select(scope)
+        .select_from(scope)
+        .outerjoin(
+            Message,
+            and_(
+                Message.conversation_id == s.id,
+                Message.seq > s.read_cursor,
+                Message.seq >= s.since_seq,
+                Message.deleted_at.is_(None),
+                Message.author_id != user_id,
+            ),
+        )
+        .outerjoin(
+            Delivery,
+            and_(
+                Delivery.message_id == Message.id,
+                Delivery.user_id == user_id,
+                Delivery.channel == "inapp",
+                Delivery.state == "pending",
+                Delivery.available_at.between(moment - INAPP_WINDOW, moment),
+            ),
+        )
+    )
+    return scope, query, eligible
+
+
+async def _inbox_summary(session, scope, query, eligible, moment):
+    pending = and_(eligible, Delivery.id.is_not(None))
     rows = (
         await session.execute(
-            select(
-                scope,
+            query.add_columns(
                 func.count(Message.id).label("unread"),
                 func.count(case((eligible, Message.id))).label("notify_unread"),
-                func.max(case((eligible, Message.seq))).label("notify_seq"),
-                func.max(case((eligible, Message.id))).label("last_id"),
-            )
-            .outerjoin(
-                Message,
-                and_(
-                    Message.conversation_id == s.id,
-                    Message.seq > s.read_cursor,
-                    Message.seq >= s.since_seq,
-                    Message.deleted_at.is_(None),
-                    Message.author_id != actor.id,
-                ),
-            )
-            .group_by(*scope.c)
+                func.max(case((pending, Message.seq))).label("notify_seq"),
+                func.max(case((pending, Message.id))).label("last_id"),
+            ).group_by(*scope.c)
         )
     ).all()
-    moment = now()
     # Only authorized, explicitly opted-in previews are ever decrypted.
     preview_ids = [
         r.last_id for r in rows if r.preview and r.last_id and not _quiet_until(r, moment)
@@ -175,15 +191,8 @@ async def inbox_summary(session, actor):
         dict(
             (
                 await session.execute(
-                    select(Message.id, Message.body)
-                    .join(scope, Message.conversation_id == s.id)
-                    .where(
-                        Message.id.in_(preview_ids),
-                        Message.deleted_at.is_(None),
-                        s.preview.is_(True),
-                        Message.seq >= s.since_seq,
-                        Message.seq > s.read_cursor,
-                        eligible,
+                    query.with_only_columns(Message.id, Message.body).where(
+                        Message.id.in_(preview_ids), scope.c.preview.is_(True), pending
                     )
                 )
             ).all()
@@ -201,6 +210,7 @@ async def inbox_summary(session, actor):
                 "latest_seq": r.latest_seq,
                 "notify_mode": r.notify_mode,
                 "notify_unread": 0 if quiet else r.notify_unread,
+                "pending_inapp": r.notify_seq is not None and not quiet,
                 "notify_seq": 0 if quiet else r.notify_seq or 0,
                 "preview": (previews.get(r.last_id) or "")[:160] if not quiet else "",
                 "sound": r.sound,
@@ -211,28 +221,33 @@ async def inbox_summary(session, actor):
     return {"unread": sum(i["unread"] for i in items), "items": items}
 
 
+async def inbox_summary(session, actor):
+    await identity(session, actor)
+    moment = now()
+    return await _inbox_summary(session, *_inbox_query(actor.id, moment), moment)
+
+
 async def claim_inapp(session, actor):
     """At-most-once transient toast across devices. The unread count survives a lost ACK."""
     await writer(session)
-    rows = (await inbox_summary(session, actor))["items"]
+    await identity(session, actor)
+    moment = now()
+    scope, query, eligible = _inbox_query(actor.id, moment)
+    rows = (await _inbox_summary(session, scope, query, eligible, moment))["items"]
     result = []
-    cutoff = now() - timedelta(minutes=10)
     for row in rows:
-        if not row["notify_unread"] or not row["notify_seq"]:
+        if not row["pending_inapp"]:
             continue
-        matching = select(Message.id).where(
-            Message.conversation_id == row["id"], Message.seq <= row["notify_seq"]
+        matching = (
+            query.with_only_columns(Delivery.id)
+            .where(scope.c.id == row["id"], Message.seq <= row["notify_seq"], eligible)
+            .correlate(None)
         )
         taken = await session.execute(
             update(Delivery)
-            .where(
-                Delivery.channel == "inapp",
-                Delivery.user_id == actor.id,
-                Delivery.state == "pending",
-                Delivery.available_at >= cutoff,
-                Delivery.message_id.in_(matching),
-            )
-            .values(state="sent", available_at=now())
+            .where(Delivery.id.in_(matching), Delivery.state == "pending")
+            .values(state="sent", available_at=moment)
+            .execution_options(synchronize_session=False)
         )
         if taken.rowcount:
             result.append(
@@ -241,13 +256,12 @@ async def claim_inapp(session, actor):
                     "notify_seq": row["notify_seq"],
                     "preview": row["preview"],
                     "sound": row["sound"],
-                    "count": min(taken.rowcount, row["notify_unread"]),
+                    "count": taken.rowcount,
                 }
             )
         if len(result) >= 10:
             break
     return {"items": result}
-    return None
 
 
 async def _destination(session, d):
