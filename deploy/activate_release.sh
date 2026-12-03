@@ -1,0 +1,132 @@
+#!/usr/bin/env bash
+# Run as root under the deployment lock. App runtime paths are the units' paths.
+set -Eeuo pipefail
+umask 077
+app=$1
+archive=$2
+checksum=$3
+[[ "$app" == /opt/bratstvo && -f "$app/.env" && -d "$app/.venv" ]]
+[[ "$checksum" =~ ^[0-9a-f]{64}$ ]]
+exec 9>/run/lock/bratstvo-deploy.lock
+flock -n 9 || { echo 'Another deployment is running'; exit 1; }
+
+# Only these code paths may be replaced. The database, keyring, .env, private
+# storage, backups and any unrecognised operator files stay at their old paths.
+releases="${app}-releases"
+install -d -m 0711 -o root -g root "$releases"
+if [[ -L "$releases/incomplete" ]]; then
+    echo "An interrupted release requires recovery: $(readlink "$releases/incomplete")" >&2
+    exit 1
+fi
+bundle=$(mktemp -d "$releases/release-XXXXXXXX")
+chmod 0755 "$bundle"
+install -d -m 0755 "$bundle/source"
+install -d -m 0700 "$bundle/previous" "$bundle/rejected"
+install -m 0600 "$archive" "$bundle/source.tar.gz"
+printf '%s  %s\n' "$checksum" "$bundle/source.tar.gz" | sha256sum --check --status
+tar --no-same-owner -xzf "$bundle/source.tar.gz" -C "$bundle/source"
+install -m 0644 "$bundle/source/deploy/release_bundle.py" "$bundle/release_bundle.py"
+mapfile -t runtime < <(python3 "$bundle/release_bundle.py" paths)
+(( ${#runtime[@]} > 0 ))
+chmod -R u=rwX,go=rX "$bundle/source"
+python3 -m venv "$bundle/env"
+"$bundle/env/bin/python" -m pip install --quiet --require-hashes -r "$bundle/source/requirements.lock"
+chmod -R go+rX "$bundle/env"
+(cd "$bundle/source"; "$bundle/env/bin/python" -m scripts.release_migrations --plan) > "$bundle/migrations.txt"
+printf '%s\n' "$checksum" > "$bundle/source.sha256"
+# Some legacy installs predate the backup unit. Use the reviewed new unit only
+# when one is absent; operator-managed unit overrides remain intact.
+if ! systemctl cat bratstvo-backup.service >/dev/null 2>&1; then
+    install -m 0644 "$bundle/source/deploy/bratstvo-backup.service" /etc/systemd/system/
+    systemctl daemon-reload
+fi
+systemctl start bratstvo-backup.service
+
+cert_site=/etc/nginx/sites-available/bratstvo
+stamp=/etc/nginx/.bratstvo-template.sha256
+cp -p "$cert_site" "$bundle/previous.nginx"
+cp -p "$stamp" "$bundle/previous.nginx-stamp"
+existing=()
+for item in "${runtime[@]}"; do
+    if [[ -e "$app/$item" ]]; then existing+=("$item"); fi
+done
+tar --exclude='__pycache__' -czf "$bundle/previous-code.tar.gz" -C "$app" -- "${existing[@]}"
+chgrp bratstvo "$bundle/previous-code.tar.gz"
+chmod 0640 "$bundle/previous-code.tar.gz"
+run_app() { (cd "$app"; sudo -u bratstvo "$app/.venv/bin/python" "$@"); }
+
+# Persist ownership of the old and new paths before the switch. No data backup
+# is automatically restored: writes acknowledged after a cutover must survive.
+probe() {
+    local host port
+    read -r host port < <(run_app -c 'from config import WEBAPP_URL, API_BASE_URL; from urllib.parse import urlsplit; print(urlsplit(WEBAPP_URL).hostname, urlsplit(API_BASE_URL).port or 80)')
+    python3 "$bundle/release_bundle.py" probe "$host" "$port"
+}
+restore() {
+    local failure=${1:-1}
+    trap - ERR INT TERM HUP
+    set -e
+    systemctl stop bratstvo-api.socket bratstvo-api bratstvo-bot
+    if [[ -f "$bundle/migrations-started" ]] && ! run_app -m scripts.check_rollback_compatibility "$bundle/previous-code.tar.gz"; then
+        if run_app -m scripts.check_rollback_compatibility --pre-messaging "$bundle/previous-code.tar.gz"; then
+            run_app -m scripts.migrate_messaging --rollback-inventory
+            run_app -m scripts.check_rollback_compatibility "$bundle/previous-code.tar.gz"
+        else
+            echo "Previous reader incompatible. Writers stopped; keep data. Recovery bundle $bundle" >&2
+            exit 3
+        fi
+    fi
+    python3 "$bundle/release_bundle.py" restore "$app" "$bundle"
+    cp -p "$bundle/previous.nginx" "$cert_site"
+    cp -p "$bundle/previous.nginx-stamp" "$stamp"
+    nginx -t
+    systemctl reload nginx
+    restore_units
+    systemctl start bratstvo-api.socket bratstvo-api
+    probe > "$bundle/restored-client.json"
+    systemctl start bratstvo-bot
+    systemctl is-active --quiet bratstvo-api
+    systemctl is-active --quiet bratstvo-bot
+    unlink "$releases/incomplete"
+    echo "Previous code, environment and proxy restored. Bundle $bundle" >&2
+    exit "$failure"
+}
+# Restore rendered host units, including local variations and absent old units.
+units=(bratstvo-api.socket bratstvo-api.service bratstvo-bot.service bratstvo-monitor.service bratstvo-monitor.timer bratstvo-backup.service bratstvo-backup.timer)
+install -d -m 0700 "$bundle/units"
+for unit in "${units[@]}"; do
+    if [[ -e /etc/systemd/system/$unit ]]; then cp -p "/etc/systemd/system/$unit" "$bundle/units/$unit"; fi
+done
+restore_units() {
+    for unit in "${units[@]}"; do
+        if [[ -e "$bundle/units/$unit" ]]; then cp -p "$bundle/units/$unit" "/etc/systemd/system/$unit"
+        elif [[ -e /etc/systemd/system/$unit ]]; then unlink "/etc/systemd/system/$unit"; fi
+    done
+    systemctl daemon-reload
+}
+{
+    printf '#!/usr/bin/env bash\nset -euo pipefail\n'
+    declare -p app bundle releases cert_site stamp units
+    declare -f run_app probe restore_units restore
+    printf '%s\n' 'exec 9>/run/lock/bratstvo-deploy.lock' 'flock -n 9' \
+        '[[ "$(readlink "$releases/incomplete")" == "$bundle" ]]' 'restore 0'
+} > "$bundle/recover.sh"
+chmod 0700 "$bundle/recover.sh"
+ln -s "$bundle" "$releases/incomplete"
+trap 'failure=$?; if (( BASH_SUBSHELL > 0 )); then exit "$failure"; fi; restore "$failure"' ERR
+trap 'restore 130' INT
+trap 'restore 143' TERM HUP
+systemctl stop bratstvo-api.socket bratstvo-api bratstvo-bot
+python3 "$bundle/release_bundle.py" switch "$app" "$bundle"
+APP_DIR="$app" BRATSTVO_DEFER_START=1 bash "$app/deploy/sync_units.sh"
+touch "$bundle/migrations-started"
+run_app -m scripts.release_migrations
+systemctl start bratstvo-api.socket bratstvo-api
+probe > "$bundle/client-version.json"
+systemctl start bratstvo-bot
+systemctl is-active --quiet bratstvo-api
+systemctl is-active --quiet bratstvo-bot
+systemctl enable --now bratstvo-backup.timer bratstvo-monitor.timer
+unlink "$releases/incomplete"
+trap - ERR INT TERM HUP
+echo "Release active. Previous code and dependencies: $bundle"

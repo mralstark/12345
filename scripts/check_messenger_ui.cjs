@@ -1,0 +1,477 @@
+// Run against scripts/audit_preview.py --role participant leader (only synthetic localhost accounts).
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const {execFileSync} = require('node:child_process');
+const {launchBrowser, findAxe} = require('./ui_test_runtime.cjs');
+
+async function main() {
+  const firstPort = Number(process.argv[3] || 8761);
+  if (!Number.isInteger(firstPort) || firstPort < 1 || firstPort > 65534)
+    throw new Error('Invalid loopback test ports');
+  const out = path.resolve(process.argv[2] || 'test-artifacts/messenger-ui');
+  await fs.mkdir(out, {recursive: true});
+  const stamp = String(Date.now()).slice(-6),
+    checks = [],
+    warnings = [],
+    timings = {};
+  const result = {
+    revision: execFileSync('git', ['rev-parse', 'HEAD'], {encoding: 'utf8'}).trim(),
+    workingTreeModified: Boolean(execFileSync('git', ['status', '--porcelain'], {encoding: 'utf8'}).trim()),
+    startedAt: new Date().toISOString(),
+    environment: process.platform,
+    checks,
+    warnings,
+    timings
+  };
+  const browser = await launchBrowser('chromium', ['--use-fake-device-for-media-stream']);
+  result.browser = browser.version();
+  async function check(name, run) {
+    await run();
+    checks.push(name);
+    console.log('PASS ' + name);
+  }
+  async function runRole(port, role) {
+    const origin = 'http://127.0.0.1:' + port,
+      ctx = await browser.newContext({
+        viewport: {width: 390, height: 844},
+        deviceScaleFactor: 1,
+        locale: 'ru-RU',
+        reducedMotion: 'reduce'
+      });
+    await ctx.route('**/*', (route) => {
+      const url = new URL(route.request().url());
+      return url.origin === origin || url.protocol === 'blob:' ? route.continue() : route.abort();
+    });
+    const page = await ctx.newPage();
+    page.setDefaultTimeout(15000);
+    page.on('pageerror', (err) => warnings.push(role + ': ' + err.message));
+    const me = await (await ctx.request.get(origin + '/api/me')).json();
+    const release = (await (await ctx.request.get(origin + '/webapp-version')).json()).version;
+    if (result.release) assert.equal(release, result.release);
+    else result.release = release;
+    assert.equal(me.role, role);
+    assert.equal(me.messenger_enabled, true);
+    const start = performance.now();
+    await page.goto(origin);
+    await page.locator('[data-tab=messenger]').click();
+    await page.getByRole('heading', {name: 'Чаты', exact: true}).waitFor();
+    timings[role + '_first_open_ms'] = Math.round(performance.now() - start);
+    return {ctx, page, origin, me, room: page.locator('.chat-room')};
+  }
+  try {
+    const p = await runRole(firstPort, 'participant'),
+      l = await runRole(firstPort + 1, 'leader');
+    let cid, taskRoomId;
+    await check('M01 · Личный чат и принятие запроса', async () => {
+      await p.page.getByRole('button', {name: 'Новый чат', exact: true}).click();
+      const chooser = p.page.getByRole('dialog');
+      await chooser.getByRole('searchbox').fill(l.me.full_name);
+      await chooser.getByRole('button', {name: l.me.full_name, exact: true}).click();
+      await p.room.getByRole('heading', {name: l.me.full_name, exact: true}).waitFor();
+      const rooms = async (r) =>
+        (await (await r.ctx.request.get(r.origin + '/api/messenger/conversations')).json()).items;
+      cid = (await rooms(p)).find((r) => r.kind === 'direct' && r.peer_id === l.me.id).id;
+      await l.page.locator('.chat-row[data-room="' + cid + '"]').click();
+      const peer = (await rooms(l)).find((r) => r.id === cid);
+      if (peer.state === 'pending')
+        await l.room.getByRole('button', {name: 'Принять приглашение', exact: true}).click();
+      await p.room.getByRole('textbox', {name: 'Текст сообщения'}).waitFor();
+      await l.room.getByRole('textbox', {name: 'Текст сообщения'}).waitFor();
+    });
+    const sample = 'Протокол встречи ' + stamp;
+    async function send(user, value) {
+      await user.room.getByRole('textbox', {name: 'Текст сообщения'}).fill(value);
+      await user.room.getByRole('button', {name: 'Отправить сообщение', exact: true}).click();
+    }
+    await check('M05/M08 · Два браузерных сеанса и получение сообщения', async () => {
+      const time = performance.now();
+      await send(p, sample);
+      await p.room.getByText(sample, {exact: true}).waitFor();
+      timings.ack_ms = Math.round(performance.now() - time);
+      await l.room.getByText(sample, {exact: true}).waitFor();
+      timings.second_client_ms = Math.round(performance.now() - time);
+    });
+    const findItem = (user, value) =>
+      user.room
+        .locator('li[data-id]')
+        .filter({has: user.page.getByText(value, {exact: true})})
+        .first();
+    const msgMenu = async (user, value) => {
+      await findItem(user, value).getByRole('button', {name: 'Действия с сообщением'}).click();
+      return user.page.getByRole('dialog');
+    };
+    await check('M07 · Ответ и реакция', async () => {
+      const ops = await msgMenu(l, sample);
+      await ops.getByRole('button', {name: 'Ответить', exact: true}).click();
+      await send(l, 'Принято ' + stamp);
+      await p.room.getByText('Принято ' + stamp, {exact: true}).waitFor();
+      await p.room.getByRole('button', {name: 'Ответ: ' + sample, exact: true}).waitFor();
+      const actions = await msgMenu(p, sample);
+      await actions.getByRole('button', {name: '👍', exact: true}).click();
+      await l.room.getByRole('button', {name: '👍 1', exact: true}).waitFor();
+    });
+    await check('M03/M09 · Потерянный ACK и перезагрузка', async () => {
+      const value = 'Доставка после перерыва ' + stamp;
+      await p.page.route(
+        '**/api/messenger/conversations/' + cid + '/messages',
+        async (route) => {
+          if (route.request().method() !== 'POST') return route.continue();
+          await route.fetch();
+          await route.abort('failed');
+        },
+        {times: 1}
+      );
+      await send(p, value);
+      await p.room.getByText('В очереди · отправка не подтверждена', {exact: true}).waitFor();
+      await p.page.goto(p.origin + '/?conversation=' + cid);
+      await p.room.getByText(value, {exact: true}).waitFor();
+      await p.room
+        .getByText('В очереди · отправка не подтверждена', {exact: true})
+        .waitFor({state: 'hidden'});
+      const data = await (
+        await p.ctx.request.get(p.origin + '/api/messenger/conversations/' + cid + '/messages')
+      ).json();
+      assert.equal(data.items.filter((m) => m.text === value).length, 1);
+    });
+    await check('M12 · Документ и чтение адресатом', async () => {
+      const name = 'Учебный протокол ' + stamp + '.txt';
+      await p.room
+        .locator('input[type=file]')
+        .first()
+        .setInputFiles({name, mimeType: 'text/plain', buffer: Buffer.from('Учебный текст\n', 'utf8')});
+      await p.room.getByRole('button', {name: name + ' ×', exact: true}).waitFor();
+      await p.room.getByRole('button', {name: 'Отправить сообщение', exact: true}).click();
+      await l.room.locator('.chat-file').filter({hasText: name}).click();
+      await l.page.getByRole('dialog').getByRole('link', {name: 'Сохранить файл'}).waitFor();
+      await l.page.getByRole('dialog').getByRole('button', {name: 'Закрыть', exact: true}).click();
+    });
+    await check('M12 · Отказ микрофона, отмена, запись и прослушивание', async () => {
+      const startVoice = async () => {
+        await p.room.getByRole('button', {name: 'Голосовое сообщение', exact: true}).click();
+        await p.page.getByRole('dialog').getByRole('button', {name: 'Начать запись', exact: true}).click();
+      };
+      await p.ctx.grantPermissions([], {origin: p.origin});
+      await startVoice();
+      await p.room.getByText(/Нет доступа к микрофону/).waitFor();
+      await p.ctx.grantPermissions(['microphone'], {origin: p.origin});
+      await startVoice();
+      await p.room.getByText('Идёт запись', {exact: true}).waitFor();
+      await p.room.getByRole('button', {name: 'Отменить запись', exact: true}).click();
+      await p.room.getByText('Запись отменена.', {exact: true}).waitFor();
+      await startVoice();
+      await p.room.getByText('Идёт запись', {exact: true}).waitFor();
+      await p.page.waitForTimeout(1100); // capture a non-empty known-length microphone sample
+      await p.room.getByRole('button', {name: 'Завершить запись', exact: true}).click();
+      await p.room.getByRole('button', {name: 'Прикрепить запись', exact: true}).click();
+      await p.room.locator('.chat-tags button').filter({hasText: 'Голосовое сообщение'}).waitFor();
+      const receive = l.page.waitForResponse(
+        (r) => r.url().includes('/messages') && r.request().method() === 'GET' && r.status() === 200
+      );
+      await p.room.getByRole('button', {name: 'Отправить сообщение', exact: true}).click();
+      await receive;
+      const data = await (
+        await p.ctx.request.get(p.origin + '/api/messenger/conversations/' + cid + '/messages')
+      ).json();
+      const voiced = data.items.filter((m) => m.attachments.some((f) => f.kind === 'voice')).at(-1);
+      assert(voiced);
+      await l.room.locator('[data-id="' + voiced.id + '"] .chat-file').click();
+      const audio = l.page.getByRole('dialog').locator('audio');
+      await audio.waitFor();
+      await audio.evaluate((n) => n.play());
+      await l.page.waitForFunction(() => document.querySelector('.chat-dialog audio')?.currentTime > 0);
+      await l.page.screenshot({path: path.join(out, 'voice-playback.png')});
+      await l.page.getByRole('dialog').getByRole('button', {name: 'Закрыть', exact: true}).click();
+    });
+    await check('M06/M11 · Поиск, переход, правка и удаление', async () => {
+      await p.room.getByRole('button', {name: 'Действия с чатом'}).click();
+      await p.page.getByRole('dialog').getByRole('button', {name: 'Поиск в чате', exact: true}).click();
+      const query = p.page.getByRole('dialog');
+      await query.getByRole('searchbox').fill(sample);
+      await query.getByRole('button', {name: 'Найти', exact: true}).click();
+      await query.locator('.chat-option').filter({hasText: sample}).first().click();
+      await p.room.locator('.chat-anchor').waitFor();
+      let ops = await msgMenu(p, sample);
+      await ops.getByRole('button', {name: 'Редактировать', exact: true}).click();
+      const changed = sample + ' · исправлено';
+      await send(p, changed);
+      await l.room.getByText(changed, {exact: true}).waitFor();
+      const changedId = await findItem(l, changed).getAttribute('data-id');
+      ops = await msgMenu(p, changed);
+      await ops.getByRole('button', {name: 'Удалить для всех', exact: true}).click();
+      await p.page.getByRole('dialog').getByRole('button', {name: 'Удалить для всех', exact: true}).click();
+      await l.room
+        .locator('[data-id="' + changedId + '"]')
+        .getByText('Сообщение удалено', {exact: true})
+        .waitFor();
+      assert.equal(await l.room.getByText(changed, {exact: true}).count(), 0);
+    });
+    async function toRoom(who, id) {
+      await who.page.goto(who.origin + '/?conversation=' + id);
+      await who.room.locator('h2').waitFor();
+    }
+    await check('B06 · Поручение, обсуждение, возврат с причиной и приёмка', async () => {
+      await l.page.locator('#cabinetSwitch').click();
+      await l.page
+        .getByRole('dialog')
+        .getByRole('button', {name: /^Москва(?:\s|$)/})
+        .click();
+      await l.page.locator('[data-tab=tasks]').click();
+      await l.page.locator('#addTask').click();
+      const dialog = l.page.getByRole('dialog'),
+        title = 'Подготовить программу встречи № ' + stamp;
+      if (await dialog.locator('#tAssignee').isEnabled()) {
+        await dialog.locator('#tAssignee').click();
+        await dialog.locator('[data-recipient="' + p.me.id + '"]').click();
+      }
+      await dialog.locator('#tTitle').fill(title);
+      await dialog.locator('#tText').fill('Согласовать темы и время начала.');
+      await dialog.locator('#tDeadlineCalendar').fill('2027-01-15');
+      const created = l.page.waitForResponse(
+        (r) => new URL(r.url()).pathname === '/api/tasks' && r.request().method() === 'POST'
+      );
+      await dialog.locator('#tSave').click();
+      const resp = await created;
+      assert.equal(resp.ok(), true);
+      const saved = await resp.json();
+      const taskId = saved.id || saved.item?.id;
+      assert(Number.isInteger(taskId), 'Create task returns a numeric identifier');
+      await p.page.locator('[data-tab=tasks]').click();
+      await p.page.locator('#taskList').getByText(title, {exact: true}).click();
+      await p.page.getByRole('dialog').getByRole('button', {name: 'Обсудить задачу', exact: true}).click();
+      await p.room.getByRole('heading', {name: title, exact: true}).waitFor();
+      const rooms = (await (await p.ctx.request.get(p.origin + '/api/messenger/conversations')).json()).items;
+      taskRoomId = rooms.find((r) => r.kind === 'task' && r.context_id === taskId).id;
+      await send(p, 'В программу включить круглый стол?');
+      async function card(who) {
+        await who.page.goto(who.origin + '/?task=' + taskId);
+        await who.page.getByRole('dialog').getByRole('heading', {name: title, exact: true}).waitFor();
+        return who.page.getByRole('dialog');
+      }
+      const d = await card(l);
+      await d.getByRole('button', {name: 'Обсудить задачу', exact: true}).click();
+      await l.room.getByText('В программу включить круглый стол?', {exact: true}).waitFor();
+      await send(l, 'Да, оставим на него полчаса.');
+      await p.room.getByText('Да, оставим на него полчаса.', {exact: true}).waitFor();
+      await p.room.getByRole('button', {name: 'К задаче', exact: true}).click();
+      await p.page
+        .getByRole('dialog')
+        .getByRole('button', {name: 'Отправить на проверку', exact: true})
+        .click();
+      await p.page.getByRole('dialog').waitFor({state: 'hidden'});
+      const review = await card(l);
+      await review.getByRole('button', {name: 'Вернуть в работу', exact: true}).click();
+      const reason = 'Добавьте время начала круглого стола.';
+      await review.locator('#taskReturnNote').fill(reason);
+      await review.locator('[data-status=in_progress]').click();
+      await review.waitFor({state: 'hidden'});
+      const corrected = await card(p);
+      await corrected.getByText(reason, {exact: true}).waitFor();
+      await p.page.screenshot({path: path.join(out, 'task-return-reason.png')});
+      await corrected.getByRole('button', {name: 'Отправить на проверку', exact: true}).click();
+      await corrected.waitFor({state: 'hidden'});
+      const accept = await card(l);
+      await accept.getByRole('button', {name: 'Одобрить выполнение', exact: true}).click();
+      await accept.waitFor({state: 'hidden'});
+      const final = await (await p.ctx.request.get(p.origin + '/api/tasks/entry/' + taskId)).json();
+      assert.equal(final.item.status, 'done');
+    });
+    await check('M02/M14 · Группа, отказ, согласие и исключение', async () => {
+      const groupName = 'Рабочая группа ' + stamp;
+      const ltab = l.page.locator('[data-tab=messenger]');
+      await ltab.click();
+      await l.page.getByRole('button', {name: 'Новый чат', exact: true}).click();
+      const d = l.page.getByRole('dialog');
+      await d.getByLabel('Вид разговора').selectOption('group');
+      await d.getByLabel('Название группы').fill(groupName);
+      await d.getByRole('searchbox').fill(p.me.full_name);
+      await d.getByRole('button', {name: p.me.full_name, exact: true}).click();
+      await d.getByRole('button', {name: 'Создать группу', exact: true}).click();
+      await l.room.getByRole('heading', {name: groupName, exact: true}).waitFor();
+      const choices = (await (await l.ctx.request.get(l.origin + '/api/messenger/conversations')).json())
+          .items,
+        group = choices.find((r) => r.title === groupName);
+      await toRoom(p, group.id);
+      await p.room.getByRole('button', {name: 'Отклонить', exact: true}).click();
+      await p.room.waitFor({state: 'hidden'});
+      async function memberSheet() {
+        await l.room.getByRole('button', {name: 'Действия с чатом'}).click();
+        await l.page.getByRole('dialog').getByRole('button', {name: 'Участники', exact: true}).click();
+        return l.page.getByRole('dialog');
+      }
+      const invite = await memberSheet();
+      await invite.getByRole('button', {name: 'Пригласить участника', exact: true}).click();
+      await l.page.getByRole('dialog').getByRole('button', {name: p.me.full_name, exact: true}).click();
+      await toRoom(p, group.id);
+      await p.room.getByRole('button', {name: 'Принять приглашение', exact: true}).click();
+      await send(p, 'Участие подтверждаю.');
+      const roster = await memberSheet();
+      await roster
+        .locator('.chat-member')
+        .filter({hasText: p.me.full_name})
+        .getByRole('button', {name: 'Исключить', exact: true})
+        .click();
+      await l.page.getByRole('dialog').getByRole('button', {name: 'Исключить', exact: true}).click();
+      await p.room.waitFor({state: 'hidden', timeout: 22000});
+      assert.equal(await p.page.getByText('Участие подтверждаю.', {exact: true}).count(), 0);
+    });
+    await check('M09/M10 · Офлайн-черновик, перезагрузка, смена учебной личности', async () => {
+      await toRoom(p, cid);
+      const compose = p.room.getByRole('textbox', {name: 'Текст сообщения'});
+      await p.ctx.setOffline(true);
+      const secret = 'Черновик участника ' + stamp;
+      await compose.fill(secret);
+      await p.ctx.setOffline(false);
+      await toRoom(p, cid);
+      assert.equal(await compose.inputValue(), secret);
+      const pattern = p.origin + '/api/**';
+      // Simulate changing the browser session on this origin. Both API servers are real,
+      // share the demo DB, and authenticate distinct synthetic identities on loopback.
+      await p.page.route(pattern, async (route) => {
+        try {
+          const source = new URL(route.request().url()),
+            response = await route.fetch({url: l.origin + source.pathname + source.search});
+          await route.fulfill({response});
+        } catch (e) {
+          // Navigating away cancels the previous document's outstanding long poll.
+          if (!/already handled|has been closed|was disposed|aborted|cancelled/i.test(e.message)) throw e;
+        }
+      });
+      await toRoom(p, cid);
+      assert.equal(await compose.inputValue(), '');
+      assert.equal(
+        await p.page.evaluate(
+          (s) => sessionStorage.getItem('academist.messages.v1')?.includes(s) || false,
+          secret
+        ),
+        false
+      );
+      await p.page.goto('about:blank');
+      await p.page.unrouteAll({behavior: 'wait'});
+      await toRoom(p, cid);
+      assert.equal(await compose.inputValue(), '');
+    });
+    await check('M10/M16 · Приватное уведомление очищается при отказе доступа и выходе', async () => {
+      const base = '/api/messenger/conversations/' + cid;
+      const prefs = await p.ctx.request.patch(p.origin + base + '/preferences', {
+        data: {notify_mode: 'all', preview: true, sound: false}
+      });
+      assert(prefs.ok());
+      const wake = () => p.page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+      async function pulse() {
+        const reply = p.page.waitForResponse((r) => new URL(r.url()).pathname === '/api/messenger/summary');
+        await wake();
+        return await reply;
+      }
+      async function notify(suffix) {
+        await p.page.bringToFront();
+        await p.page.locator('[data-tab=tasks]').click();
+        await p.page.locator('#taskList').waitFor();
+        await pulse();
+        const fake = 'Пункт учебной повестки ' + stamp + ' ' + suffix;
+        const response = await l.ctx.request.post(l.origin + base + '/messages', {
+          data: {text: fake, client_message_id: 'test-inapp-' + stamp + '-' + suffix}
+        });
+        assert(response.ok());
+        await pulse();
+        const toast = p.page.locator('[data-messenger-private-toast]');
+        await toast.waitFor();
+        assert.equal(await toast.textContent(), fake);
+        return toast;
+      }
+      const refused = await notify('A');
+      await p.page.route(
+        p.origin + '/api/messenger/summary',
+        (r) =>
+          r.fulfill({
+            status: 403,
+            contentType: 'application/json',
+            body: JSON.stringify({detail: 'Учебный сеанс закрыт'})
+          }),
+        {times: 1}
+      );
+      assert.equal((await pulse()).status(), 403);
+      await refused.waitFor({state: 'detached', timeout: 850});
+      await toRoom(p, cid);
+      const ended = await notify('B');
+      const logout = p.page.waitForResponse((r) => new URL(r.url()).pathname === '/api/auth/browser/logout');
+      await p.page.locator('#browserLogout').click();
+      assert((await logout).ok());
+      await ended.waitFor({state: 'detached', timeout: 1000});
+    });
+    await toRoom(p, taskRoomId);
+    const auditScript = p.origin + '/audit-fixtures/axe.js';
+    await p.page.route(
+      auditScript,
+      (route) => route.fulfill({path: findAxe(), contentType: 'text/javascript'}),
+      {times: 1}
+    );
+    await p.page.addScriptTag({url: auditScript});
+    for (const width of [320, 390, 1280]) {
+      await p.page.setViewportSize({width, height: 844});
+      await p.page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      const geometry = await p.page.evaluate(() => {
+        const bounds = (selector) => {
+          const r = document.querySelector(selector).getBoundingClientRect();
+          return {top: r.top, bottom: r.bottom, left: r.left, right: r.right, height: r.height};
+        };
+        const visible = (selector) => {
+          const n = document.querySelector(selector),
+            r = n.getBoundingClientRect(),
+            x = r.left + r.width / 2,
+            y = r.top + r.height / 2;
+          return (
+            x >= 0 &&
+            x < innerWidth &&
+            y >= 0 &&
+            y < innerHeight &&
+            n.contains(document.elementFromPoint(x, y))
+          );
+        };
+        return {
+          room: bounds('.chat-room'),
+          header: bounds('.chat-room-header'),
+          transcript: bounds('.chat-transcript'),
+          list: bounds('.chat-rows'),
+          composer: bounds('.chat-composer'),
+          send: visible('.chat-send'),
+          input: visible('.chat-compose-line textarea')
+        };
+      });
+      (result.geometry ??= {})[width] = geometry;
+      assert(geometry.input && geometry.send, 'composer controls reachable ' + width);
+      assert(
+        geometry.transcript.height >= 240 && geometry.composer.bottom <= 844 && geometry.header.top >= 0,
+        'visible conversation height ' + width
+      );
+      if (width >= 850) assert(geometry.list.height >= 200, 'desktop list height');
+      await p.page.screenshot({path: path.join(out, 'conversation-' + width + '.png')});
+      assert.equal(
+        await p.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+        true,
+        'overflow ' + width
+      );
+      const violations = await p.page.evaluate(async () => {
+        const {violations} = await axe.run('#messengerApp', {
+          runOnly: {type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']}
+        });
+        return violations.map((v) => ({id: v.id, impact: v.impact, nodes: v.nodes.map((n) => n.target)}));
+      });
+      (result.axeByWidth ??= {})[width] = violations;
+      assert.deepEqual(violations, [], 'Messenger accessibility violations ' + width);
+    }
+    assert.deepEqual(warnings, []);
+    result.status = 'passed';
+  } catch (e) {
+    result.status = 'failed';
+    result.error = e.message;
+    throw e;
+  } finally {
+    await browser.close();
+    await fs.writeFile(path.join(out, 'result.json'), JSON.stringify(result, null, 2) + '\n');
+  }
+}
+main().catch((e) => {
+  console.error(e.message);
+  process.exitCode = 1;
+});

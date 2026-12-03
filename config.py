@@ -33,6 +33,11 @@ def _private_setting(name: str, default: str = "") -> str:
 BOT_TOKEN = _private_setting("BOT_TOKEN").strip()
 APP_ENV = os.getenv("APP_ENV", "development").strip().lower()
 IS_PRODUCTION = APP_ENV == "production"
+MESSENGER_ENABLED = os.getenv("MESSENGER_ENABLED", "0" if IS_PRODUCTION else "1").strip().lower() in {"1", "true", "yes"}
+# The reverse proxy and authenticated whole-file reader also cap individual files at 20 MiB.
+MESSENGER_FILE_BYTES = min(20, max(1, int(os.getenv("MESSENGER_FILE_MIB", "20")))) * 1024 * 1024
+MESSENGER_VOICE_BYTES = min(MESSENGER_FILE_BYTES, max(1, int(os.getenv("MESSENGER_VOICE_MIB", "10"))) * 1024 * 1024)
+MESSENGER_VOICE_SECONDS = min(300, max(1, int(os.getenv("MESSENGER_VOICE_SECONDS", "300"))))
 # Reversible retirement; historical rows and earned rewards remain intact.
 ACADEMY_LEGACY_READ_ONLY = os.getenv("ACADEMY_LEGACY_READ_ONLY", "1").strip() != "0"
 # Temporary, reversible pause of invitation management; existing invitations stay valid.

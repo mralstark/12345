@@ -23,6 +23,7 @@ FUNDING_TABLES = ("funding_plans", "funding_entries", "funding_plan_audits")
 PRE_LOCATION_SCHEMA_HASH = "7f70d3d51e10832c3a9da1bd34a910284bc757d8d2db836e4a224f1a2785a319"
 # Inventory deployed before news photo descriptions and finance corrections.
 PRE_NEWS_FINANCE_HASH = "5d4e611d4b12e25fb1df3ffdcee024045964f54252ef0036e59a9a6292bdee0a"
+PRE_MESSAGING_HASH = "4487c3b2ba2555a4db2f8fed84da143d1e02ce06617b8c62e2ad62b302864c90"
 
 
 def legacy_empty_tables() -> dict[str, tuple[str, ...]]:
@@ -31,6 +32,7 @@ def legacy_empty_tables() -> dict[str, tuple[str, ...]]:
         "7dac02060a32993c6d10dba40f55e8c5d0a143435975a0b383a0d7aeb242cafa": FUNDING_TABLES,
         PRE_LOCATION_SCHEMA_HASH: (),
         PRE_NEWS_FINANCE_HASH: (),
+        PRE_MESSAGING_HASH: (),
     }
 
 
@@ -64,6 +66,21 @@ async def verify_news_finance_fields(conn) -> None:
                 decrypt_bytes(value, relation + "." + name).decode("utf-8")
 
 
+async def verify_messaging_fields(conn) -> None:
+    # A previous release can run beside preserved, populated additive tables after rollback.
+    # Re-enrol only authenticated records before advancing the inventory again.
+    for relation, names in FIELDS.items():
+        if not relation.startswith("messaging_"):
+            continue
+        columns = [column(name, Text()) for name in names.split()]
+        table = sql_table(relation, *columns)
+        async with conn.stream(select(table)) as rows:
+            async for row in rows.mappings():
+                for name, value in row.items():
+                    if value is not None:
+                        decrypt_bytes(value, relation + "." + name).decode("utf-8")
+
+
 async def ensure_encryption_ready(conn) -> None:
     active, _ = keyring()
     for table, names in FIELDS.items():
@@ -95,8 +112,10 @@ async def ensure_encryption_ready(conn) -> None:
             statement = select(literal(1)).select_from(sql_table(table)).limit(1)
             if (await conn.execute(statement)).first():
                 raise DataEncryptionError("Offline encryption migration is required")
-        if row.schema_hash != PRE_NEWS_FINANCE_HASH:
+        if row.schema_hash not in {PRE_NEWS_FINANCE_HASH, PRE_MESSAGING_HASH}:
             await verify_event_locations(conn)
-        await verify_news_finance_fields(conn)
+        if row.schema_hash != PRE_MESSAGING_HASH:
+            await verify_news_finance_fields(conn)
+        await verify_messaging_fields(conn)
         await conn.execute(text("UPDATE data_encryption_state SET schema_hash=:new WHERE id=1 AND schema_hash=:old"),
                            {"new": schema_hash(), "old": row.schema_hash})

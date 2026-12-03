@@ -323,8 +323,8 @@ async def cmd_user_deactivate(user_id: int) -> None:
         if user is None:
             print(f"Пользователь #{user_id} не найден.")
             return
-        user.is_active = False
-        await session.commit()
+        from services.admin_actions import deactivate_user
+        user = await deactivate_user(session, user_id)
         print(f"Пользователь #{user_id} ({user.full_name}) отключён.")
 
 

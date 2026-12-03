@@ -8,7 +8,6 @@ from utils import webapp_entry
 
 def test_entry_revision_changes_with_ui_content_not_file_timestamp(tmp_path, monkeypatch):
     monkeypatch.setattr(webapp_entry, 'ASSET_ROOT', tmp_path)
-    monkeypatch.setattr(webapp_entry, 'ENTRY_ASSETS', ('app.js',))
     webapp_entry.entry_revision.cache_clear()
     try:
         (tmp_path / 'app.js').write_text('first release')
@@ -19,6 +18,14 @@ def test_entry_revision_changes_with_ui_content_not_file_timestamp(tmp_path, mon
         (tmp_path / 'app.js').write_text('next release')
         webapp_entry.entry_revision.cache_clear()
         assert webapp_entry.entry_revision() != first
+        nested = tmp_path / "features"
+        nested.mkdir()
+        (nested / "tasks.js").write_text("export const current = 1")
+        webapp_entry.entry_revision.cache_clear()
+        grouped = webapp_entry.entry_revision()
+        (nested / "tasks.js").write_text("export const current = 2")
+        webapp_entry.entry_revision.cache_clear()
+        assert webapp_entry.entry_revision() != grouped
     finally:
         webapp_entry.entry_revision.cache_clear()
 

@@ -38,6 +38,7 @@ async function scenario(browser, name, options = {}) {
   }, { hang, denyStorage: Boolean(options.denyStorage), optionsHang: Boolean(options.optionsHang), bootstrapHang: Boolean(options.bootstrapHang) });
   await context.route('**/*', async route => {
     const url = new URL(route.request().url());
+    if (url.pathname.startsWith('/static/_release/1/')) url.pathname = url.pathname.replace('/static/_release/1/', '/static/');
     if (url.origin !== origin) { externalRequests++; return route.abort(); }
     if (url.pathname === '/api/auth/options') return route.fulfill({ json: { vk: false } });
     if (url.pathname === '/api/auth/browser/status') return statusOffline ? route.fulfill({status:503,body:'Offline'}) :
@@ -84,8 +85,8 @@ async function scenario(browser, name, options = {}) {
     if (!file.startsWith(root + path.sep) || !fs.existsSync(file)) return route.fulfill({ status: 404 });
     let body = fs.readFileSync(file);
     if (relative === 'index.html') {
-      // Exercise the version-check storage path with a real script revision.
-      body = Buffer.from(body.toString().replace('data-app="/static/app.js"', 'data-app="/static/app.js?v=1"'));
+      // Simulate release delivery including relative imports, as on FastAPI.
+      body = Buffer.from(body.toString().replace('data-cabinet-release=""', 'data-cabinet-release="1"'));
     }
     const types = { '.html': 'text/html', '.js': 'application/javascript', '.css': 'text/css', '.png': 'image/png', '.jpg': 'image/jpeg', '.woff2': 'font/woff2' };
     return route.fulfill({ contentType: types[path.extname(file)] || 'application/octet-stream', body });

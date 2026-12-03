@@ -11,6 +11,7 @@ from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.auth import get_current_user, get_db
+from api.messenger_access import messaging_available
 from api.routers.character import BRANCHES
 from api.serializers import event_dict, region_brief
 from database.defaults import DOCUMENT_TYPES
@@ -118,6 +119,7 @@ async def me(user: User = Depends(get_current_user), session: AsyncSession = Dep
         **({"ball": ball} if ball else {}),
         "id": user.id,
         "funding_enabled": funding_enabled,
+        "messenger_enabled": messaging_available(user),
         "can_manage_funding": funding_manager,
         "funding_department_enabled": funding_department,
         "full_name": user.full_name,
@@ -152,6 +154,7 @@ async def me(user: User = Depends(get_current_user), session: AsyncSession = Dep
             "news": await unseen_count(session, user, "news"),
             "personal_events": await unseen_count(session, user, "events") if member and member.is_active else 0,
             "regions": region_counters,
+            "unseen_reviews": reviews,
             "management_tasks": reviews + (incoming if user.member_id is None else 0),
             # Одна цифра на всю работу: задачи мероприятий теперь приходят
             # в тот же ящик, что и обычные, — значит и кружок у них общий.

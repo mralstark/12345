@@ -2,19 +2,57 @@
    not prevent an otherwise reachable Mini App from opening. */
 (function () {
   'use strict';
-  const script = document.currentScript;
+  const script = document.querySelector("script[data-app]");
   const params = new URLSearchParams(location.search);
   const launch = new URLSearchParams(location.hash.replace(/^#/, ''));
   const vk = params.get('web') !== '1' && ['vk_app_id', 'vk_user_id', 'sign'].some((name) => params.has(name));
   const embedded = !vk && params.get('web') !== '1' && (launch.has('tgWebAppData') ||
     Boolean(window.TelegramWebviewProxy || window.external && window.external.notify));
-  const app = script && script.dataset.app || '/static/app.js';
+  const version = document.documentElement.dataset.cabinetRelease;
+  const app = version ? '/static/_release/' + version + '/app.js' : new URL(script.dataset.app || '/static/app.js', location.href).pathname;
   const cancellation = new AbortController();
   const startup = window.CabinetStartup = { cancelled: false };
   const deadline = setTimeout(() => cancellation.abort(), 60000);
   const deadlineReached = new Promise((resolve, reject) => {
     cancellation.signal.addEventListener('abort', () => reject(new Error('timeout')), {once:true});
   });
+
+  const release = document.documentElement.dataset.cabinetRelease;
+  let checking = false;
+  let offered = '';
+  async function checkRelease() {
+    if (!release || document.hidden || checking) return;
+    checking = true;
+    try {
+      const response = await fetch('/webapp-version', {cache:'no-store'});
+      if (!response.ok) return;
+      const next = String((await response.json()).version);
+      if (!next || next === release || next === offered) return;
+      offered = next;
+      const notice = document.createElement('aside');
+      notice.className = 'release-notice';
+      notice.setAttribute('aria-label','Обновление кабинета');
+      const message = document.createElement('span');
+      message.textContent = 'Доступна новая версия кабинета.';
+      const update = document.createElement('button');
+      update.type = 'button'; update.textContent = 'Обновить';
+      update.onclick = () => {
+        if (!window.confirm('Сохраните незавершённый ввод. Перезагрузить кабинет сейчас?')) return;
+        const url = new URL(location.href);
+        url.searchParams.set('_r', next);
+        location.replace(url.href);
+      };
+      const later = document.createElement('button');
+      later.type = 'button'; later.textContent = 'Позже';
+      later.onclick = () => notice.remove();
+      document.querySelector('.release-notice')?.remove();
+      notice.append(message, update, later);
+      document.body.append(notice);
+    } catch { /* Offline sessions can keep working on the currently loaded release. */ }
+    finally { checking = false; }
+  }
+  window.addEventListener('pageshow', checkRelease);
+  document.addEventListener('visibilitychange', checkRelease);
 
   function progress(message) {
     const label = document.getElementById('startupMessage');
@@ -50,6 +88,7 @@
     if (startup.stopPublicLogin) startup.stopPublicLogin();
     try {
       sessionStorage.removeItem('academist.profile.tab');
+      sessionStorage.removeItem('academist.messages.v1');
       sessionStorage.removeItem('academist.registration.tab');
     } catch (_) { /* A storage-disabled browser can still sign in. */ }
     const view = document.getElementById('view');
@@ -162,6 +201,7 @@
   function load(source, timeout, signal = cancellation.signal) {
     return new Promise((resolve, reject) => {
       const el = document.createElement('script');
+      if (source === app) el.type = 'module';
       let settled = false;
       const done = (error) => {
         if (settled) return; settled = true; clearTimeout(timer);
@@ -186,6 +226,9 @@
   }
 
   const modules = {
+    messenger: {source: script.dataset.messenger || '/static/messenger.js', ready: () => Boolean(window.CabinetMessenger)},
+    messengerRoom: {source: script.dataset.messengerRoom || '/static/messenger-room.js', ready: () => Boolean(window.CabinetMessengerRoom)},
+    messengerMedia: {source: script.dataset.messengerMedia || '/static/messenger-media.js', ready: () => Boolean(window.CabinetMessengerMedia)},
     articles: {source: script.dataset.articles || '/static/articles.js', ready: () => typeof window.CabinetArticles === 'function'},
     funding: {source: script.dataset.funding || '/static/funding.js', ready: () => Boolean(window.CabinetFunding)},
     ball: {source: script.dataset.ball || '/static/ball.js', ready: () => Boolean(window.BratstvoBall)},
@@ -216,7 +259,7 @@
       }
       startup.initialSession = session;
     }
-    const preload = document.createElement('link'); preload.rel = 'preload'; preload.as = 'script'; preload.href = app; document.head.appendChild(preload);
+    const preload = document.createElement('link'); preload.rel = 'modulepreload'; preload.href = app; document.head.appendChild(preload);
     // Let Telegram reveal the lightweight entry even if a workspace stylesheet stalls.
     async function preparePlatform() {
       if (vk) {

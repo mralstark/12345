@@ -1,129 +1,88 @@
-"""Обновление существующего Beget VPS с Windows, с бэкапом и возвратом кода.
-
-python deploy/update_vps.py root@31.129.98.217
-.env, база, ключи и загруженные файлы никогда не упаковываются.
-В Git-копии отправляются только отслеживаемые файлы.
-"""
+"""Package an immutable Git revision for initial installation or a recoverable VPS upgrade."""
+import argparse
 import hashlib
-import io
 from pathlib import Path
 import re
+import shlex
 import subprocess
+import sys
 import tarfile
 import tempfile
 
+if __package__:
+    from .release_bundle import RUNTIME
+else:
+    from release_bundle import RUNTIME
+
 ROOT = Path(__file__).resolve().parent.parent
-EXCLUDED_DIRS = {".git", ".venv", "storage", "backups", "__pycache__", ".pytest_cache", ".claude", "work"}
 
 
-def include(path: Path) -> bool:
-    return not (any(part in EXCLUDED_DIRS for part in path.relative_to(ROOT).parts)
-                or (path.name.startswith(".env") and path.name != ".env.example")
-                or path.suffix.lower() in {".pyc", ".db", ".pem", ".key", ".p12"})
-
-
-def source_files():
-    if (ROOT / ".git").exists():
-        result = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, check=True, capture_output=True)
-        return [ROOT / name for name in result.stdout.decode("utf-8").split("\0") if name]
-    return ROOT.rglob("*")
+def pack(root, archive):
+    status = subprocess.run(["git", "status", "--porcelain"], cwd=root, check=True, capture_output=True)
+    if status.stdout:
+        raise SystemExit("Сначала закоммитьте изменения проекта")
+    sha = subprocess.check_output(["git","rev-parse","HEAD"], cwd=root,text=True).strip()
+    with archive.open("wb") as stream:
+        subprocess.run(["git", "-c", "core.autocrlf=false", "-c", "core.eol=lf",
+                        "archive", "--format=tar.gz", sha, "--", *RUNTIME],
+                       cwd=root, check=True, stdout=stream)
+    with tarfile.open(archive, "r:gz") as source:
+        present=set()
+        for member in source:
+            path=Path(member.name)
+            if (not path.parts or path.parts[0] not in RUNTIME or path.is_absolute()
+                    or ".." in path.parts or not (member.isdir() or member.isfile())
+                    or any(p.startswith(".env") for p in path.parts)
+                    or path.suffix.lower() in {".db",".key",".pem",".p12",".pyc"}):
+                raise ValueError(f"Unexpected release member: {member.name}")
+            present.add(path.parts[0])
+        if present!=set(RUNTIME):
+            raise ValueError("Incomplete runtime in this Git revision")
+        entrypoints={name:source.extractfile("deploy/"+name).read()
+                     for name in ("bootstrap_release.sh","activate_release.sh")}
+    with archive.open("rb") as stream:
+        digest=hashlib.file_digest(stream,"sha256").hexdigest()
+    return sha,digest,entrypoints
 
 
 def main():
-    import sys
-    if len(sys.argv) != 2 or not re.fullmatch(r"root@[A-Za-z0-9][A-Za-z0-9.-]*", sys.argv[1]):
-        raise SystemExit("Usage: python deploy/update_vps.py root@SERVER_IP")
-    server = sys.argv[1]
-    with tempfile.TemporaryDirectory(prefix="bratstvo-update-") as temporary:
-        archive = Path(temporary) / "code.tar.gz"
-        with tarfile.open(archive, "w:gz") as output:
-            if (ROOT / ".git").exists():
-                # Git отдаёт канонические LF, а не CRLF рабочей копии Windows.
-                # Это также гарантирует, что отправлен именно проверенный коммит.
-                status = subprocess.run(["git", "status", "--porcelain"], cwd=ROOT,
-                                        check=True, capture_output=True)
-                if status.stdout.strip():
-                    raise SystemExit("Сначала закоммитьте изменения проекта")
-                snapshot = subprocess.run(["git", "-c", "core.autocrlf=false", "-c", "core.eol=lf", "archive", "--format=tar", "HEAD"],
-                                          cwd=ROOT, check=True, capture_output=True)
-                with tarfile.open(fileobj=io.BytesIO(snapshot.stdout)) as source:
-                    for member in source:
-                        if member.isfile() and include(ROOT / member.name):
-                            output.addfile(member, source.extractfile(member))
-            else:
-                for path in source_files():
-                    if path.is_file() and include(path):
-                        data = path.read_bytes()
-                        if path.suffix in {".sh", ".conf", ".service", ".socket", ".timer"}:
-                            data = data.replace(b"\r\n", b"\n")
-                        member = output.gettarinfo(str(path), arcname=path.relative_to(ROOT).as_posix())
-                        member.size = len(data)
-                        output.addfile(member, io.BytesIO(data))
-        checksum = hashlib.sha256(archive.read_bytes()).hexdigest()
-        remote = f"/root/.cache/bratstvo-deploy/code-{checksum[:16]}.tar.gz"
-        subprocess.run(["ssh", server, "umask 077; mkdir -p /root/.cache/bratstvo-deploy; chmod 700 /root/.cache/bratstvo-deploy"], check=True)
-        subprocess.run(["scp", str(archive), f"{server}:{remote}"], check=True)
-        script = r'''set -euo pipefail
-exec 9>/run/lock/bratstvo-deploy.lock
-flock -n 9 || { echo 'Another deployment is running'; exit 1; }
-ARCHIVE=__ARCHIVE__
-echo '__CHECKSUM__  '__ARCHIVE__ | sha256sum --check --status
-systemctl start bratstvo-backup.service
-STAMP=$(date -u +%Y%m%dT%H%M%S)
-mkdir -p /opt/bratstvo-releases
-chmod 700 /opt/bratstvo-releases
-ROLLBACK=/opt/bratstvo-releases/code-$STAMP.tar.gz
-tar --exclude=.venv --exclude=.env --exclude=storage --exclude=backups --exclude=.git --exclude='*.db' -czf "$ROLLBACK" -C /opt/bratstvo .
-cp -p /etc/nginx/sites-available/bratstvo "$ROLLBACK.nginx"
-cp -p /etc/nginx/.bratstvo-template.sha256 "$ROLLBACK.nginx-stamp"
-# Зависимости устанавливаются заранее; пока сервисы работают на прежнем коде.
-STAGING=$(mktemp -d /tmp/bratstvo-stage.XXXXXXXX)
-tar xzf "$ARCHIVE" -C "$STAGING"
-/opt/bratstvo/.venv/bin/pip install --quiet --require-hashes -r "$STAGING/requirements.lock"
-rollback() {
-  code=$?
-  trap - ERR
-  echo 'Update failed; restoring previous application code'
-  if ! (cd /opt/bratstvo && /opt/bratstvo/.venv/bin/python -m scripts.check_rollback_compatibility "$ROLLBACK"); then
-    systemctl stop bratstvo-api bratstvo-api.socket bratstvo-bot
-    echo 'Unsafe rollback blocked; application data and release backups preserved'
-    exit "$code"
-  fi
-  tar xzf "$ROLLBACK" -C /opt/bratstvo
-  chown -R bratstvo:bratstvo /opt/bratstvo
-  chown root:bratstvo /opt/bratstvo/.env
-  chmod 640 /opt/bratstvo/.env
-  cp -p "$ROLLBACK.nginx" /etc/nginx/sites-available/bratstvo
-  cp -p "$ROLLBACK.nginx-stamp" /etc/nginx/.bratstvo-template.sha256
-  nginx -t && systemctl reload nginx
-  bash /opt/bratstvo/deploy/sync_units.sh
-  systemctl start bratstvo-api.socket bratstvo-api bratstvo-bot
-  exit "$code"
-}
-trap rollback ERR
-systemctl stop bratstvo-api bratstvo-api.socket bratstvo-bot
-tar xzf "$ARCHIVE" -C /opt/bratstvo
-chown -R bratstvo:bratstvo /opt/bratstvo
-chown root:bratstvo /opt/bratstvo/.env
-chmod 640 /opt/bratstvo/.env
-bash /opt/bratstvo/deploy/sync_units.sh
-cd /opt/bratstvo
-for migration in migrate_security_constraints migrate_web_identity migrate_articles migrate_university_active migrate_operational_roles_and_reviews migrate_cabinet_revisions migrate_gamification migrate_service_reliability migrate_cell_status migrate_ball migrate_event_location migrate_funding migrate_task_section_seen migrate_finance_requests; do
-  sudo -u bratstvo /opt/bratstvo/.venv/bin/python -m scripts.$migration
-done
-systemctl start bratstvo-api.socket bratstvo-api bratstvo-bot
-sleep 3
-systemctl is-active --quiet bratstvo-api bratstvo-bot
-PUBLIC_HOST=$(/opt/bratstvo/.venv/bin/python -c 'from urllib.parse import urlsplit; from config import WEBAPP_URL; print(urlsplit(WEBAPP_URL).hostname)')
-curl --fail --silent --header "Host: $PUBLIC_HOST" --output /dev/null http://127.0.0.1:8000/healthz
-trap - ERR
-rm -f "$ARCHIVE"
-# Staging is a mktemp directory created above, outside application data.
-rm -rf -- "$STAGING"
-echo "Update completed; previous code: $ROLLBACK"
-'''.replace("__ARCHIVE__", remote).replace("__CHECKSUM__", checksum)
-        subprocess.run(["ssh", server, "bash -s"], input=script.encode("utf-8"), check=True)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("server")
+    parser.add_argument("--port",type=int,default=22)
+    parser.add_argument("--app-dir",default="/opt/bratstvo")
+    parser.add_argument("--dry-run",action="store_true")
+    parser.add_argument("--bootstrap",action="store_true")
+    parser.add_argument("--email",default="")
+    parser.add_argument("--domain",default="")
+    args=parser.parse_args()
+    if (not re.fullmatch(r"(?:[A-Za-z0-9][A-Za-z0-9._-]*@)?[A-Za-z0-9][A-Za-z0-9.-]*", args.server)
+            or ".." in args.server or not 1<=args.port<=65535 or args.app_dir!="/opt/bratstvo"):
+        parser.error("Use a valid SSH host/port and /opt/bratstvo, the directory of the systemd units")
+    if args.bootstrap and not re.fullmatch(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,63}",args.email):
+        parser.error("Initial installation needs --email for certificate renewal")
+    if args.domain and not re.fullmatch(r"(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+[A-Za-z]{2,63}",args.domain):
+        parser.error("Invalid domain")
+    with tempfile.TemporaryDirectory(prefix="bratstvo-update-") as directory:
+        archive=Path(directory)/"code.tar.gz"
+        sha, checksum, scripts=pack(ROOT,archive)
+        print(f"Release {sha} sha256={checksum}",flush=True)
+        if args.dry_run:
+            return
+        target=f".cache/bratstvo-deploy/code-{checksum}.tar.gz"
+        ssh=["ssh","-p",str(args.port),args.server]
+        subprocess.run(ssh+["umask 077; mkdir -p .cache/bratstvo-deploy && chmod 700 .cache/bratstvo-deploy"],check=True)
+        subprocess.run(["scp","-P",str(args.port),str(archive),f"{args.server}:{target}"],check=True)
+        sudo="" if args.server.startswith("root@") else "sudo -n "
+        remote=sudo+'bash -s -- /opt/bratstvo "$PWD"/'+target+" "+checksum
+        name="activate_release.sh"
+        if args.bootstrap:
+            name="bootstrap_release.sh"
+            remote+=" "+shlex.quote(args.email)+" "+shlex.quote(args.domain)
+        result=subprocess.run(ssh+[remote],input=scripts[name])
+        if result.returncode:
+            sys.exit(result.returncode)
+        subprocess.run(ssh+["unlink "+target],check=True)
 
 
-if __name__ == "__main__":
+if __name__=="__main__":
     main()

@@ -18,10 +18,13 @@ TEMPLATE = Path(__file__).resolve().parents[1] / "deploy" / "nginx-bratstvo.conf
     ("/api/profile/me/avatar", True), ("/api/news/articles", False),
     ("/api/news/articles/42/publish", False), ("/api/news/articles/42/photos/extra", False),
     ("/api/news/articles/no/photos", False), ("/api/register", False),
+    ("/api/messenger/conversations/7/attachments", True), ("/api/messenger/conversations/7/messages", False),
+    ("/api/messenger/conversations/0/attachments", False), ("/api/messenger/conversations/7/attachments/file", False),
 ])
 def test_only_upload_routes_get_large_body_limit(path, allowed):
-    pattern = re.search(r"location ~ (\S+) \{", TEMPLATE.read_text(encoding="utf-8")).group(1)
-    assert bool(re.fullmatch(pattern, path)) is allowed
+    upload_locations = re.findall(r"location ~ (\S+) \{\s*client_max_body_size (?:20|30)m;",
+                                  TEMPLATE.read_text(encoding="utf-8"))
+    assert any(re.fullmatch(pattern, path) for pattern in upload_locations) is allowed
 
 
 def setup_files(tmp_path):
@@ -92,3 +95,17 @@ def test_nginx_validation_failure_restores_vhost_and_stamp(tmp_path):
         migrate(template, stamp, installed, run=run)
     assert installed.read_bytes() == original and stamp.read_bytes() == old_stamp
     assert calls[1:] == [["nginx", "-t"], ["systemctl", "reload", "nginx"]]
+
+
+def test_messenger_upgrade_keeps_real_upstream_and_certbot_configuration():
+    import re
+    from deploy.migrate_nginx_article_uploads import OLD_POLICY
+    template = TEMPLATE.read_text(encoding="utf-8")
+    previous = re.sub(r"(?ms)^    # BEGIN private messaging\n.*?^    # END private messaging$",
+                      OLD_POLICY, template)
+    assert previous != template
+    stamp = hashlib.sha256(previous.encode()).hexdigest()
+    tls = "\nssl_certificate /etc/letsencrypt/live/audit/fullchain.pem;\n"
+    installed = previous.replace("__PORT__","8043") + tls
+    assert migrated_config(template,stamp,installed) == template.replace("__PORT__","8043") + tls
+    assert migrated_config(template.replace("client_max_body_size 20m", "client_max_body_size 120m"),stamp,installed) is None

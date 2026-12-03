@@ -1,0 +1,42 @@
+/* Shared application surfaces, semantic text, controls and motion. */
+body.product-ui {
+  --bg: #101012;
+  --surface: #202023;
+  --surface-raised: #29292d;
+  --secondary-bg: #202023;
+  --text: #f4f3ef;
+  --hint: #c7c7ce;
+  --danger: #ffb5ab;
+  --accent: #e0bd83;
+  --button: #e0bd83;
+  --button-text: #211b12;
+  --accent-soft: rgba(224,189,131,.12);
+  --border: rgba(255,255,255,.1);
+  --glass-panel: rgba(43,43,47,.70);
+  --work-surface: #252529;
+  --readable-field: #38383d;
+  --primary-fill: #e2e2e5;
+  --primary-ink: #1c1c20;
+  --local-selection: rgba(229,229,235,.16);
+  --glass-chrome: rgba(17,17,20,.48);
+  --field-bg: rgba(8,8,12,.22);
+  --radius: 22px;
+  --panel-shadow: 0 8px 28px rgba(0,0,0,.12);
+  --control-fill: rgba(255,255,255,.055);
+  --control-edge: transparent;
+  --control-bevel: 0 3px 12px rgba(0,0,0,.08);
+  --selection-fill: linear-gradient(112deg,rgba(255,185,29,.19) 0%,rgba(255,233,160,.28) 43%,rgba(255,209,70,.17) 72%,rgba(255,187,38,.22) 100%);
+  --selection-ink: #fff0c7;
+  --control-light: none;
+  --system-ease: cubic-bezier(.2,.8,.2,1);
+}
+
+[data-theme="light"] body.product-ui {
+  --bg:#f4f2ee; --text:#232325; --hint:#55565d; --surface:#fff; --surface-raised:#f7f6f3; --secondary-bg:#efeeea;
+  --accent:#765521; --link:#694918; --button:#37383d; --button-text:#fff; --border:rgba(38,38,44,.15);
+  --field-bg:#ebeae6; --work-surface:#faf9f7; --readable-field:#e9e7e2;
+  --danger:#9b352c; --glass-panel:rgba(255,255,255,.82); --glass-chrome:rgba(248,247,245,.93);
+  --control-fill:rgba(36,36,43,.07); --primary-fill:#36363a; --primary-ink:#fff;
+  --local-selection:rgba(48,48,55,.16); --selection-ink:#3b2a12;
+  --selection-fill:linear-gradient(112deg,rgba(224,175,69,.20),rgba(224,174,70,.46),rgba(227,185,93,.25));
+}

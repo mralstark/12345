@@ -26,14 +26,12 @@ from sqlalchemy import (
     false,
     text,
 )
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from database.protected_fields import protected
-
-
-
-class Base(DeclarativeBase):
-    pass
+from database.base import Base
+from database import messaging_models  # noqa: F401 — include domain tables in Base.metadata
+from database import messaging_lifecycle  # noqa: F401 — install grants alongside their tables
 
 
 class DataEncryptionState(Base):

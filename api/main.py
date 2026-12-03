@@ -3,8 +3,10 @@
 Запуск:  uvicorn api.main:app --host 0.0.0.0 --port 8000
 """
 
+import asyncio
 import logging
 import json
+import uuid
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -33,6 +35,7 @@ from api.routers import (
     finance,
     funding,
     members,
+    messenger,
     news,
     profile,
     quests,
@@ -47,6 +50,7 @@ from api.routers import (
 )
 from api.idempotency import idempotency_store
 from api.static_compression import PublicAssetCompression
+from api.client_release import ClientRelease
 from config import (
     ALLOWED_HOSTS,
     BASE_DIR,
@@ -58,6 +62,7 @@ from config import (
 from database.db import init_db, check_database_encryption
 from utils.access import AccessDenied
 from services.images import ImageProcessorBusy
+from services.messaging.access import MessagingError
 from utils.notify import close_notifier_bot
 
 logger = logging.getLogger(__name__)
@@ -75,8 +80,16 @@ async def lifespan(app: FastAPI):
     await init_db()
     await check_database_encryption()
     STORAGE_DIR.mkdir(parents=True, exist_ok=True)
-    yield
-    await close_notifier_bot()
+    from config import MESSENGER_ENABLED
+    from services.messenger_notifications import run as messaging_worker
+    worker = asyncio.create_task(messaging_worker()) if MESSENGER_ENABLED else None
+    try:
+        yield
+    finally:
+        if worker:
+            worker.cancel()
+            await asyncio.gather(worker, return_exceptions=True)
+        await close_notifier_bot()
 
 
 app = FastAPI(
@@ -98,7 +111,7 @@ if CORS_ALLOWED_ORIGINS:
         CORSMiddleware,
         allow_origins=list(CORS_ALLOWED_ORIGINS),
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-        allow_headers=["Authorization", "Content-Type", "Idempotency-Key"],
+        allow_headers=["Authorization", "Content-Type", "Idempotency-Key", "X-Messenger-Actor", "X-Upload-Name", "Range"],
     )
 
 
@@ -113,7 +126,7 @@ _CONTENT_SECURITY_POLICY = "; ".join(
         "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
         "font-src 'self' https://fonts.gstatic.com",
         "img-src 'self' data: blob:",
-        "media-src 'self'",
+        "media-src 'self' blob:",
         "connect-src 'self'",
     )
 )
@@ -122,6 +135,7 @@ _CONTENT_SECURITY_POLICY = "; ".join(
 @app.middleware("http")
 async def security_headers(request: Request, call_next):
     status_code = 500
+    operation = uuid.uuid4().hex if request.url.path.startswith("/api/messenger/") else None
     try:
         response = await idempotency_store.execute(request, call_next)
         status_code = response.status_code
@@ -138,12 +152,17 @@ async def security_headers(request: Request, call_next):
                 "effective_user_id": getattr(request.state, "audit_effective_user_id", actor_id),
                 "method": request.method, "route": route_path,
                 "status": status_code,
+                **({"operation": operation} if operation else {}),
             }))
+    if operation:
+        response.headers["X-Request-ID"] = operation
     response.headers.setdefault("Content-Security-Policy", _CONTENT_SECURITY_POLICY)
     response.headers.setdefault("Referrer-Policy", "no-referrer")
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Permitted-Cross-Domain-Policies", "none")
-    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    from config import MESSENGER_ENABLED
+    microphone = "(self)" if request.url.path == "/" and MESSENGER_ENABLED else "()"
+    response.headers.setdefault("Permissions-Policy", f"camera=(), microphone={microphone}, geolocation=()")
     if request.url.path.startswith("/api/"):
         response.headers.setdefault("Cache-Control", "no-store")
     if IS_PRODUCTION:
@@ -154,6 +173,12 @@ async def security_headers(request: Request, call_next):
 @app.exception_handler(AccessDenied)
 async def access_denied_handler(request: Request, exc: AccessDenied) -> JSONResponse:
     return JSONResponse(status_code=403, content={"detail": str(exc)})
+
+
+@app.exception_handler(MessagingError)
+async def messaging_error(request: Request, exc: MessagingError) -> JSONResponse:
+    headers = {"Retry-After": "60"} if exc.status_code == 429 else {}
+    return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail}, headers=headers)
 
 
 @app.exception_handler(ValueError)
@@ -178,6 +203,7 @@ for router in (
     applications.router,
     bureau.router,
     members.router,
+    messenger.router,
     finance.router,
     funding.router,
     events.router,
@@ -215,10 +241,6 @@ async def readyz() -> JSONResponse:
                         headers={"Cache-Control": "no-store"})
 
 
-def _asset_version(name: str) -> int:
-    return int((WEBAPP_DIR / name).stat().st_mtime)
-
-
 if LANDING_DIR.exists():
     # Отдельная статичная страница-шлюз: архивный снимок Братства в герое,
     # прокрутка проявляет его и приводит к ссылке на бота. Не путать с самим
@@ -226,26 +248,13 @@ if LANDING_DIR.exists():
     app.mount("/welcome", StaticFiles(directory=LANDING_DIR, html=True), name="landing")
 
 if WEBAPP_DIR.exists():
-    app.mount("/static", StaticFiles(directory=WEBAPP_DIR), name="static")
+    client_release = ClientRelease(WEBAPP_DIR)
+    app.mount("/static", client_release, name="static")
 
     @app.get("/webapp-version")
     async def webapp_version() -> JSONResponse:
-        """Для самопроверки версии в app.js (см. webapp/app.js, самое начало
-        файла) — некоторые клиенты Telegram (замечено на телефонах) держат
-        собственный кэш WebView настолько цепко, что не спасают ни версия в
-        адресе app.js, ни Cache-Control: no-store на index.html, ни даже
-        очистка кэша в настройках Telegram — WebView просто не перезагружается
-        заново. Этот эндпоинт всегда бьёт по сети напрямую (сам no-store),
-        и app.js при расхождении версий сам форсирует жёсткий переход на новый
-        адрес — так до WebView достучаться получается, когда обычное
-        кэширование HTTP бессильно."""
-        return JSONResponse({"version": _asset_version("app.js")}, headers={"Cache-Control": "no-store"})
+        return JSONResponse({"version": client_release.version}, headers={"Cache-Control": "no-store"})
 
     @app.get("/")
     async def index() -> HTMLResponse:
-        """Подставляем в ссылки на app.js/styles.css версию по mtime файла —
-        адрес меняется сам при каждом деплое. index.html отдаём с no-store."""
-        html = (WEBAPP_DIR / "index.html").read_text(encoding="utf-8")
-        for asset in ("app.js", "styles.css", "product-ui.css", "articles.js", "funding.js", "ball.js", "ball.css", "bootstrap.js", "vk-platform.js", "vendor/vk-bridge.min.js", "vendor/telegram-web-app.js"):
-            html = html.replace(f"/static/{asset}", f"/static/{asset}?v={_asset_version(asset)}")
-        return HTMLResponse(html, headers={"Cache-Control": "no-store"})
+        return HTMLResponse(client_release.html, headers={"Cache-Control": "no-store"})

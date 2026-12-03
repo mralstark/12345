@@ -4,6 +4,7 @@ from datetime import date
 
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
+import config
 
 from database.models import (
     TASK_STATUS_DONE,
@@ -20,6 +21,8 @@ from utils.notify import escape_telegram_html, notify_telegram
 from utils.parser import format_date_ru
 from utils.tz import now, today
 from utils.webapp_entry import entry_keyboard
+from services.messaging.access import writer
+from services.messaging.administration import task_event
 
 # Кто какой статус вправе ставить: исполнитель ведёт работу, постановщик — отменяет.
 ASSIGNEE_STATUSES = (TASK_STATUS_IN_PROGRESS, TASK_STATUS_REVIEW)
@@ -49,7 +52,12 @@ async def create_task(
         text=(text or "").strip() or None,
         deadline=deadline,
     )
+    if config.MESSENGER_ENABLED:
+        await writer(session)
     session.add(task)
+    if config.MESSENGER_ENABLED:
+        await session.flush()
+        await task_event(session, task, author, "created")
     await session.commit()
     await session.refresh(task)
 
@@ -66,11 +74,14 @@ async def create_task(
     return task
 
 
-async def change_status(session: AsyncSession, task: Task, actor: User, new_status: str) -> Task:
+async def change_status(session: AsyncSession, task: Task, actor: User, new_status: str, review_note: str | None = None) -> Task:
     """Меняет статус и уведомляет вторую сторону (ТЗ §14: «задача изменила статус» → постановщику)."""
     if new_status not in TASK_STATUS_LABELS:
         raise ValueError(f"Неизвестный статус: {new_status}")
 
+    if config.MESSENGER_ENABLED:
+        await writer(session)
+        await session.refresh(task, with_for_update=True)
     is_assignee = task.to_user_id == actor.id
     is_author = task.from_user_id == actor.id
     if not (is_assignee or is_author):
@@ -82,6 +93,9 @@ async def change_status(session: AsyncSession, task: Task, actor: User, new_stat
     if is_author and not is_assignee and new_status == TASK_STATUS_DONE and task.status != TASK_STATUS_REVIEW:
         raise AccessDenied("Сначала исполнитель должен отправить задачу на проверку")
 
+    if review_note is not None and (len(review_note) > 2000 or not is_author or
+                                   new_status not in {TASK_STATUS_NEW, TASK_STATUS_IN_PROGRESS}):
+        raise ValueError("Комментарий к возврату может добавить постановщик, до 2000 символов")
     if task.status == new_status:
         return task
 
@@ -100,6 +114,9 @@ async def change_status(session: AsyncSession, task: Task, actor: User, new_stat
         task.reviewed_at = task.updated_at
     if is_author and new_status in (TASK_STATUS_NEW, TASK_STATUS_IN_PROGRESS):
         task.reviewed_at = task.updated_at
+        task.review_note = (review_note or "").strip() or None
+    if config.MESSENGER_ENABLED:
+        await task_event(session, task, actor, new_status)
     await session.commit()
     await session.refresh(task)
 
@@ -130,6 +147,10 @@ async def delete_task(session: AsyncSession, task: Task, actor: User) -> None:
     if task.from_user_id != actor.id:
         raise AccessDenied("Снять задачу может тот, кто её поставил")
 
+    if config.MESSENGER_ENABLED:
+        await writer(session)
+        await session.refresh(task, with_for_update=True)
+        await task_event(session, task, actor, "removed")
     assignee_id, title = task.to_user_id, task.title
     await session.delete(task)
     await session.commit()

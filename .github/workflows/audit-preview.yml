@@ -8,8 +8,17 @@ on:
       - .github/workflows/audit-preview.yml
       - scripts/audit_preview.py
       - scripts/check_audit_preview_ui.cjs
+      - scripts/check_messenger_ui.cjs
       - scripts/ui_test_runtime.cjs
+      - 'scripts/browser-tests/**'
       - docs/MOBILE_AUDIT.md
+      - 'webapp/**'
+      - 'api/**'
+      - 'services/**'
+      - 'database/**'
+      - 'utils/**'
+      - config.py
+      - requirements.lock
 
 permissions:
   contents: read
@@ -35,8 +44,8 @@ jobs:
         run: |
           python -m venv .venv
           .venv/bin/python -m pip install --require-hashes -r requirements.lock
-          npm install --prefix .venv/audit-ui --no-save --package-lock=false playwright@1.62.1
-          node .venv/audit-ui/node_modules/playwright/cli.js install --with-deps chromium
+          npm ci --prefix scripts/browser-tests --ignore-scripts
+          node scripts/browser-tests/node_modules/playwright/cli.js install --with-deps chromium
       - name: Open the three synthetic accounts
         shell: bash
         run: |
@@ -46,8 +55,10 @@ jobs:
           for port in 8761 8762 8763; do
             curl --fail --silent --show-error --retry 30 --retry-connrefused --retry-delay 1 --max-time 5 "http://127.0.0.1:$port/readyz"
           done
-          export CABINET_PLAYWRIGHT_PATH="$PWD/.venv/audit-ui/node_modules/playwright"
+          export CABINET_PLAYWRIGHT_PATH="$PWD/scripts/browser-tests/node_modules/playwright"
+          export NODE_PATH="$PWD/scripts/browser-tests/node_modules"
           node scripts/check_audit_preview_ui.cjs test-artifacts/live-audit 8761
+          node scripts/check_messenger_ui.cjs test-artifacts/live-audit/messenger 8761
           git rev-parse HEAD > test-artifacts/live-audit/commit.txt
       - name: Save mobile screenshots and results
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0

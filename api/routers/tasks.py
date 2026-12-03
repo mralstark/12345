@@ -48,6 +48,7 @@ class TaskIn(BaseModel):
 
 class StatusIn(BaseModel):
     status: str = Field(max_length=16)
+    review_note: str | None = Field(default=None, max_length=1000)
 
 
 @router.get("/assignees")
@@ -393,7 +394,7 @@ async def set_status(
     task = await session.get(Task, task_id)
     if task is None:
         raise HTTPException(404, "Задача не найдена")
-    task = await change_status(session, task, user, payload.status)
+    task = await change_status(session, task, user, payload.status, review_note=payload.review_note)
     author = await session.get(User, task.from_user_id)
     assignee = await session.get(User, task.to_user_id)
     return task_dict(task, author=author, assignee=assignee)

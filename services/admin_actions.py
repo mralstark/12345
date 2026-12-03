@@ -430,6 +430,8 @@ async def deactivate_user(session: AsyncSession, user_id: int) -> User:
     user = await session.get(User, user_id)
     if user is None:
         raise ValueError("Пользователь не найден")
+    from services.messaging.access import revoke_account
+    await revoke_account(session, user_id)
     user.is_active = False
     await session.commit()
     await session.refresh(user)

@@ -2,40 +2,43 @@
    feature-specific forms; all shared surfaces and navigation are defined here.
    Visual references: 21st.dev Glass Tab Bar / Glass Sidebar, Apple materials. */
 body.product-ui {
-  --bg: #101012;
-  --surface: #202023;
-  --surface-raised: #29292d;
-  --secondary-bg: #202023;
-  --text: #f4f3ef;
-  --hint: #c7c7ce;
-  --danger: #ffb5ab;
-  --accent: #e0bd83;
-  --button: #e0bd83;
-  --button-text: #211b12;
-  --accent-soft: rgba(224,189,131,.12);
-  --border: rgba(255,255,255,.1);
-  --glass-panel: rgba(43,43,47,.70);
-  --work-surface: #252529;
-  --readable-field: #38383d;
-  --primary-fill: #e2e2e5;
-  --primary-ink: #1c1c20;
-  --local-selection: rgba(229,229,235,.16);
-  --glass-chrome: rgba(17,17,20,.48);
-  --field-bg: rgba(8,8,12,.22);
-  --radius: 22px;
-  --panel-shadow: 0 8px 28px rgba(0,0,0,.12);
-  --control-fill: rgba(255,255,255,.055);
-  --control-edge: transparent;
-  --control-bevel: 0 3px 12px rgba(0,0,0,.08);
-  --selection-fill: linear-gradient(112deg,rgba(255,185,29,.19) 0%,rgba(255,233,160,.28) 43%,rgba(255,209,70,.17) 72%,rgba(255,187,38,.22) 100%);
-  --selection-ink: #fff0c7;
-  --control-light: none;
-  --system-ease: cubic-bezier(.2,.8,.2,1);
   font-family: var(--font-reading);
   font-size: 1rem;
   line-height: 1.5;
   padding-bottom: calc(max(96px, 6rem, var(--dock-height, 76px) + 24px) + max(env(safe-area-inset-bottom,0px),var(--tg-safe-area-inset-bottom,0px),var(--vk-safe-bottom,0px)));
 }
+
+.work-queue {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: .5rem;
+  margin-block-end: 1.25rem;
+}
+.work-queue__item {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  min-height: 48px;
+  padding: .65rem .85rem;
+  border: 0;
+  border-radius: 14px;
+  background: var(--glass-panel);
+  color: var(--text);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.work-queue__item span { flex: 1; overflow-wrap: anywhere; }
+.work-queue__item strong { font-variant-numeric: tabular-nums; }
+.work-queue__item svg { flex: 0 0 1.1rem; width: 1.1rem; height: 1.1rem; }
+.release-notice {
+  position: fixed; inset-inline: .75rem; top: max(.75rem, env(safe-area-inset-top));
+  z-index: 300; margin-inline: auto; width: fit-content; max-width: calc(100% - 1.5rem);
+  display: flex; flex-wrap: wrap; align-items: center; gap: .5rem;
+  padding: .5rem .85rem; border-radius: 14px;
+  background: var(--work-surface); color: var(--text);
+}
+.release-notice button { min-height: 44px; color: inherit; background: var(--control-fill); border: 0; border-radius: 8px; padding-inline: .6rem; }
 
 .product-ui .post__search-excerpt {
   display: block;
@@ -577,11 +580,11 @@ body.product-ui {
   .product-ui .funding-numbers dd { flex: 0 0 auto; max-width: 100%; margin: 0 0 0 auto; font-size: 1.125rem; }
 }
 @media (min-width:1100px) {
-  .product-ui:is([data-cabinet-mode="own"],[data-cabinet-mode="region"]) { --rail-width:10.5rem; padding-inline-start:calc(var(--rail-width) + 32px); padding-bottom:24px; }
-  .product-ui:is([data-cabinet-mode="own"],[data-cabinet-mode="region"]) .bottom-nav:not([hidden]) { --rail:1; position:fixed; display:grid; grid-template-columns:1fr; grid-auto-flow:row; left:16px; right:auto; width:var(--rail-width); max-width:24vw; top:calc(var(--top-inset) + 82px); bottom:auto; border-radius:23px; margin:0; }
-  .product-ui:is([data-cabinet-mode="own"],[data-cabinet-mode="region"]) .tab { flex-flow:row nowrap; align-items:center; justify-content:start; text-align:left; gap:10px; min-height:50px; padding:8px 13px; }
-  .product-ui:is([data-cabinet-mode="own"],[data-cabinet-mode="region"]) .tab__label { font-size:.875rem; white-space:normal; }
-  .product-ui:is([data-cabinet-mode="own"],[data-cabinet-mode="region"]) .tabs__marker { border-radius:18px; }
+  .product-ui[data-cabinet-mode] { --rail-width:10.5rem; padding-inline-start:calc(var(--rail-width) + 32px); padding-bottom:24px; }
+  .product-ui[data-cabinet-mode] .bottom-nav:not([hidden]) { --rail:1; position:fixed; display:grid; grid-template-columns:1fr; grid-auto-flow:row; left:16px; right:auto; width:var(--rail-width); max-width:24vw; top:calc(var(--top-inset) + 82px); bottom:auto; border-radius:23px; margin:0; }
+  .product-ui[data-cabinet-mode] .tab { flex-flow:row nowrap; align-items:center; justify-content:start; text-align:left; gap:10px; min-height:50px; padding:8px 13px; }
+  .product-ui[data-cabinet-mode] .tab__label { font-size:.875rem; white-space:normal; }
+  .product-ui[data-cabinet-mode] .tabs__marker { border-radius:18px; }
 }
 :where(.lightweight-glass) .product-ui :is(.card,.post,.stat,.hero-card) {
   -webkit-backdrop-filter: none; backdrop-filter: none; background-color: rgba(37,37,42,.53);
@@ -598,15 +601,7 @@ body.product-ui {
 }
 /* The reading preference is explicit in the profile. Alternate materials
    keep the same grouping and navigation geometry as the graphite theme. */
-[data-theme="light"] body.product-ui {
-  --bg:#f4f2ee; --text:#232325; --hint:#55565d; --surface:#fff; --surface-raised:#f7f6f3; --secondary-bg:#efeeea;
-  --accent:#765521; --link:#694918; --button:#37383d; --button-text:#fff; --border:rgba(38,38,44,.15);
-  --field-bg:#ebeae6; --work-surface:#faf9f7; --readable-field:#e9e7e2;
-  --danger:#9b352c; --glass-panel:rgba(255,255,255,.82); --glass-chrome:rgba(248,247,245,.93);
-  --control-fill:rgba(36,36,43,.07); --primary-fill:#36363a; --primary-ink:#fff;
-  --local-selection:rgba(48,48,55,.16); --selection-ink:#3b2a12;
-  --selection-fill:linear-gradient(112deg,rgba(224,175,69,.20),rgba(224,174,70,.46),rgba(227,185,93,.25));
-}
+
 [data-theme="light"] .product-ui::before { opacity:.06; filter:grayscale(1); }
 [data-theme="light"] .product-ui :is(.topbar,.bottom-nav) { background:var(--glass-chrome); -webkit-backdrop-filter:blur(14px); backdrop-filter:blur(14px); }
 [data-theme="light"] .product-ui :is(.modal,.modal__header,.article-overlay,.article-preview-pane,select option,.screen-loading,.page-loading) { background-color:var(--work-surface); color:var(--text); }

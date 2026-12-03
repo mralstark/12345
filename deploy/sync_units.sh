@@ -61,18 +61,20 @@ install_if_changed "$APP_DIR/deploy/bratstvo-api.socket"  /etc/systemd/system/br
 install_if_changed "$APP_DIR/deploy/bratstvo-bot.service" /etc/systemd/system/bratstvo-bot.service bratstvo-bot.service
 install_if_changed "$APP_DIR/deploy/bratstvo-monitor.service" /etc/systemd/system/bratstvo-monitor.service bratstvo-monitor.service
 install_if_changed "$APP_DIR/deploy/bratstvo-monitor.timer" /etc/systemd/system/bratstvo-monitor.timer bratstvo-monitor.timer
+install_if_changed "$APP_DIR/deploy/bratstvo-backup.service" /etc/systemd/system/bratstvo-backup.service bratstvo-backup.service
+install_if_changed "$APP_DIR/deploy/bratstvo-backup.timer" /etc/systemd/system/bratstvo-backup.timer bratstvo-backup.timer
 
 if [ "$units_changed" = "1" ]; then
     systemctl daemon-reload
     # Сокет перезапускаем только если поменялся он сам: это единственный
     # момент, когда порт всё-таки закрывается на мгновение.
-    if [ "$socket_changed" = "1" ]; then
+    if [ "$socket_changed" = "1" ] && [ "${BRATSTVO_DEFER_START:-0}" != 1 ]; then
         echo "    перезапускаю порт (описание сокета изменилось)"
         systemctl restart bratstvo-api.socket
     fi
 fi
 
-if [ -f /etc/systemd/system/bratstvo-monitor.timer ]; then
+if [ "${BRATSTVO_DEFER_START:-0}" != 1 ] && [ -f /etc/systemd/system/bratstvo-monitor.timer ]; then
     systemctl enable --now bratstvo-monitor.timer
 fi
 

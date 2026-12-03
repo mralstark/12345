@@ -1,0 +1,146 @@
+"""Reversible switch of the exact application paths served by systemd."""
+import argparse
+import json
+import os
+from pathlib import Path
+import time
+import urllib.error
+import urllib.request
+
+
+RUNTIME = ("api","database","deploy","handlers","keyboards","landing","scripts","services",
+           "utils","webapp","bot.py","config.py","requirements.lock","requirements.txt")
+
+
+def present(path):
+    return path.exists() or path.is_symlink()
+
+
+def sync_folder(path):
+    if os.name == "posix":
+        fd = os.open(path, os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+
+def record(path, value):
+    tmp = path.with_suffix(".writing")
+    with tmp.open("w",encoding="utf-8") as file:
+        json.dump(value,file)
+        file.flush()
+        os.fsync(file.fileno())
+    os.replace(tmp,path)
+    sync_folder(path.parent)
+
+
+def move(source,dest):
+    if present(dest):
+        raise RuntimeError(f"Destination is already occupied: {dest.name}")
+    source.rename(dest)
+    sync_folder(source.parent)
+    sync_folder(dest.parent)
+
+
+def switch(app, bundle):
+    manifest = bundle/"switch-journal.json"
+    if manifest.exists():
+        raise RuntimeError("The bundle has already entered a switch")
+    previous,rejected=bundle/"previous",bundle/"rejected"
+    previous.mkdir(exist_ok=True)
+    rejected.mkdir(exist_ok=True)
+    if any(previous.iterdir()) or any(rejected.iterdir()):
+        raise RuntimeError("The rollback directories must be empty")
+    if any(not (bundle/"source"/name).exists() for name in RUNTIME) or not (bundle/"env").is_dir():
+        raise RuntimeError("Candidate code or environment is incomplete")
+    entries={name:present(app/name) for name in (*RUNTIME,".venv")}
+    record(manifest,{"phase":"switching","original":entries})
+    for name,existed in entries.items():
+        if existed:
+            move(app/name, previous/name)
+        if name == ".venv":
+            try:
+                (app/name).symlink_to(bundle/"env",target_is_directory=True)
+            except OSError as err:
+                if os.name != "nt" or err.winerror != 1314:
+                    raise
+                import _winapi
+                _winapi.CreateJunction(str(bundle/"env"), str(app/name))
+            sync_folder(app)
+        else:
+            move(bundle/"source"/name, app/name)
+    record(manifest,{"phase":"switched","original":entries})
+
+
+def restore(app, bundle):
+    path=bundle/"switch-journal.json"
+    if not path.exists():
+        return  # the candidate never entered the switch
+    state=json.loads(path.read_text(encoding="utf-8"))
+    entries=state["original"]
+    if list(entries)!=[*RUNTIME,".venv"] or any(type(v) is not bool for v in entries.values()):
+        raise RuntimeError("Invalid rollback journal")
+    if state["phase"]=="restored":
+        return
+    for name,existed in reversed(entries.items()):
+        current,old,rejected=app/name,bundle/"previous"/name,bundle/"rejected"/name
+        if existed and not present(old):
+            if not present(current):
+                raise RuntimeError(f"Original is missing: {name}")
+            continue  # never moved, or already restored in an interrupted rollback
+        if present(current):
+            move(current,rejected)
+        if existed:
+            move(old,current)
+    record(path,{"phase":"restored","original":entries})
+
+
+def verify_http(host,port,attempts=8):
+    opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    def get(path):
+        req=urllib.request.Request(f"http://127.0.0.1:{port}"+path, headers={"Host":host})
+        try:
+            with opener.open(req,timeout=4) as response:
+                body=response.read(32769)
+                if len(body)>32768:
+                    raise ValueError("Unexpected readiness response size")
+                return response.status,json.loads(body)
+        except urllib.error.HTTPError as error:
+            return error.code,{}
+    for attempt in range(attempts):
+        try:
+            status,ready=get("/readyz")
+            if status==200 and ready.get("status")=="ok":
+                break
+        except (ValueError,OSError):
+            pass
+        if attempt+1==attempts:
+            raise RuntimeError("Readiness gate failed")
+        time.sleep(1)
+    if get("/api/me")[0] not in {401,403}:
+        raise RuntimeError("Cabinet authentication gate failed")
+    status,data=get("/webapp-version")
+    if status!=200 or not data.get("version"):
+        raise RuntimeError("Web asset version gate failed")
+    return data
+
+
+if __name__=="__main__":
+    parser=argparse.ArgumentParser(description=__doc__)
+    sub=parser.add_subparsers(dest="action",required=True)
+    for command in ("switch","restore"):
+        p=sub.add_parser(command)
+        p.add_argument("app",type=Path)
+        p.add_argument("bundle",type=Path)
+    p=sub.add_parser("probe")
+    p.add_argument("host")
+    p.add_argument("port",type=int)
+    sub.add_parser("paths")
+    args=parser.parse_args()
+    if args.action=="paths":
+        print("\n".join(RUNTIME))
+    elif args.action=="probe":
+        print(json.dumps(verify_http(args.host,args.port)))
+    else:
+        {"switch":switch,"restore":restore}[args.action](args.app.resolve(),args.bundle.resolve())

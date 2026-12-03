@@ -35,7 +35,7 @@ class IdempotencyStore:
     async def execute(self, request: Request, call_next) -> Response:
         # These writes recheck access and current data under a database lock.
         # Replaying a cached response could disclose data after access is revoked.
-        if request.url.path.startswith("/api/ball/") or (
+        if request.url.path.startswith(("/api/ball/", "/api/messenger/")) or (
             request.url.path == "/api/profile/me" and request.method.upper() == "PATCH"
         ):
             return await call_next(request)

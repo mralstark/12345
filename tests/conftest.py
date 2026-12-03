@@ -12,13 +12,13 @@ import json
 import secrets
 from pathlib import Path
 
-TEST_DB = Path(tempfile.gettempdir()) / "bratstvo_test.db"
-if TEST_DB.exists():
-    TEST_DB.unlink()
+# Every process owns its fixture tree, including database, WAL and uploaded files.
+_test_directory = tempfile.TemporaryDirectory(prefix="cabinet-pytest-")
+TEST_DB = Path(_test_directory.name) / "bratstvo_test.db"
 
 os.environ["DATABASE_URL"] = f"sqlite+aiosqlite:///{TEST_DB.as_posix()}"
 os.environ["BOT_TOKEN"] = "123456:TEST-TOKEN-FOR-TESTS"
-os.environ["STORAGE_DIR"] = str(Path(tempfile.gettempdir()) / "bratstvo_test_storage")
+os.environ["STORAGE_DIR"] = str(Path(_test_directory.name) / "storage")
 # Проверки квоты тестируются отдельно. Общий набор не должен зависеть от того,
 # сколько свободного места осталось на диске, где ОС хранит временные файлы.
 os.environ["MIN_FREE_STORAGE_MB"] = "0"
@@ -79,6 +79,13 @@ def login_as_identity(telegram_id: int, full_name: str = "Незнакомый �
     """То же самое, но для api/routers/register.py — там ещё нет User,
     зависимость get_telegram_identity не резолвит его (см. api/auth.py)."""
     app.dependency_overrides[get_telegram_identity] = lambda: TelegramIdentity(telegram_id, full_name)
+
+
+@pytest_asyncio.fixture(scope="session", autouse=True)
+async def release_fixture_database():
+    yield
+    await engine.dispose()
+    _test_directory.cleanup()
 
 
 @pytest_asyncio.fixture(autouse=True)

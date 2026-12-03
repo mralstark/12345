@@ -78,7 +78,7 @@ echo "==> Пакеты"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y -qq python3 python3-venv python3-pip postgresql nginx certbot \
-    python3-certbot-nginx fonts-dejavu-core curl ca-certificates openssl
+    python3-certbot-nginx fonts-dejavu-core curl ca-certificates openssl ffmpeg
 
 echo "==> Своп"
 # На машинах с 1 ГБ памяти (например, GCP e2-micro) своп страхует от OOM —
@@ -221,20 +221,7 @@ chown root:"$APP_USER" "$APP_DIR/.env"
 chmod 640 "$APP_DIR/.env"
 
 echo "==> Миграции безопасности"
-(cd "$APP_DIR" && sudo -u "$APP_USER" "$VENV/bin/python" -m scripts.migrate_security_constraints)
-(cd "$APP_DIR" && sudo -u "$APP_USER" "$VENV/bin/python" -m scripts.migrate_web_identity)
-(cd "$APP_DIR" && sudo -u "$APP_USER" "$VENV/bin/python" -m scripts.migrate_articles)
-(cd "$APP_DIR" && sudo -u "$APP_USER" "$VENV/bin/python" -m scripts.migrate_university_active)
-(cd "$APP_DIR" && sudo -u "$APP_USER" "$VENV/bin/python" -m scripts.migrate_operational_roles_and_reviews)
-(cd "$APP_DIR" && sudo -u "$APP_USER" "$VENV/bin/python" -m scripts.migrate_cabinet_revisions)
-(cd "$APP_DIR" && sudo -u "$APP_USER" "$VENV/bin/python" -m scripts.migrate_gamification)
-(cd "$APP_DIR" && sudo -u "$APP_USER" "$VENV/bin/python" -m scripts.migrate_service_reliability)
-(cd "$APP_DIR" && sudo -u "$APP_USER" "$VENV/bin/python" -m scripts.migrate_cell_status)
-(cd "$APP_DIR" && sudo -u "$APP_USER" "$VENV/bin/python" -m scripts.migrate_ball)
-(cd "$APP_DIR" && sudo -u "$APP_USER" "$VENV/bin/python" -m scripts.migrate_event_location)
-(cd "$APP_DIR" && sudo -u "$APP_USER" "$VENV/bin/python" -m scripts.migrate_funding)
-(cd "$APP_DIR" && sudo -u "$APP_USER" "$VENV/bin/python" -m scripts.migrate_task_section_seen)
-(cd "$APP_DIR" && sudo -u "$APP_USER" "$VENV/bin/python" -m scripts.migrate_finance_requests)
+(cd "$APP_DIR" && sudo -u "$APP_USER" "$VENV/bin/python" -m scripts.release_migrations)
 
 echo "==> systemd"
 install -m 644 "$APP_DIR/deploy/bratstvo-bot.service" /etc/systemd/system/bratstvo-bot.service
@@ -315,4 +302,4 @@ echo "Готово. Адрес кабинета: https://$DOMAIN"
 echo "Дальше:"
 echo "  1. nano $APP_DIR/.env  — вписать BOT_TOKEN и свой telegram_id в SUPERUSER_TELEGRAM_IDS"
 echo "  2. systemctl restart bratstvo-bot bratstvo-api"
-echo "  3. curl -s https://$DOMAIN/healthz   → {\"status\":\"ok\"}"
+echo "  3. curl -s https://$DOMAIN/readyz   → {\"status\":\"ok\"}"

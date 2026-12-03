@@ -1,0 +1,110 @@
+name: Cabinet acceptance
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'api/**'
+      - 'database/**'
+      - 'services/**'
+      - 'webapp/**'
+      - 'scripts/**'
+      - 'utils/**'
+      - 'deploy/**'
+      - '.github/workflows/rebuild-acceptance.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m scripts.check_release_switch --out test-artifacts/release/switch.json
+      - run: python deploy/update_vps.py audit.invalid --dry-run
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends nginx ffmpeg
+          python -m pip install --require-hashes -r requirements.lock -r requirements-dev.lock
+      - run: python -m pytest -q tests/test_messenger_nginx.py tests/test_nginx_article_uploads.py tests/test_messenger_transport.py
+        env:
+          MESSENGER_TEST_NGINX: /usr/sbin/nginx
+          REBUILD_PROXY_EVIDENCE: test-artifacts/release/proxy.json
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          name: release-and-proxy
+          path: test-artifacts/release/
+  postgres:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install --require-hashes -r requirements.lock
+      - name: Exercise PostgreSQL and recover a separate database
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! test -x /usr/lib/postgresql/16/bin/initdb; then
+            sudo apt-get update -qq
+            sudo apt-get install -y postgresql-16
+          fi
+          bin=/usr/lib/postgresql/16/bin
+          python -m scripts.preview_postgres --bin "$bin" -- python -m scripts.check_messaging_postgres --out test-artifacts/postgres/results.json
+          python -m scripts.preview_postgres --bin "$bin" -- python -m scripts.qa_messaging_restore --out test-artifacts/postgres/recovery.json
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          name: postgres-acceptance
+          path: test-artifacts/postgres/
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, webkit]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@395ad3262231945c25e8478fd5baf05154b1d79f
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: npm ci --prefix scripts/browser-tests --ignore-scripts
+      - run: node scripts/browser-tests/node_modules/playwright/cli.js install --with-deps ${{ matrix.browser }}
+      - name: Cabinet and role-based workflows
+        env:
+          NODE_PATH: ${{ github.workspace }}/scripts/browser-tests/node_modules
+          CABINET_PLAYWRIGHT_PATH: ${{ github.workspace }}/scripts/browser-tests/node_modules/playwright
+          PRODUCT_BROWSER: ${{ matrix.browser }}
+        run: |
+          node scripts/check_product_ui.cjs test-artifacts/product
+          if [ "$PRODUCT_BROWSER" = chromium ]; then
+            node scripts/check_entry_ui.cjs test-artifacts/entry
+            node scripts/check_ball_ui.cjs test-artifacts/ball
+            node scripts/check_member_draft_ui.cjs test-artifacts/roster
+            node scripts/check_profile_draft_ui.cjs test-artifacts/profile
+            node scripts/check_news_composer_ui.cjs test-artifacts/composer
+            node scripts/check_event_forms_ui.cjs test-artifacts/events
+          fi
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        if: always()
+        with:
+          name: cabinet-${{ matrix.browser }}
+          path: test-artifacts/
+          retention-days: 7
