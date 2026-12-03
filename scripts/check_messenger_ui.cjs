@@ -359,7 +359,12 @@ async function main() {
       await send(p, 'В программу включить круглый стол?');
       async function card(who) {
         await who.page.goto(who.origin + '/?task=' + taskId);
-        await who.page.getByRole('dialog').getByRole('heading', {name: title, exact: true}).waitFor();
+        try {
+          await who.page.getByRole('dialog').getByRole('heading', {name: title, exact: true}).waitFor();
+        } catch (error) {
+          const visible = await who.page.locator('#view h1, #view h2, [role=alert], .release-notice').allTextContents();
+          throw new Error('Переход к задаче из кабинета ' + who.me.role + ': ' + visible.join(' · '), {cause:error});
+        }
         return who.page.getByRole('dialog');
       }
       const d = await card(l);
@@ -374,7 +379,23 @@ async function main() {
         .getByRole('button', {name: 'Отправить на проверку', exact: true})
         .click();
       await p.page.getByRole('dialog').waitFor({state: 'hidden'});
-      const review = await card(l);
+      // Re-enter through the manager's summary, just as a reviewer would.
+      // The untouched fixture task is still active, but was never submitted.
+      await l.page.goto(l.origin);
+      await l.page.locator('#cabinetSwitch').click();
+      await l.page.getByRole('dialog').getByRole('button', {name: /^Москва(?:\s|$)/}).click();
+      const newReviews = l.page.locator('[data-work-queue="tasks"]');
+      await newReviews.waitFor();
+      assert.equal((await newReviews.locator('strong').innerText()).trim(), '1');
+      await l.page.screenshot({path: path.join(out, 'leader-work-queue.png')});
+      await newReviews.click();
+      const reviewList = l.page.locator('#taskList');
+      await reviewList.getByText(title, {exact: true}).waitFor();
+      assert.equal(await reviewList.locator('[data-task]').count(), 1);
+      assert.equal(await reviewList.getByText('Подготовить вопросы к встрече', {exact: true}).count(), 0);
+      await l.page.screenshot({path: path.join(out, 'leader-submissions.png')});
+      await reviewList.getByText(title, {exact: true}).click();
+      const review = l.page.getByRole('dialog');
       await review.getByRole('button', {name: 'Вернуть в работу', exact: true}).click();
       const reason = 'Добавьте время начала круглого стола.';
       await review.locator('#taskReturnNote').fill(reason);

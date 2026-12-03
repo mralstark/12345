@@ -1,6 +1,6 @@
 from datetime import timedelta
 
-from database.models import Task
+from database.models import Event, EventTask, EventTaskAssignee, Member, Task
 from tests.conftest import login
 from utils.tz import now, today
 
@@ -79,6 +79,71 @@ async def test_old_unread_behind_200_completed_tasks_remains_accessible(client, 
     older = (await client.get("/api/tasks", params=first["next_page"])).json()
     assert len(older["items"]) == 1 and older["items"][0]["id"] == old.id
     assert older["items"][0]["is_unread"] and not older["items"][0]["is_new_arrival"] and not older["next_page"]
+
+
+async def test_personal_work_queue_pages_only_unseen_assignments_and_event_tasks(client, session, world):
+    author, owner = world["federal"], world["leader_moscow"]
+    member = Member(region_id=world["moscow"].id, full_name="Получатель задания")
+    event = Event(region_id=world["moscow"].id, title="Общее собрание", date=today())
+    session.add_all([member, event])
+    await session.flush()
+    owner.member_id = member.id
+    assignments = [Task(from_user_id=author.id, to_user_id=owner.id, title=f"Задание {i}") for i in range(201)]
+    foreign = Task(from_user_id=author.id, to_user_id=world["leader_tula"].id, title="Другому исполнителю")
+    event_task = EventTask(event_id=event.id, title="Подготовить помещение", due_date=today())
+    old_event_task = EventTask(event_id=event.id, title="Уведомление уже видели", due_date=today())
+    session.add_all([*assignments, event_task, old_event_task])
+    await session.flush()
+    session.add_all([
+        EventTaskAssignee(task_id=event_task.id, member_id=member.id),
+        EventTaskAssignee(task_id=old_event_task.id, member_id=member.id, section_seen=True),
+        Task(from_user_id=author.id, to_user_id=owner.id, title="Уже в разделе", section_seen=True),
+        Task(from_user_id=author.id, to_user_id=owner.id, title="Закрыто", status="done"),
+        foreign,
+    ])
+    await session.commit()
+    login(owner)
+    params = {"box": "inbox", "personal": "true", "arrivals_only": "true"}
+    first = (await client.get("/api/tasks", params=params)).json()
+    assert first["next_page"]
+    second = (await client.get("/api/tasks", params={**params, **first["next_page"]})).json()
+    rows = first["items"] + second["items"]
+    assert not second["next_page"]
+    assert all(row["is_new_arrival"] for row in rows)
+    expected = {str(t.id) for t in assignments} | {f"event-{event_task.id}"}
+    assert {str(row["id"]) for row in rows} == expected and len(rows) == len(expected)
+    assert (await client.post("/api/tasks/visit", json={"box": "inbox", "items": [{"id": i} for i in expected]})).is_success
+    assert not (await client.get("/api/tasks", params=params)).json()["items"]
+    own_ids = [str(assignments[0].id), f"event-{event_task.id}"]
+    snapshot = await client.get("/api/tasks/queue-page", params={
+        "box": "inbox", "personal": "true", "ids": [*own_ids, str(foreign.id)],
+    })
+    assert snapshot.is_success
+    refreshed = snapshot.json()["items"]
+    assert {str(row["id"]) for row in refreshed} == set(own_ids)
+    assert all(not row["is_new_arrival"] for row in refreshed)
+
+
+async def test_management_work_queue_contains_only_authors_unseen_submissions(client, session, world):
+    author, owner = world["federal"], world["leader_moscow"]
+    review = Task(from_user_id=author.id, to_user_id=owner.id, title="Новая сдача",
+                  status="review", submitted_at=now().replace(tzinfo=None))
+    session.add_all([
+        review,
+        Task(from_user_id=author.id, to_user_id=owner.id, title="В работе", status="in_progress"),
+        Task(from_user_id=author.id, to_user_id=owner.id, title="Посещённый раздел", status="review", review_section_seen=True),
+        Task(from_user_id=owner.id, to_user_id=author.id, title="Чужой отправитель", status="review"),
+    ])
+    await session.commit()
+    login(author)
+    params = {"box": "outbox", "cabinet": "management", "arrivals_only": "true"}
+    page = (await client.get("/api/tasks", params=params)).json()
+    assert [row["id"] for row in page["items"]] == [review.id]
+    item = page["items"][0]
+    assert item["is_new_arrival"] and not page["next_page"]
+    receipt = {"box": "outbox", "items": [{"id": str(review.id), "submitted_at": item["submitted_at"]}]}
+    assert (await client.post("/api/tasks/visit", json=receipt)).is_success
+    assert not (await client.get("/api/tasks", params=params)).json()["items"]
 
 
 async def test_review_view_is_separate_and_repeat_submission_not_lost(client, session, world):

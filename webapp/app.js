@@ -976,24 +976,33 @@ function needRegion(gen) {
 function workQueueHtml() {
   const counts = state.me.counters || {};
   const links = state.cabinetMode === 'personal'
-    ? [['tasks', 'Новые задачи', counts.new_tasks], ['myEvents', 'Новые события', counts.personal_events]]
+    ? [['tasks', 'Новые задачи', counts.new_tasks], ['myEvents', 'Предстоящие события', counts.personal_events]]
     : state.cabinetMode === 'own'
-      ? [['tasks', 'Новые сдачи на проверку', counts.unseen_reviews], ['applications', 'Новые заявки', state.me.is_supervisor && counts.pending_applications]]
+      ? [['tasks', 'Новые сдачи на проверку', counts.unseen_reviews], ['applications', 'Заявки на рассмотрение', state.me.is_supervisor && counts.pending_applications]]
       : [['tasks', 'Новые сдачи на проверку', !hasOwnCabinet() && counts.unseen_reviews],
-         ['members', 'Участники с новыми покупками', counts.regions?.[state.regionId]?.new_purchases]];
+         ['members', 'Новые покупки', counts.regions?.[state.regionId]?.new_purchases]];
   const items = links.filter(([, , count]) => Number(count) > 0);
   if (!items.length) return '';
   return '<nav class="work-queue" aria-label="Требуют внимания">' + items.map(([id, label, count]) =>
     '<button type="button" class="work-queue__item" data-work-queue="' + id + '">' +
-    tabIcon(id) + '<span>' + label + '</span><strong>' + Number(count) + '</strong>' + tabIcon('chevron') + '</button>').join('') + '</nav>';
+    tabIcon(id) + '<span>' + label + '</span><strong>' + (id === 'myEvents' ? 'Новых: ' : '') +
+    Number(count) + '</strong>' + tabIcon('chevron') + '</button>').join('') + '</nav>';
 }
 
 function wireWorkQueue() {
   on('[data-work-queue]', 'click', event => {
     const id = event.currentTarget.dataset.workQueue;
+    if (id === 'members') {
+      rememberSectionAction({section:id, control:'membersNewPurchases', scope:screenScopeKey()});
+    }
+    if (id === 'myEvents') state.myEventsScope = 'upcoming';
     if (id === 'tasks') {
-      state.tasksRequestedBox = state.cabinetMode === 'personal' ? 'inbox' : 'outbox';
-      state.tasksFromWorkQueue = true;
+      state.tasksRequestedBox = null;
+      state.taskQueue = {
+        scope: screenScopeKey(), impersonatedBy: state.me.impersonated_by,
+        box: state.cabinetMode === 'personal' ? 'inbox' : 'outbox',
+        status: 'all', query: '', ids: null, nextPage: null,
+      };
     }
     goSection(id);
   }, view());

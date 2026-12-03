@@ -28,37 +28,61 @@ function tasksScope() {
   return state.cabinetMode === 'personal' ? 'personal=true' : 'cabinet=management';
 }
 
+async function refreshTaskQueue(queue, mailbox, gen) {
+  // Keep only identifiers across renders. Ownership and current status are read from the API.
+  const rows = new Map();
+  for (let offset = 0; offset < queue.ids.length; offset += 100) {
+    const ids = new URLSearchParams();
+    for (const id of queue.ids.slice(offset, offset + 100)) ids.append('ids', id);
+    const page = await api('/tasks/queue-page?' + mailbox + '&' + ids);
+    if (gen !== viewGen) throw STALE_RENDER;
+    for (const row of page.items) rows.set(String(row.id), row);
+  }
+  return {items: queue.ids.map(id => rows.get(id)).filter(Boolean), next_page: queue.nextPage};
+}
+
 async function renderTasks(gen) {
   const personal = state.cabinetMode === 'personal';
   const context = [state.me.id, state.cabinetMode, state.cabinetMode === 'region' ? state.regionId : 'all'].join(':');
-  const preferences = state.tasksViews[context] || (state.tasksViews[context] = {
+  const ordinary = state.tasksViews[context] || (state.tasksViews[context] = {
     box: personal || !state.me.has_personal_cabinet ? 'inbox' : 'outbox', status: 'active', query: '',
   });
+  if (state.taskQueue && (state.taskQueue.scope !== screenScopeKey() ||
+      state.taskQueue.impersonatedBy !== state.me.impersonated_by || state.pendingTaskLink || state.tasksRequestedBox)) {
+    state.taskQueue = null;
+  }
+  const queue = state.taskQueue;
+  const preferences = queue || ordinary;
   // Restore a box only when entering another account/cabinet/region. A local
   // rerender must retain the user's choice and taskForm's explicit outbox.
   if (state.tasksContext !== context) {
     state.tasksContext = context;
     state.tasksBox = preferences.box;
   }
-  if (state.tasksFromWorkQueue) {
-    preferences.status = 'active';
-    preferences.query = '';
-    state.tasksFromWorkQueue = false;
-  }
   if (state.tasksRequestedBox) {
     state.tasksBox = state.tasksRequestedBox;
     state.tasksRequestedBox = null;
   }
   if (personal) state.tasksBox = 'inbox';
-  let box = state.tasksBox;
-  let data = await api('/tasks?box=' + box + '&' + tasksScope());
+  let box = queue ? queue.box : state.tasksBox;
+  const scope = tasksScope();
+  const mailbox = 'box=' + box + '&' + scope;
+  const arrivalFilter = queue ? '&arrivals_only=true' : '';
+  let data = queue && queue.ids !== null ? await refreshTaskQueue(queue, mailbox, gen)
+    : await api('/tasks?' + mailbox + arrivalFilter);
   if (gen !== viewGen) throw STALE_RENDER;
-  if (!personal && !data.has_inbox && box === 'inbox') {
+  if (!queue && !personal && !data.has_inbox && box === 'inbox') {
     state.tasksBox = box = 'outbox';
     data = await api('/tasks?box=outbox&' + tasksScope());
     if (gen !== viewGen) throw STALE_RENDER;
   }
   preferences.box = box;
+  function rememberQueuePage() {
+    if (!queue) return;
+    queue.ids = data.items.map(item => String(item.id));
+    queue.nextPage = data.next_page;
+  }
+  rememberQueuePage();
   const linkedRecord = state.pendingTaskLink;
   if (linkedRecord && linkedRecord.box === box && !linkedRecord.displayOnly &&
       !data.items.some(task => String(task.id) === String(linkedRecord.item.id))) data.items.unshift(linkedRecord.item);
@@ -69,46 +93,55 @@ async function renderTasks(gen) {
     return data.items.filter(task => (status === 'all' || isActive(task)) &&
       (!query || [task.title, task.text, task.from_name, task.to_name].filter(Boolean).join(' ').toLocaleLowerCase('ru').replace(/ё/g,'е').includes(query)));
   };
-  async function acknowledgeList() {
+  async function acknowledgeList(items = data.items, older = data.older_arrivals || []) {
     if (state.me.impersonated_by) return;
-    const unseen = data.items.filter(task => task.is_new_arrival)
-      .map(task => ({id:String(task.id), submitted_at:task.submitted_at || null})).concat(data.older_arrivals || []);
+    const unseen = items.filter(task => task.is_new_arrival)
+      .map(task => ({id:String(task.id), submitted_at:task.submitted_at || null})).concat(older);
     if (!unseen.length) return;
     try {
       for (let index = 0; index < unseen.length; index += 400) {
+        if (gen !== viewGen) return;
         await api('/tasks/visit', {method:'POST', body:{box, items:unseen.slice(index, index + 400)}});
       }
-      await refreshMe();
+      if (gen === viewGen) await refreshMe();
     } catch (error) {
       if (gen === viewGen) fail(error);
     }
   }
 
   setView('<div class="tasks-layout">' +
+    (queue ? '<div class="tasks-toolbar"><h2>' + (box === 'inbox' ? 'Новые задачи' : 'Новые сдачи на проверку') +
+      '</h2><button class="btn btn--ghost" id="taskExitQueue" type="button">Ко всем задачам</button></div>' :
     '<div class="tasks-toolbar">' +
     (data.can_assign && data.has_inbox ? '<div class="chips tasks-boxes" aria-label="Ящик задач">' +
       '<button class="chip' + (box === 'inbox' ? ' chip--active' : '') + '" data-box="inbox" aria-pressed="' + (box === 'inbox') + '">Мне</button>' +
       '<button class="chip' + (box === 'outbox' ? ' chip--active' : '') + '" data-box="outbox" aria-pressed="' + (box === 'outbox') + '">Я поручил</button></div>' :
       (!personal && box === 'outbox' ? '<span class="tasks-context">Поручения</span>' : '')) +
-    (data.can_assign ? '<button type="button" class="btn tasks-create" id="addTask" aria-label="Поставить задачу">' + tabIcon('plus') + '<span>Создать</span></button>' : '') + '</div>' +
+    (data.can_assign ? '<button type="button" class="btn tasks-create" id="addTask" aria-label="Поставить задачу">' + tabIcon('plus') + '<span>Создать</span></button>' : '') + '</div>') +
     '<div class="field tasks-search"><label class="sr-only" for="taskSearch">Поиск задач</label><input id="taskSearch" type="search" maxlength="128" placeholder="Поиск задач" value="' + esc(preferences.query) + '" autocomplete="off"></div>' +
-    '<div class="chips tasks-filters" aria-label="Статус задач"><button class="chip' + (preferences.status === 'active' ? ' chip--active' : '') + '" data-task-filter="active" aria-pressed="' + (preferences.status === 'active') + '">Активные <span class="tasks-segment-count">' + activeCount + '</span></button>' +
-    '<button class="chip' + (preferences.status === 'all' ? ' chip--active' : '') + '" data-task-filter="all" aria-pressed="' + (preferences.status === 'all') + '">Все <span class="tasks-segment-count">' + data.items.length + '</span></button></div>' +
+    (queue ? '' : '<div class="chips tasks-filters" aria-label="Статус задач"><button class="chip' + (preferences.status === 'active' ? ' chip--active' : '') + '" data-task-filter="active" aria-pressed="' + (preferences.status === 'active') + '">Активные <span class="tasks-segment-count">' + activeCount + '</span></button>' +
+    '<button class="chip' + (preferences.status === 'all' ? ' chip--active' : '') + '" data-task-filter="all" aria-pressed="' + (preferences.status === 'all') + '">Все <span class="tasks-segment-count">' + data.items.length + '</span></button></div>') +
     '<div class="card card--rows task-list" id="taskList" aria-label="Список задач"></div>' +
     '<button type="button" id="taskOlder" class="btn btn--ghost btn--block" hidden>Показать ещё</button></div>', gen);
   const olderButton = document.getElementById('taskOlder');
   olderButton.onclick = async () => {
     olderButton.disabled = true;
     const query = preferences.query;
+    const newQueueRows = [];
     try {
       do {
-        const page = await api('/tasks?box=' + box + '&' + tasksScope() + '&' + new URLSearchParams(data.next_page));
+        const page = await api('/tasks?box=' + box + '&' + scope + arrivalFilter + '&' + new URLSearchParams(data.next_page));
         if (gen !== viewGen) return;
         data.items.push(...page.items);
         data.next_page = page.next_page;
+        if (queue) {
+          newQueueRows.push(...page.items);
+          rememberQueuePage();
+        }
       } while (data.next_page && query.trim() && preferences.query === query && !shownItems('all').length);
       if (query.trim() && preferences.query === query && !shownItems().length && shownItems('all').length) selectStatus('all');
       else paintList();
+      if (queue) await acknowledgeList(newQueueRows, []);
     } catch (error) { if (gen === viewGen) fail(error); }
     finally { olderButton.disabled = false; }
   };
@@ -119,8 +152,10 @@ async function renderTasks(gen) {
     olderButton.hidden = !data.next_page;
     olderButton.textContent = preferences.query.trim() ? 'Искать в предыдущих задачах' : 'Показать ещё';
     const counts = view().querySelectorAll('.tasks-segment-count');
-    counts[0].textContent = data.next_page ? '' : data.items.filter(isActive).length;
-    counts[1].textContent = data.items.length + (data.next_page ? '+' : '');
+    if (!queue) {
+      counts[0].textContent = data.next_page ? '' : data.items.filter(isActive).length;
+      counts[1].textContent = data.items.length + (data.next_page ? '+' : '');
+    }
     const list = document.getElementById('taskList');
     const rows = items.map(task => '<button type="button" class="row row--clickable" data-task="' + esc(String(task.id)) + '">' +
       '<div class="row__main"><div class="row__title">' + (task.is_unread ? '<span class="task-unread" role="img" aria-label="Новая задача"></span>' : '') + esc(task.title) + '</div>' +
@@ -129,7 +164,8 @@ async function renderTasks(gen) {
       (task.deadline ? ' · <span class="nowrap">до ' + dateNum(task.deadline) + '</span>' : '') + '</div></div>' +
       '<div class="row__side row__side--tight"><span class="badge badge--' + esc(task.effective_status) + '">' + esc(task.status_label) + '</span></div></button>').join('');
     list.innerHTML = rows || '<div class="empty task-empty"><h2>' +
-      (preferences.query.trim() ? 'Ничего не найдено' : data.items.length && preferences.status === 'active' ? 'Нет активных задач' : 'Задач пока нет') + '</h2>' +
+      (preferences.query.trim() ? 'Ничего не найдено' : queue ? (box === 'inbox' ? 'Новых задач нет' : 'Новых сдач на проверку нет') :
+        data.items.length && preferences.status === 'active' ? 'Нет активных задач' : 'Задач пока нет') + '</h2>' +
       (preferences.query.trim() && preferences.status === 'active' && shownItems('all').length
         ? '<button class="btn btn--ghost btn--small" id="taskShowAll">Искать во всех задачах</button>'
         : preferences.query.trim() ? '<button class="btn btn--ghost btn--small" id="taskResetSearch">Сбросить поиск</button>' :
@@ -161,6 +197,13 @@ async function renderTasks(gen) {
   }
   on('[data-box]', 'click', event => { state.tasksBox = event.currentTarget.dataset.box; preferences.box = state.tasksBox; startRender(renderTasks); });
   on('[data-task-filter]', 'click', event => selectStatus(event.currentTarget.dataset.taskFilter));
+  if (queue) document.getElementById('taskExitQueue').onclick = () => {
+    state.taskQueue = null;
+    state.tasksRequestedBox = box;
+    ordinary.status = 'all';
+    ordinary.query = '';
+    startRender(renderTasks);
+  };
   // Filtering a loaded list never issues a request or replaces the input.
   document.getElementById('taskSearch').oninput = event => { preferences.query = event.target.value; paintList(); };
   const add = document.getElementById('addTask');

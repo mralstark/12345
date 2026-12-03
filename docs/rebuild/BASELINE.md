@@ -28,7 +28,7 @@ Windows, Edge 158.0.4370.45, viewport 390 × 844, loopback HTTP без огра�
 
 Отложенная загрузка управления, редактора, регистрации и магазина уменьшила начальный трафик. В этой серии первый экран открывался медленнее; причинные выводы по трём запускам на общей рабочей машине ограничены. Лабораторный ориентир этой конфигурации для медианы входа — до 1 с, для видимого результата поиска — до 1,2 с. Замеры переключения контекста и восемь проверенных аккаунтов записаны в JSON. Время на телефоне через мобильного оператора этой проверкой не измеряется.
 
-[Исходные измерения](evidence/cabinet-measure-before.json) · [Измерения новой версии](evidence/cabinet-measure-after.json) · [Новости до](evidence/before-participant.png) · [Новости после](evidence/participant-feed.png) · [Региональная сводка](evidence/region-dashboard.png) · [Управление на компьютере](evidence/desktop-management.png)
+[Исходные измерения](evidence/cabinet-measure-before.json) · [Измерения новой версии](evidence/cabinet-measure-after.json) · [Открытая статья до переработки](evidence/before-participant.png) · [Новости после](evidence/participant-feed.png) · [Региональная сводка](evidence/region-dashboard.png) · [Управление на компьютере](evidence/desktop-management.png)
 
 ## Загрузка Академии
 

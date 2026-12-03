@@ -323,11 +323,13 @@ function startRender(renderer, navigation = false) {
       const action = pendingSectionAction;
       if (!action || gen !== viewGen || action.scope !== screenScopeKey() || action.section !== state.tab) return;
       pendingSectionAction = null;
-      if (!document.getElementById(action.control)) { toast('Это действие сейчас недоступно в выбранном кабинете.'); return; }
+      const control = document.getElementById(action.control);
+      if (!control) { toast(action.section === 'members' ? 'Новых покупок больше нет.' : 'Это действие сейчас недоступно в выбранном кабинете.'); return; }
       if (action.section === 'finance') {
         await transactionForm(action.kind);
       } else if (action.section === 'tasks') await taskForm();
       else if (action.section === 'events') await eventForm(null);
+      else if (action.section === 'members') control.click();
     })
     .catch((error) => {
       if (error === STALE_RENDER || gen !== viewGen) return;
