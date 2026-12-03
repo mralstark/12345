@@ -54,6 +54,45 @@ async def test_cell_leader_sees_only_own_cell_members(client, session, world):
     assert names_all == {"Ячеечный Человек", "Региональный Человек"}
 
 
+async def test_cell_card_counts_only_records_from_its_region(client, session, world):
+    cell = world["mgimo"]
+    foreign_region = world["tula"].id
+    own_member = await _add_member(session, cell.region_id, cell.id, "Свой участник")
+    await _add_member(session, foreign_region, cell.id, "Старая несовместимая привязка")
+    session.add_all([
+        Event(region_id=foreign_region, cell_id=cell.id, title="Архивная привязка", date=tz_today()),
+        Transaction(region_id=foreign_region, cell_id=cell.id, type="expense", amount=1700, date=tz_today()),
+        Transaction(region_id=cell.region_id, cell_id=cell.id, type="expense", amount=500, date=tz_today()),
+    ])
+    await session.commit()
+    login(world["cell_leader"])
+    card = (await client.get(f"/api/cells/{cell.id}")).json()
+    assert card["members_total"] == 1
+    assert [member["id"] for member in card["members"]] == [own_member.id]
+    assert card["events"] == [] and card["next_event"] is None
+    assert card["fact_expense"] == 500
+
+
+async def test_regional_event_assignment_requires_active_local_cell(client, session, world):
+    local_cell = world["mgimo"]
+    foreign_cell = UniversityCell(region_id=world["tula"].id, name="Другая ячейка")
+    archived_cell = UniversityCell(region_id=local_cell.region_id, name="Архив", is_active=False)
+    session.add_all([foreign_cell, archived_cell])
+    await session.commit()
+    login(world["leader_moscow"])
+    body = {"region_id": local_cell.region_id, "title": "Встреча", "description": "Собрание",
+            "date": tz_today().isoformat(), "cell_id": local_cell.id}
+    created = await client.post("/api/events", json=body)
+    assert created.status_code == 200
+    url = f"/api/events/{created.json()['id']}"
+    for rejected_cell in (foreign_cell, archived_cell):
+        assert (await client.post("/api/events", json={**body, "cell_id": rejected_cell.id})).status_code == 400
+        assert (await client.patch(url, json={"cell_id": rejected_cell.id})).status_code == 400
+    assert (await client.get(url)).json()["cell_id"] == local_cell.id
+    cleared = await client.patch(url, json={"cell_id": None})
+    assert cleared.status_code == 200 and cleared.json()["cell_id"] is None
+
+
 async def test_cell_leader_create_forces_own_cell(client, world):
     region_id = world["moscow"].id
     other_cell_id = 999  # несуществующая/чужая — сервер не должен ей доверять
@@ -231,6 +270,28 @@ async def test_cell_leader_events_and_finance_scoped(client, session, world):
 
     overview = await client.get(f"/api/finance/overview?region_id={region_id}&period=all")
     assert overview.json()["expense"] == 50_00  # не 999_00 + 50_00 — только своя ячейка
+
+
+async def test_event_finance_uses_the_viewers_cell(client, session, world):
+    cell = world["mgimo"]
+    event = Event(region_id=cell.region_id, cell_id=cell.id, title="Встреча", date=tz_today(), planned_budget=1500)
+    session.add(event)
+    await session.flush()
+    for cell_id, expense, income in [(cell.id, 100, 200), (None, 300, 400)]:
+        for kind, amount in [("expense", expense), ("income", income)]:
+            session.add(Transaction(region_id=cell.region_id, cell_id=cell_id, event_id=event.id,
+                                    date=tz_today(), type=kind, amount=amount))
+    await session.commit()
+    url = f"/api/events/{event.id}"
+    for role, expense, income, amounts in [("cell_leader", 100, 200, [100, 200]),
+                                         ("leader_moscow", 400, 600, [100, 200, 300, 400])]:
+        login(world[role])
+        card = (await client.get(url)).json()
+        assert (card["fact_expense"], card["fact_income"], card["budget_diff"]) == (expense, income, 1500 - expense)
+        assert sorted(tx["amount"] for tx in card["transactions"]) == amounts
+        listing = await client.get("/api/events", params={"region_id": cell.region_id})
+        assert listing.json()["items"][0]["fact_expense"] == expense
+        assert (await client.patch(url, json={"title": "Встреча"})).json()["fact_expense"] == expense
 
 
 async def test_cell_leader_dashboard_scoped(client, session, world):

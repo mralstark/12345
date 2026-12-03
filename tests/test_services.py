@@ -95,6 +95,7 @@ async def test_materialize_is_idempotent(session, world):
     template = Event(
         region_id=world["moscow"].id,
         title="Планёрка",
+        location="Большой зал на первом этаже",
         date=date(2026, 8, 3),
         status=EVENT_STATUS_PLANNED,
         is_recurring=True,
@@ -109,6 +110,7 @@ async def test_materialize_is_idempotent(session, world):
     created_again = await materialize_event(session, template, today=date(2026, 8, 1))
 
     assert len(created_first) == 4
+    assert all(child.location == template.location for child in created_first)
     assert created_again == []
 
 

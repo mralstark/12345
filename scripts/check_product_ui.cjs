@@ -1,0 +1,801 @@
+/* Product workflows against synthetic fixtures. Never connects to production. */
+const fs = require('node:fs');
+const path = require('node:path');
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const { launchBrowser, findAxe } = require('./ui_test_runtime.cjs');
+const root = path.resolve(__dirname, '..', 'webapp');
+const output = path.resolve(process.argv[2] || path.join(__dirname, '..', 'test-artifacts', 'product'));
+const origin = 'http://127.0.0.1:8357';
+const screenshotDir = path.join(output, 'product-screenshots');
+const axePath = findAxe();
+const glassChecks = process.env.PRODUCT_GLASS_CHECK === '1';
+const microChecks = process.env.PRODUCT_MICRO_CHECK === '1';
+const browserEngine = process.env.PRODUCT_BROWSER || 'chromium';
+const borderlessChecks = process.env.PRODUCT_BORDERLESS_CHECK === '1';
+fs.mkdirSync(screenshotDir, { recursive: true });
+const cover = '<svg xmlns="http://www.w3.org/2000/svg" width="900" height="500"><rect width="900" height="500" fill="#302b22"/><path d="M0 450 900 80M100 500 900 170" stroke="#b49a68" stroke-width="2"/></svg>';
+
+async function scenario(browser, role, membership, width, variant = 'content', options = {}) {
+  const manager = ['leader', 'coordinator', 'superuser'].includes(role);
+  const own = ['coordinator', 'superuser'].includes(role);
+  const empty = variant === 'empty';
+  let feedError = variant === 'error';
+  let liked = false;
+  let taskStatus = 'new';
+  let taskUnread = true;
+  let taskArrived = true;
+  let statusChanges = 0;
+  let taskBoxRequests = [];
+  let taskResponseDelay = 0;
+  let statusResponseDelay = 0;
+  const createdTasks = [];
+  const taskSubmissionKeys = [];
+  let releaseTaskRequest;
+  const newsSubmissionKeys = [];
+  const invalidDateRequests = [];
+  let deletedTaskRequests = 0;
+  const externalRequests = [];
+  const requests = [];
+  const errors = [];
+  const audits = [];
+  const loadedAssets = {};
+  const planWrites = [];
+  let plan = {id: 5, revision: 1, amount: 150000, note: 'Исходный план'};
+  let microProgress = null;
+  const name = `${role}-${membership}-${width}-${variant}${options.mode ? '-' + options.mode : ''}`;
+  const regions = [{ id: 1, name: 'Тестовый регион с длинным названием' }, { id: 2, name: 'Второй регион' }];
+  const context = await browser.newContext({ viewport: { width, height: 940 }, reducedMotion: options.reducedMotion || 'reduce',
+    hasTouch: Boolean(options.touchCheck || options.searchBack), isMobile: Boolean(options.touchCheck || options.searchBack) });
+  await context.addInitScript(searchHost => {
+    if (searchHost === 'browser') return;
+    window.Telegram = { WebApp: { initData: 'synthetic-only', ready() {}, expand() {}, onEvent() {},
+      isVersionAtLeast(version) { return searchHost === 'telegram' && Number(version) <= 8; }, openLink() {},
+      BackButton: { isVisible: false, onClick(fn) {this.callback = fn;}, offClick() {}, show() { this.isVisible = true; }, hide() { this.isVisible = false; } },
+    } };
+  }, options.searchBack || '');
+  await context.route('**/*', async route => {
+    const url = new URL(route.request().url());
+    if (url.origin !== origin) { externalRequests.push(url.hostname); return route.abort(); }
+    if (url.pathname === '/fixture/cover.svg') return route.fulfill({ contentType: 'image/svg+xml', body: cover });
+    const method = route.request().method();
+    if (url.pathname.startsWith('/api/')) requests.push({ path: url.pathname, method });
+    let body, status = 200;
+    if (url.pathname === '/api/auth/options') body = { vk: false };
+    else if (url.pathname === '/api/auth/browser/status' && options.searchBack === 'browser') body = {authenticated:true,registration:false};
+    else if (url.pathname === '/api/news/search' && options.searchBack) body = {
+      items:[{id:102,content_kind:'article',article_title:'Как читать внимательно и запоминать важное',byline:'Академия',
+        created_at:'2026-11-28T10:00:00Z',photos:[],reactions:[],views:1}],has_more:false,reaction_set:[],
+    };
+    else if (url.pathname === '/api/me') body = {
+      id: 1, full_name: 'Константинопольская-Андреевская Александра', role, roles: [role], role_label: 'Тестовая роль',
+      personal_status_label: membership === 'member' ? 'Академист' : 'Корпорант', has_personal_cabinet: true,
+      is_supervisor: manager, can_manage_preparation: manager, can_post_news: manager, funding_enabled: own,
+      regions: role === 'participant' ? [] : own ? regions : [regions[0]], editable_region_ids: manager ? [1] : [],
+      counters: { news: 2, new_tasks: taskArrived ? 1 : 0, personal_events: 0 },
+      ...(manager ? { ball: { invited: false, can_manage: true } } : {}),
+    };
+    else if (url.pathname === '/api/news' && method === 'POST' && options.authoring) {
+      newsSubmissionKeys.push(route.request().headers()['idempotency-key']);
+      if (newsSubmissionKeys.length === 1) return route.abort('failed');
+      body = {id:103};
+    } else if (url.pathname === '/api/news/byline') body = {byline:'Тестовое отделение'};
+    else if (url.pathname === '/api/news') {
+      if (feedError) { status = 503; body = { detail: 'Synthetic temporary failure' }; }
+      else body = { can_post: Boolean(options.authoring && !url.searchParams.has('personal')), reaction_set: [], seen_cursor: null, items: empty ? [] : [
+        { id: 101, content_kind: 'post', byline: 'Тестовое отделение с длинным названием', text: 'Встречаемся в субботу. Возьмите с собой книгу и подготовьте вопросы для обсуждения.', created_at: '2026-11-29T10:00:00Z', photos: [{ id: 1, url: '/fixture/cover.svg' }], views: 12, reactions: liked ? [{ emoji: '❤️', mine: true, count: 1 }] : [], can_delete: false },
+        { id: 102, content_kind: 'article', byline: 'Академия', text: 'Как читать и запоминать', article_title: 'Как читать внимательно и запоминать важное', article_summary: 'Практика чтения, заметок и самостоятельной работы.', created_at: '2026-11-28T10:00:00Z', photos: [], views: 8, reactions: [], can_delete: false },
+      ] };
+      if (!feedError && !empty && options.longContent) {
+        for (let i = 0; i < 18; i++) body.items.push({ id: 200 + i, content_kind: 'post', byline: 'Тестовая лента', text: 'Материал для проверки сохранения прокрутки. '.repeat(12), created_at: '2026-11-29T10:00:00Z', photos: [], views: i, reactions: [], can_delete: false });
+      }
+    } else if (url.pathname === '/api/news/101/reactions') { liked = !liked; body = { reactions: liked ? [{ emoji: '❤️', mine: true, count: 1 }] : [] }; }
+    else if (url.pathname === '/api/news/articles/102') body = { id: 102, title: 'Как читать внимательно и запоминать важное', byline: 'Академия', created_at: '2026-11-28T10:00:00Z', reading_minutes: 2, summary: 'Небольшой текст для проверки чтения.', content: [{ tag: 'p', children: ['Читайте постепенно и записывайте главную мысль своими словами.'] }], photos: [], can_edit: false };
+    else if (url.pathname === '/api/tasks' && method === 'POST') {
+      const payload = route.request().postDataJSON();
+      if (payload.deadline !== '2026-12-10') {
+        invalidDateRequests.push(payload.deadline); status = 422; body = {detail:'Invalid synthetic deadline'};
+      } else {
+        taskSubmissionKeys.push(route.request().headers()['idempotency-key']);
+        if (options.authoring && taskSubmissionKeys.length === 1) {
+          await new Promise(resolve => { releaseTaskRequest = resolve; });
+          return route.abort('failed');
+        }
+        const created = { id: 42, kind: 'task', title: payload.title, text: payload.text, from_name: 'Тестовый руководитель', to_name: 'Тестовый исполнитель', from_user_id: 1, to_user_id: 3, status: 'new', effective_status: 'new', status_label: 'Новая', deadline: payload.deadline, is_unread: false };
+        createdTasks.push(created); body = created;
+      }
+    }
+    else if (url.pathname === '/api/tasks/assignees') body = {items:[{id:3,full_name:'Тестовый исполнитель',role_label:'Участник'}]};
+    else if (url.pathname === '/api/tasks/42' && method === 'DELETE') { deletedTaskRequests++; body = {ok:true}; }
+    else if (url.pathname === '/api/tasks') {
+      if (taskResponseDelay) await new Promise(resolve => setTimeout(resolve, taskResponseDelay));
+      taskBoxRequests.push(url.searchParams.get('box'));
+      body = { can_assign: manager && !url.searchParams.has('personal'), has_inbox: true, items: empty ? [] : [{ id: 1, kind: 'task', title: 'Подготовить конспект для общей встречи', text: 'Прочитать материал и записать три вопроса для обсуждения.', from_name: 'Тестовый руководитель', to_name: 'Тестовый участник', from_user_id: 2, to_user_id: 1, status: taskStatus, effective_status: taskStatus, status_label: taskStatus === 'new' ? 'Новая' : 'В работе', deadline: '2026-12-10', is_unread: taskUnread }] };
+      if (body.items[0]) body.items[0].is_new_arrival = taskArrived;
+      if (!empty && options.longContent) {
+        for (let i = 0; i < 16; i++) body.items.push({ ...body.items[0], id: 20 + i, title: 'Учебная задача ' + (i + 1), is_unread: false, is_new_arrival: false });
+      }
+      body.items.unshift(...createdTasks);
+    } else if (url.pathname === '/api/tasks/1/status') {
+      if (statusResponseDelay) await new Promise(resolve => setTimeout(resolve, statusResponseDelay));
+      statusChanges++; taskStatus = route.request().postDataJSON().status; body = { ok: true };
+    }
+    else if (url.pathname === '/api/tasks/visit') { taskArrived = false; body = {ok:true}; }
+    else if (url.pathname === '/api/tasks/seen') { taskUnread = false; body = { ok: true }; }
+    else if (url.pathname === '/api/academy/books') body = { items: empty ? [] : [{ id: 1, title: 'Введение в историю идей', size_bytes: 1258291 }, { id: 2, title: 'Практика внимательного чтения', size_bytes: 650000 }] };
+    else if (url.pathname === '/api/academy/vocabulary') body = { items: empty ? [] : [{ term: 'Ответственность', definition: 'Готовность отвечать за собственные решения и результат.' }, { term: 'Наставник', definition: 'Человек, который помогает обсуждать цели и опыт.' }] };
+    else if (url.pathname === '/api/academy/preparation/me') body = { item: null, can_manage: false };
+    else if (url.pathname === '/api/downloads/prepare') body = { url: '/fixture/book.pdf', filename: 'test-book.pdf', expires_in: 600 };
+    else if (url.pathname === '/api/profile/me') body = { id: 1, avatar: options.hoverCheck ? '/fixture/cover.svg' : null, full_name: 'Константинопольская-Андреевская Александра Петровна', status_label: membership === 'member' ? 'Академист' : 'Корпорант', is_member: membership === 'member', region_name: regions[0].name, role_title: manager ? 'Тестовая должность' : null, phone: '+79990000000', telegram_username: '@synthetic_example', birth_date: '2000-01-20', education: [{ label: 'ВУЗ', value: 'Тестовый университет' }], university_name: 'Тестовый университет', course: 3 };
+    else if (url.pathname === '/api/shop') body = { items: [], stars: 0, purchases_open: false };
+    else if (url.pathname === '/api/analytics/regions') body = { items: [], totals: {}, period_label: 'Ноябрь' };
+    else if (url.pathname === '/api/funding') body = {
+      month: '2026-12', items: [{name: regions[0].name, region_id: 1, plan, issued: 0, remaining: plan.amount, can_manage: true}],
+      totals: {planned: plan.amount, issued: 0, remaining: plan.amount, without_plan: 0},
+    };
+    else if (url.pathname === '/api/funding/entries') body = {items: [], has_more: false, month: '2026-12'};
+    else if (url.pathname === '/api/funding/plan' && method === 'PUT') {
+      const input = route.request().postDataJSON();
+      planWrites.push(input);
+      if (planWrites.length === 1) {
+        plan = {...plan, revision: 2, amount: 180000, note: 'Правка коллеги'};
+        status = 409; body = {detail: 'План уже изменился'};
+      } else {
+        plan = {...plan, revision: plan.revision + 1, amount: input.amount, note: input.note};
+        body = plan;
+      }
+    }
+    else if (url.pathname === '/api/dashboard') body = { members: { by_status: [], total: 0 }, upcoming_events: [], birthdays: [], finance: { balance: 0 }, counters: {} };
+    else if (url.pathname.startsWith('/api/')) body = {};
+    if (body !== undefined) return route.fulfill({ status, json: body });
+    const relative = url.pathname === '/' ? 'index.html' : url.pathname.replace(/^\/static\//, '');
+    const file = path.resolve(root, relative);
+    if (!file.startsWith(root + path.sep) || !fs.existsSync(file)) return route.fulfill({ status: 404 });
+    const types = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.css': 'text/css', '.png': 'image/png', '.jpg': 'image/jpeg', '.woff2': 'font/woff2', '.webp': 'image/webp' };
+    const source = fs.readFileSync(file);
+    if (['app.js', 'product-ui.css', 'styles.css'].includes(relative)) loadedAssets[relative] = crypto.createHash('sha256').update(source).digest('hex');
+    return route.fulfill({ contentType: types[path.extname(file)] || 'application/octet-stream', body: source });
+  });
+  const page = await context.newPage();
+  if (options.reducedTransparency) {
+    const session = await context.newCDPSession(page);
+    await session.send('Emulation.setEmulatedMedia', { features: [
+      { name: 'prefers-reduced-transparency', value: 'reduce' },
+      { name: 'prefers-reduced-motion', value: options.reducedMotion || 'reduce' },
+    ] });
+  }
+  page.on('pageerror', error => errors.push(error.message));
+
+  async function audit(stage) {
+    await page.evaluate(() => document.fonts.ready);
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
+    // Entry transforms briefly scale a 44px control below its resting size.
+    // Measure hit targets after that bounded animation, not midway through it.
+    await page.waitForFunction(() => ['#view','#tabs','#modalRoot'].every(selector =>
+      !document.querySelector(selector)?.getAnimations({subtree:true}).some(animation => animation.playState === 'running')));
+    const result = await page.evaluate(() => {
+      const visible = node => {
+        const r = node.getBoundingClientRect();
+        return r.width > 0 && r.height > 0 && getComputedStyle(node).visibility !== 'hidden' && !node.closest('[hidden],[inert]');
+      };
+      const buttons = Array.from(document.querySelectorAll('button,[role="button"],a[href],summary')).filter(visible);
+      const describe = node => node.id || (node.dataset.tab && 'tab:' + node.dataset.tab) || node.className || node.tagName;
+      const named = node => node.getAttribute('aria-label') || node.getAttribute('aria-labelledby') || node.getAttribute('title') || node.textContent.trim() || node.querySelector('img[alt]')?.alt;
+      const blur = style => (style.backdropFilter || style.webkitBackdropFilter || 'none') !== 'none';
+      const alpha = color => {
+        const parts = color.match(/[\d.]+/g) || [];
+        return color === 'transparent' ? 0 : parts.length === 4 ? Number(parts[3]) : 1;
+      };
+      const material = node => {
+        const style = getComputedStyle(node);
+        let glassParent = false;
+        for (let parent = node.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
+          if (blur(getComputedStyle(parent))) { glassParent = true; break; }
+        }
+        const imageColors = style.backgroundImage.match(/rgba?\([^)]*\)/g) || [];
+        const opaque = alpha(style.backgroundColor) >= .999 || imageColors.some(color => alpha(color) >= .999);
+        return { target: describe(node), selected:node.matches('.chip--active,.more-list__item--active,.calendar__day--today,[aria-pressed="true"],[aria-selected="true"]'), ownBlur: blur(style), glassParent, opaque,
+          backgroundColor: style.backgroundColor, backgroundImage: style.backgroundImage,
+          backdrop: style.backdropFilter || style.webkitBackdropFilter || 'none' };
+      };
+      const framed = node => {
+        const style = getComputedStyle(node);
+        const sides = ['Top','Right','Bottom','Left'].filter(side => parseFloat(style['border' + side + 'Width']) > 0 &&
+          style['border' + side + 'Style'] !== 'none' && alpha(style['border' + side + 'Color']) > .001);
+        // A single horizontal rule separates rows on a shared surface.
+        if (node.matches('.card .row') && sides.length === 1 && sides[0] === 'Bottom') return false;
+        return sides.length > 0;
+      };
+      const controls = Array.from(document.querySelectorAll('button,[role="button"],a[href],summary,input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]),select,textarea')).filter(visible)
+        .filter(node => !node.matches('.skip-link:not(:focus),.album__cell'));
+      const identity = document.querySelector('.topbar__identity');
+      const actions = document.querySelector('.topbar__actions');
+      const identityRect = identity?.getBoundingClientRect();
+      const actionsRect = actions?.getBoundingClientRect();
+      const chrome = getComputedStyle(document.getElementById('tabs'));
+      return {
+        overflow: document.documentElement.scrollWidth > innerWidth + 1,
+        headerOverlap: Boolean(identity && actions && visible(identity) && visible(actions) && actionsRect.width > 0 && identityRect.right > actionsRect.left + 1),
+        unnamed: buttons.filter(node => !named(node)).map(describe),
+        smallTargets: buttons.filter(node => { const r = node.getBoundingClientRect(); return r.width < 43.5 || r.height < 43.5; }).map(node => ({ target: describe(node), width: Math.round(node.getBoundingClientRect().width), height: Math.round(node.getBoundingClientRect().height) })),
+        blurSupported: CSS.supports('backdrop-filter', 'blur(1px)') || CSS.supports('-webkit-backdrop-filter', 'blur(1px)'),
+        reducedTransparency: matchMedia('(prefers-reduced-transparency: reduce)').matches,
+        glassControls: controls.map(material),
+        floatingNavigation: Array.from(document.querySelectorAll('.topbar:not(.topbar--empty),.bottom-nav')).filter(visible).map(material),
+        framedControls: controls.filter(node => !node.matches('[aria-invalid="true"]') && framed(node)).map(describe),
+        framedPanels: Array.from(document.querySelectorAll('.card,.post,.modal,.bottom-nav')).filter(visible).filter(framed).map(describe),
+        // Reduced transparency deliberately replaces translucent gradients with solid contrast.
+        flatSelections: (matchMedia('(prefers-reduced-transparency: reduce)').matches ? [] : Array.from(document.querySelectorAll('.tabs__marker')).filter(visible))
+          .filter(node => !getComputedStyle(node).backgroundImage.includes('gradient(')).map(describe),
+        gradientsOnSecondary: controls.filter(node => node.matches('.chip,.more-list__item,.act,.tab') &&
+          getComputedStyle(node).backgroundImage.includes('gradient(')).map(describe),
+        chromeMaterial: {backdrop:chrome.backdropFilter, prefixed:chrome.webkitBackdropFilter, background:chrome.backgroundColor, image:chrome.backgroundImage},
+      };
+    });
+    audits.push({ stage, ...result });
+    assert.equal(result.overflow, false, `${name} horizontal overflow on ${stage}`);
+    assert.equal(result.headerOverlap, false, `${name} profile identity overlaps cabinet actions on ${stage}`);
+    if (width === 390 && ((role === 'participant' && membership === 'activist') || role === 'superuser') &&
+        ['feed', 'tasks', 'academy-books', 'profile', 'management-more', 'funding-plan-conflict'].includes(stage)) {
+      if (fs.existsSync(axePath)) {
+        if (!(await page.evaluate(() => Boolean(window.axe)))) await page.addScriptTag({ path: axePath });
+        const accessibility = await page.evaluate(async () => {
+          const result = await window.axe.run(document, { runOnly: { type: 'tag', values: ['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa'] } });
+          return { violations: result.violations.map(item => ({ id: item.id, impact: item.impact,
+            targets: item.nodes.map(node => node.target) })), incomplete: result.incomplete.length };
+        });
+        audits.at(-1).accessibility = accessibility;
+      }
+    }
+  }
+
+  async function settleMotion() {
+    await page.waitForFunction(() => !document.querySelector('#view')?.getAnimations({subtree:true}).some(animation => animation.playState === 'running'));
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  }
+
+  async function checkSelectionMaterials(useTouch) {
+    const activate = locator => useTouch ? locator.tap() : locator.click();
+    const tab = page.locator('#tabs [data-tab="tasks"]');
+    await activate(tab);
+    const all = page.locator('[data-task-filter="all"]'), active = page.locator('[data-task-filter="active"]');
+    await all.waitFor();
+    await activate(all);
+    await page.waitForFunction(() => document.querySelector('[data-task-filter="all"]')?.getAttribute('aria-pressed') === 'true');
+    await settleMotion();
+    const state = await page.evaluate(() => {
+      const selected = document.querySelector('#tabs [aria-current="page"]'), marker = document.querySelector('.tabs__marker');
+      const bounds = node => {const r = node.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};};
+      const material = node => {
+        const s = getComputedStyle(node), rgb = (s.backgroundColor.match(/[\d.]+/g)||[]).slice(0,3).map(Number);
+        return {image:s.backgroundImage,color:s.backgroundColor,neutral:rgb.length===3&&Math.max(...rgb)-Math.min(...rgb)<=12};
+      };
+      return {current:selected?.dataset.tab,currentCount:document.querySelectorAll('#tabs [aria-current="page"]').length,
+        marker:getComputedStyle(marker).backgroundImage,markerCenter:bounds(marker),tabCenter:bounds(selected),
+        selected:material(document.querySelector('[data-task-filter="all"]')),idle:material(document.querySelector('[data-task-filter="active"]'))};
+    });
+    assert.equal(state.current,'tasks'); assert.equal(state.currentCount,1);
+    assert.equal(await active.getAttribute('aria-pressed'),'false');
+    assert.match(state.marker,/gradient\(/,'Main selected tab must retain its gradient');
+    const colors = [...state.marker.matchAll(/rgba?\(([^)]*)\)/g)].map(match=>match[1].split(',').map(Number));
+    assert(colors.length>=2&&colors.every(([r,g,b,a])=>r>g&&g>b&&a>0&&a<1),'Navigation must use translucent gold stops');
+    assert(Math.abs(state.markerCenter.x-state.tabCenter.x)<=2&&Math.abs(state.markerCenter.y-state.tabCenter.y)<=2,'Marker must follow the selected section');
+    assert.equal(state.selected.image,'none'); assert.equal(state.idle.image,'none');
+    assert(state.selected.neutral&&state.idle.neutral,'Secondary filters must remain neutral in both states');
+    assert.notEqual(state.selected.color,state.idle.color,'The selected filter must be distinguishable from its neighbour');
+    return state;
+  }
+
+  async function runHoverChecks() {
+    const evidence = microProgress = { mode: 'hover', loadedAssets, buttons: [] };
+    assert(await page.evaluate(() => matchMedia('(hover:hover)').matches), 'Use a hover-capable desktop context');
+    await goTab('profile'); await page.locator('#pEdit').waitFor(); await settleMotion();
+    const snapshot = locator => locator.evaluate(node => {
+      const style = getComputedStyle(node);
+      return { color:style.color, backgroundColor:style.backgroundColor,
+        backgroundImage:style.backgroundImage, hover:node.matches(':hover'), text:node.textContent.trim() };
+    });
+    async function inspect(selector, label, expectedHover) {
+      const locator = page.locator(selector);
+      await locator.scrollIntoViewIfNeeded(); await page.mouse.move(0, 0);
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const normal = await snapshot(locator), normalImage = path.join(screenshotDir, label + '-normal.png');
+      await locator.screenshot({ path:normalImage });
+      const box = await locator.boundingBox();
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const hover = await snapshot(locator), hoverImage = path.join(screenshotDir, label + '-hover.png');
+      await locator.screenshot({ path:hoverImage });
+      assert.equal(hover.hover, true, label + ' must really match :hover');
+      assert.equal(hover.color, expectedHover || normal.color, label + ' hover must preserve a readable semantic text colour');
+      assert.equal(normal.backgroundImage, 'none', label + ' must have no nonselected gradient');
+      assert.equal(hover.backgroundImage, 'none', label + ' hover must have no nonselected gradient');
+      evidence.buttons.push({ selector, name:label, normal, hover, normalImage, hoverImage });
+    }
+    await inspect('[data-section-go="shop"]', 'secondary-shop');
+    await inspect('#pEdit', 'primary-edit');
+    await page.locator('#pEdit').click(); await page.locator('#pCancel').waitFor(); await settleMotion();
+    await inspect('#pCancel', 'ghost-cancel'); await inspect('#pSave', 'primary-save');
+    await page.locator('#pCancel').click(); await page.locator('#pEditPhoto').click();
+    await page.locator('#pAvatarDrop').click(); await page.locator('#confirmYes').waitFor();
+    await inspect('#confirmYes', 'danger-confirm', 'rgb(255, 181, 171)'); await page.locator('#confirmNo').click();
+    evidence.selection = await checkSelectionMaterials(false);
+    await inspect('[data-task-filter="all"]','selected-task-filter');
+    assert.equal(requests.filter(request => request.method === 'DELETE').length, 0, 'Hover must not delete the avatar');
+    fs.writeFileSync(path.join(output, 'hover-evidence.json'), JSON.stringify(evidence, null, 2));
+    return evidence;
+  }
+
+  async function runMicroInteractions() {
+    if (options.searchBack) {
+      const browserBack = options.searchBack === 'browser';
+      const hasBack = () => page.evaluate(web => web ? Boolean(history.state?.academistDetail) : window.Telegram.WebApp.BackButton.isVisible, browserBack);
+      async function back() {
+        assert(await hasBack(), 'Open search needs its own Back action');
+        await page.evaluate(web => web ? history.back() : window.Telegram.WebApp.BackButton.callback(), browserBack);
+      }
+      await page.locator('#feedSearchToggle').click();
+      await page.locator('#feedQuery').fill('читать');
+      const result = page.locator('#feedArchive [data-read-article="102"]');
+      await result.waitFor();
+      assert(await hasBack(), 'Open search needs its own Back action');
+      await result.click();
+      await page.locator('.article-title').waitFor();
+      assert.equal(await page.locator('#articleBack').innerText(), 'К результатам');
+      await back();
+      await page.locator('.article-overlay').waitFor({state:'detached'});
+      assert.equal(await page.locator('#feedQuery').inputValue(), 'читать');
+      await goTab('tasks'); await page.locator('#taskSearch').waitFor();
+      await goTab('home'); await result.waitFor();
+      assert.equal(await page.locator('#feedQuery').inputValue(), 'читать');
+      await back();
+      await page.locator('#feedSearchBox').waitFor({state:'hidden',timeout:4500});
+      assert.equal(await page.locator('#view').getAttribute('data-screen'),'home');
+      return {mode:options.mode, querySurvivedArticleAndTab:true, backReturnedToFeed:true};
+    }
+    if (options.hoverCheck) return runHoverChecks();
+    if (options.touchCheck) {
+      assert(await page.evaluate(()=>navigator.maxTouchPoints>0&&matchMedia('(hover:none)').matches),'Touch case requires touch emulation');
+      const selection = await checkSelectionMaterials(true);
+      await audit('touch-tasks');
+      return {mode:'touch',selection};
+    }
+    const motion = microProgress = { mode: options.mode };
+    await page.evaluate(() => document.fonts.ready);
+    await settleMotion();
+    await page.evaluate(() => scrollTo(0, 650));
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
+    motion.newsScroll = await page.evaluate(() => scrollY);
+    motion.newsFirstImage = await page.locator('.album img').first().evaluate(node => ({complete:node.complete,naturalWidth:node.naturalWidth,naturalHeight:node.naturalHeight,height:node.getBoundingClientRect().height}));
+    assert(motion.newsScroll > 400, 'Long fixture must make news scrollable');
+    motion.chrome = await page.locator('#tabs').evaluate(node => { const style = getComputedStyle(node); return { backdrop: style.backdropFilter || style.webkitBackdropFilter, background: style.backgroundColor, image: style.backgroundImage }; });
+    await page.screenshot({ path: path.join(screenshotDir, name + '-scroll-news.png') });
+    const counterRefresh = page.waitForResponse(response => new URL(response.url()).pathname === '/api/me');
+    await page.locator('#tabs [data-tab="tasks"]').focus();
+    await page.keyboard.press('Enter');
+    await page.locator('[data-task="1"]').waitFor();
+    motion.taskEntryAnimations = await page.evaluate(() => [...document.querySelector('#view').getAnimations({subtree:true}), ...document.querySelector('#tabs').getAnimations({subtree:true})].filter(animation => animation.playState === 'running').length);
+    if (options.reducedMotion === 'no-preference') assert(motion.taskEntryAnimations > 0, 'Normal motion must animate navigation');
+    await settleMotion();
+    await counterRefresh;
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    motion.keyboardNavigationFocus = await page.evaluate(() => document.activeElement?.dataset.tab);
+    assert.equal(motion.keyboardNavigationFocus, 'tasks', 'Keyboard navigation and counter refresh must retain focus on the task tab');
+    await page.evaluate(() => scrollTo(0, 350));
+    motion.tasksScroll = await page.evaluate(() => scrollY);
+    assert(motion.tasksScroll > 200, 'Long fixture must make tasks scrollable');
+    await goTab('home');
+    await page.locator('#feedRecent').waitFor();
+    await settleMotion();
+    motion.restoredNewsScroll = await page.evaluate(() => scrollY);
+    motion.restoredFirstImage = await page.locator('.album img').first().evaluate(node => ({complete:node.complete,naturalWidth:node.naturalWidth,naturalHeight:node.naturalHeight,height:node.getBoundingClientRect().height}));
+    assert(Math.abs(motion.restoredNewsScroll - motion.newsScroll) <= 3, 'News scroll position must survive a tab round trip: ' + JSON.stringify({expected:motion.newsScroll,actual:motion.restoredNewsScroll}));
+    await goTab('tasks');
+    await page.locator('[data-task="1"]').waitFor();
+    await settleMotion();
+    motion.restoredTasksScroll = await page.evaluate(() => scrollY);
+    assert(Math.abs(motion.restoredTasksScroll - motion.tasksScroll) <= 3, 'Tasks scroll position must survive a tab round trip: ' + JSON.stringify({expected:motion.tasksScroll,actual:motion.restoredTasksScroll}));
+    await page.locator('[data-task="1"]').click();
+    await page.locator('#taskClose').waitFor();
+    motion.backgroundInertDuringModal = await page.locator('#view').evaluate(node => node.inert);
+    assert(motion.backgroundInertDuringModal, 'Modal must isolate the background');
+    await page.keyboard.press('Escape');
+    motion.backgroundInteractiveAfterClose = await page.locator('#view').evaluate(node => !node.inert);
+    assert(motion.backgroundInteractiveAfterClose, 'Closing motion must restore background interaction immediately');
+    await page.waitForFunction(() => !document.querySelector('.modal-backdrop'));
+    if (options.reducedMotion !== 'reduce' && width < 768) {
+      await page.locator('[data-task="1"]').click();
+      await page.locator('.modal__header').waitFor();
+      const header = await page.locator('.modal__header').boundingBox();
+      const x = header.x + header.width / 2, y = header.y + 10;
+      await page.mouse.move(x, y); await page.mouse.down();
+      await page.mouse.move(x, y + 45, {steps:6}); await page.mouse.up();
+      await page.waitForFunction(() => !document.querySelector('.modal')?.getAnimations().some(animation => animation.playState === 'running'));
+      motion.shortDragKeptModal = await page.locator('.modal-backdrop:not(.modal-backdrop--closing)').count() === 1;
+      assert(motion.shortDragKeptModal, 'Short sheet drag must snap back');
+      const second = await page.locator('.modal__header').boundingBox();
+      await page.mouse.move(second.x + second.width / 2, second.y + 10); await page.mouse.down();
+      await page.mouse.move(second.x + second.width / 2, second.y + 140, {steps:10}); await page.mouse.up();
+      await page.waitForFunction(() => !document.querySelector('.modal-backdrop'));
+      motion.longDragClosedModal = true;
+    }
+    await goTab('home');
+    await page.locator('#feedRecent').waitFor();
+    taskResponseDelay = 220;
+    const lateTasks = page.waitForResponse(response => new URL(response.url()).pathname === '/api/tasks');
+    const lateTaskRequest = page.waitForRequest(request => new URL(request.url()).pathname === '/api/tasks');
+    await goTab('tasks');
+    await lateTaskRequest;
+    await goTab('character');
+    await page.locator('.academy-layout').waitFor();
+    await lateTasks;
+    await settleMotion();
+    assert.equal(await page.locator('#view').getAttribute('data-screen'), 'character', 'Late task response must not overwrite the newly selected Academy');
+    motion.rapidNavigationKeptLatest = true;
+    taskResponseDelay = 0;
+    if (options.pendingDialog) {
+      await goTab('tasks');
+      await page.locator('[data-task="1"]').click();
+      await page.locator('[data-status="in_progress"]').waitFor();
+      statusResponseDelay = 600;
+      const requestSent = page.waitForRequest(request => new URL(request.url()).pathname === '/api/tasks/1/status');
+      const pendingStatus = page.waitForResponse(response => new URL(response.url()).pathname === '/api/tasks/1/status');
+      await page.locator('[data-status="in_progress"]').click();
+      await requestSent;
+      await page.locator('#modalCloseX').click();
+      await page.locator('[data-task="20"]').click();
+      await page.locator('.modal-backdrop:not(.modal-backdrop--closing) .modal__title').filter({hasText:'Учебная задача 1'}).waitFor();
+      await pendingStatus;
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      assert.equal(await page.locator('.modal-backdrop:not(.modal-backdrop--closing)').count(), 1, 'A completed request from a closed task must not close the newly opened task');
+      assert.equal(await page.locator('.modal-backdrop:not(.modal-backdrop--closing) .modal__title').textContent(), 'Учебная задача 1');
+      motion.pendingPreviousDialogIsolated = true;
+      statusResponseDelay = 0;
+      await page.locator('#modalCloseX').click();
+      await page.waitForFunction(() => !document.querySelector('.modal-backdrop'));
+      await page.locator('[data-task="1"] .badge').filter({hasText:'В работе'}).waitFor({timeout:4000});
+    }
+    await goTab('profile');
+    await page.locator('#pEdit').waitFor();
+    await settleMotion();
+    await page.keyboard.press('Tab');
+    await page.locator('#pEdit').focus();
+    motion.focus = await page.locator('#pEdit').evaluate(node => { const s = getComputedStyle(node); return { visible: node.matches(':focus-visible'), outline: s.outlineStyle, width: s.outlineWidth }; });
+    assert(motion.focus.visible && motion.focus.outline !== 'none' && parseFloat(motion.focus.width) >= 2, 'Keyboard focus must be visible');
+    await page.screenshot({ path: path.join(screenshotDir, name + '-focus.png') });
+    const baseline = await page.locator('#pEdit').evaluate(node => { const s = getComputedStyle(node); return { background: s.backgroundImage + s.backgroundColor, transform: s.transform, shadow: s.boxShadow }; });
+    const box = await page.locator('#pEdit').boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    motion.pressed = await page.locator('#pEdit').evaluate(node => { const s = getComputedStyle(node); return { active: node.matches(':active'), background: s.backgroundImage + s.backgroundColor, transform: s.transform, shadow: s.boxShadow, animations: node.getAnimations().filter(animation => animation.playState === 'running').length }; });
+    assert(motion.pressed.active, 'Pointer must produce an active state');
+    assert(motion.pressed.background !== baseline.background || motion.pressed.transform !== baseline.transform || motion.pressed.shadow !== baseline.shadow || motion.pressed.animations > 0, 'Pressed state must give visual feedback: ' + JSON.stringify({baseline, pressed:motion.pressed}));
+    await page.screenshot({ path: path.join(screenshotDir, name + '-pressed.png') });
+    if (options.reducedMotion === 'reduce') assert.equal(motion.pressed.transform, 'none', 'Reduced motion must not scale a pressed control');
+    // Disable while held so releasing the pointer cannot navigate away.
+    await page.locator('#pEdit').evaluate(node => { node.disabled = true; });
+    await page.mouse.up();
+    motion.disabled = await page.locator('#pEdit').evaluate(node => { const s = getComputedStyle(node); return { disabled: node.disabled, opacity: Number(s.opacity), cursor: s.cursor }; });
+    assert(motion.disabled.disabled && (motion.disabled.opacity < 1 || motion.disabled.cursor === 'not-allowed'), 'Disabled state must be visibly distinct');
+    await page.screenshot({ path: path.join(screenshotDir, name + '-disabled.png') });
+    await page.locator('#pEdit').evaluate(node => { node.disabled = false; });
+    await settleMotion();
+    await audit('micro-profile');
+    if (options.reducedMotion === 'reduce') assert.equal(motion.taskEntryAnimations, 0, 'Reduced motion must suppress entry animations');
+    if (options.reducedTransparency) {
+      assert(await page.evaluate(() => matchMedia('(prefers-reduced-transparency: reduce)').matches), 'Reduced-transparency emulation must actually apply');
+      const blurred = await page.locator('.bottom-nav').evaluate(node => getComputedStyle(node).backdropFilter);
+      assert.equal(blurred, 'none', 'Reduced transparency must remove backdrop filters');
+      assert(audits.at(-1).glassControls.every(control => !control.ownBlur && !control.glassParent), 'Reduced transparency must remove blur from all profile controls and parents');
+    }
+    if (options.moreSearch || options.authoring) {
+      await page.locator('#cabinetSwitch').click();
+      await page.locator('[data-cabinet="own"]').click();
+      await page.waitForFunction(() => document.querySelector('#view')?.getAttribute('aria-busy') !== 'true');
+    }
+    if (options.moreSearch) {
+      await goTab('news');
+      await page.locator('#feedRecent').waitFor();
+      await settleMotion();
+      const moreCount = await page.locator('.post__more[data-more]').count();
+      assert(moreCount > 0, 'Long post fixture must exercise the shared data-more name');
+      await page.locator('#tabMore').click();
+      await page.locator('#sectionSearch').fill('отч');
+      assert.equal(await page.locator('.more-list [data-more="reports"]:visible').count(), 1);
+      assert.equal(await page.locator('.post__more[data-more][hidden]').count(), 0, 'Searching navigation must not hide post controls');
+      await page.keyboard.press('Escape');
+      await page.waitForFunction(() => !document.querySelector('.modal-backdrop'));
+      await page.locator('.post__more[data-more]').first().click();
+      assert.equal(await page.locator('#view').getAttribute('data-screen'), 'news', 'Expanding a post must not navigate to a phantom section');
+      motion.navigationSearchScoped = true;
+    }
+    if (options.authoring) {
+      await goTab('tasks');
+      await page.locator('#addTask').click();
+      await page.locator('#tSave').click();
+      await page.locator('#tTitleError').waitFor();
+      assert.equal(await page.locator('#tTitle').getAttribute('aria-invalid'), 'true');
+      await audit('task-title-error');
+      const titleErrorColor = await page.locator('#tTitle').evaluate(node => getComputedStyle(node).borderTopColor);
+      assert.notEqual(titleErrorColor, 'rgba(0, 0, 0, 0)', 'Validation error must keep a visible error ring');
+      assert.equal(createdTasks.length, 0, 'Invalid task must not be sent');
+      await page.locator('#tTitle').fill('Новое учебное поручение');
+      assert.equal(await page.locator('#tTitle').getAttribute('aria-invalid'), null);
+      await page.locator('#tText').fill('Подготовить план обсуждения.');
+      await page.locator('#tDeadline').fill('29.02.2028');
+      assert.equal(await page.locator('#tDeadlineCalendar').inputValue(), '2028-02-29', 'Leap day must remain valid in a leap year');
+      await page.locator('#tDeadline').fill('29.02.2026');
+      await page.locator('#tSave').click();
+      await page.locator('#tDeadlineError').waitFor();
+      assert.equal(await page.locator('#tDeadline').getAttribute('aria-invalid'), 'true');
+      await page.locator('#tDeadline').fill('31.02.2026');
+      await page.locator('#tSave').click();
+      await page.locator('#tDeadlineError').waitFor();
+      await audit('task-date-error');
+      await page.screenshot({path:path.join(screenshotDir,name+'-date-error.png')});
+      const errorLayout = await page.evaluate(() => {
+        const input = document.getElementById('tDeadline').getBoundingClientRect();
+        const error = document.getElementById('tDeadlineError').getBoundingClientRect();
+        return {inputBottom:input.bottom,errorTop:error.top,inputWidth:input.width};
+      });
+      assert(errorLayout.errorTop >= errorLayout.inputBottom - 1, 'Date error must appear beneath the date field: ' + JSON.stringify(errorLayout));
+      assert.deepEqual(invalidDateRequests, [], 'Impossible calendar dates must be rejected before a mutation request');
+      await page.locator('#tDeadline').fill('10.12.2026');
+      await audit('task-authoring');
+      await page.screenshot({path:path.join(screenshotDir,name+'-task-authoring.png')});
+      await page.locator('#tSave').click();
+      await page.locator('#tSave:disabled').waitFor();
+      assert(await page.locator('#tText').isDisabled(), 'A pending submission must not accept edits it cannot send');
+      await page.locator('#modalCloseX').click();
+      await page.locator('#tSave').waitFor({state:'detached'});
+      const taskAborted = page.waitForEvent('requestfailed', req => req.url().includes('/api/tasks?') && req.method() === 'POST');
+      releaseTaskRequest();
+      await taskAborted;
+      await page.locator('#addTask').click();
+      await page.locator('#tTitle').waitFor();
+      assert.equal(await page.locator('#tTitle').inputValue(), 'Новое учебное поручение', 'Task input was lost after closing during a network failure');
+      await page.locator('#taskCheckOutbox').click();
+      await page.locator('#taskRecovery [role="status"]').filter({hasText:'совпадений не найдено'}).waitFor();
+      const alreadyDelivered = {title:await page.locator('#tTitle').inputValue(), text:await page.locator('#tText').inputValue(),
+        deadline:await page.locator('#tDeadlineCalendar').inputValue(), to_user_id:Number(await page.locator('#tAssignee').getAttribute('value'))};
+      await page.route('**/api/tasks?box=outbox&cabinet=management', r => r.fulfill({json:{items:[alreadyDelivered]}}), {times:1});
+      await page.locator('#taskCheckOutbox').click();
+      await page.locator('#taskRecovery [role="status"]').filter({hasText:'задача уже есть'}).waitFor();
+      await page.locator('#tCancel').click();
+      await page.locator('[data-draft-keep]').click();
+      assert.equal(await page.locator('#tTitle').inputValue(), 'Новое учебное поручение');
+      assert.equal(await page.locator('#tText').inputValue(), 'Подготовить план обсуждения.');
+      assert.equal(await page.locator('#tDeadline').inputValue(), '10.12.2026');
+      await page.locator('#tSave').evaluate(button => { button.click(); button.click(); });
+      await page.locator('[data-task="42"]').waitFor();
+      assert.equal(createdTasks.length, 1);
+      assert.equal(taskSubmissionKeys.length, 2);
+      assert(taskSubmissionKeys[0] && taskSubmissionKeys[0] === taskSubmissionKeys[1], 'Retrying the same task draft must reuse its submission key');
+      assert.equal(await page.locator('[data-box="outbox"]').getAttribute('aria-pressed'), 'true');
+      await page.locator('[data-task="42"]').click();
+      await page.locator('[data-status="delete"]').click();
+      await page.locator('#confirmNo').waitFor();
+      await audit('task-delete-confirmation');
+      await page.locator('#confirmNo').click();
+      assert.equal(deletedTaskRequests, 0, 'Cancelling removal must not send a DELETE');
+      assert.equal(createdTasks.length, 1);
+      motion.taskAuthoringAndCancelDeletion = true;
+      await goTab('news');
+      await page.locator('#addNews').click();
+      await page.locator('#newPost').click();
+      const title = 'Открытая учебная встреча', text = 'Возьмите с собой конспекты и подготовьте вопросы.';
+      await page.locator('#newsTitle').fill(title);
+      await page.locator('#newsText').fill(text);
+      await page.locator('#newsSave').click();
+      await page.waitForFunction(() => document.getElementById('newsSave')?.disabled === false);
+      await page.locator('#newsCancel').click();
+      await page.locator('[data-draft-keep]').click();
+      assert.equal(await page.locator('#newsTitle').inputValue(), title);
+      assert.equal(await page.locator('#newsText').inputValue(), text);
+      await page.locator('#newsSave').click();
+      await page.waitForFunction(() => !document.getElementById('newsSave'));
+      assert.equal(newsSubmissionKeys.length, 2);
+      assert(newsSubmissionKeys[0] && newsSubmissionKeys[0] === newsSubmissionKeys[1], 'Retrying the same news draft must reuse its submission key');
+      motion.newsDraftRetried = true;
+    }
+    await page.screenshot({ path: path.join(screenshotDir, name + '-micro-profile.png') });
+    return motion;
+  }
+
+  async function goTab(tab) {
+    const direct = page.locator('#tabs [data-tab="' + tab + '"]');
+    if (await direct.count()) return direct.click();
+    await page.locator('#tabMore').click();
+    await page.locator('[data-more="' + tab + '"]').click();
+  }
+
+  try {
+    await page.goto(origin, { waitUntil: 'domcontentloaded' });
+    if (feedError) {
+      await page.locator('#retrySection').waitFor();
+      await page.waitForFunction(() => !document.getElementById('intro') || document.getElementById('intro').classList.contains('intro--hidden'));
+      await audit('feed-error');
+      feedError = false;
+      await page.locator('#retrySection').click();
+    }
+    await page.locator(empty ? '.feed-empty' : '#feedRecent').waitFor();
+    await page.waitForFunction(() => !document.getElementById('intro') || document.getElementById('intro').classList.contains('intro--hidden'));
+    assert.equal(await page.locator('#view [data-ball-materials], #view [data-dance-materials]').count(), 0);
+    assert.equal(await page.locator('#tabs button:visible').count(), 5, 'Personal navigation must have exactly five destinations');
+    for (const destination of ['home', 'tasks', 'character', 'myEvents', 'profile']) {
+      assert.equal(await page.locator('#tabs [data-tab="' + destination + '"]').count(), 1, 'Core destination must be direct: ' + destination);
+    }
+    if (options.micro) {
+      const micro = await runMicroInteractions();
+      assert.deepEqual(errors, [], name + ' JS errors');
+      assert.deepEqual(externalRequests, [], name + ' external network dependency');
+      return { name, role, membership, width, variant, passed: true, errors, audits, micro, loadedAssets };
+    }
+    await audit('feed');
+    await page.screenshot({ path: path.join(screenshotDir, name + '-feed-viewport.png') });
+    await page.screenshot({ path: path.join(screenshotDir, name + '-feed.png'), fullPage: true });
+    if (!empty) {
+      await page.locator('[data-read-article="102"]').click();
+      await page.locator('.article-title').waitFor();
+      await audit('article');
+      await page.locator('#articleBack').click();
+      assert.equal(await page.locator('.article-overlay').count(), 0);
+      await page.locator('[data-like="101"]').click();
+      await page.waitForFunction(() => document.querySelector('[data-like="101"]')?.classList.contains('act--on'));
+      await page.locator('[data-like="101"]').click();
+      await page.waitForFunction(() => !document.querySelector('[data-like="101"]')?.classList.contains('act--on'));
+      await audit('feed-after-reaction');
+    }
+
+    await goTab('tasks');
+    await page.locator(empty ? '#view .empty' : '[data-task="1"]').waitFor();
+    await audit('tasks');
+    await page.screenshot({ path: path.join(screenshotDir, name + '-tasks.png'), fullPage: true });
+    if (!empty) {
+      await page.locator('[data-task="1"]').focus();
+      await page.keyboard.press('Enter');
+      await page.locator('#taskClose').waitFor();
+      await audit('task-modal');
+      await page.keyboard.press('Escape');
+      assert.equal(await page.locator('.modal-backdrop').count(), 0);
+      await page.locator('[data-task="1"]').click();
+      await page.locator('#taskClose').waitFor();
+      await page.locator('[data-status="in_progress"]').click();
+      await page.locator('[data-task="1"] .badge').filter({ hasText: 'В работе' }).waitFor();
+      assert.equal(statusChanges, 1);
+      assert.equal(taskUnread, false);
+    }
+
+    await goTab('character');
+    await page.locator('.academy-layout').waitFor();
+    assert.equal(await page.locator('[data-academy-section="ball"]').count(), 0);
+    await audit('academy-books');
+    await page.screenshot({ path: path.join(screenshotDir, name + '-academy.png'), fullPage: true });
+    if (!empty) {
+      if (await page.locator('#academySearch').count()) {
+        await page.locator('#academySearch').fill('историю');
+        await page.locator('.academy-book__title[data-academy-book="1"]').waitFor();
+        assert.equal(await page.locator('[data-academy-book="2"]:visible').count(), 0);
+        await page.locator('#academySearch').fill('');
+      }
+      await page.locator('.academy-book__title[data-academy-book="1"]').click();
+      await page.locator('#fileDownload').waitFor();
+      await audit('book-download');
+      await page.locator('#fileClose').click();
+    }
+    await page.locator('[data-academy-section="vocabulary"]').click();
+    await page.locator(empty ? '.academy-empty' : '.academy-term').first().waitFor();
+    await audit('academy-vocabulary');
+
+    await goTab('profile');
+    await page.locator('#pEdit').waitFor();
+    await audit('profile');
+    await page.locator('#pEdit').click();
+    await page.locator('#pCancel').waitFor();
+    await audit('profile-edit');
+    await page.locator('#pCancel').click();
+    await page.locator('#pEdit').waitFor();
+    await page.locator('#view [data-section-go="shop"]').click();
+    await page.getByRole('button', {name:'Вернуться в профиль', exact:true}).waitFor();
+    await audit('shop');
+    await page.getByRole('button', {name:'Вернуться в профиль', exact:true}).click();
+    await page.locator('#pEdit').waitFor();
+    if (manager) {
+      await page.locator('#cabinetSwitch').click();
+      await page.locator('[data-cabinet="' + (own ? 'own' : 'region:1') + '"]').click();
+      await page.waitForFunction(() => document.querySelector('#view')?.getAttribute('aria-busy') !== 'true');
+      await audit('management');
+      await page.locator('#tabMore').click();
+      await page.locator('.more-list').waitFor();
+      await audit('management-more');
+      await page.locator('.modal__close').click();
+      await goTab('tasks');
+      await page.locator('[data-box="outbox"]').waitFor();
+      if (await page.locator('[data-box="inbox"]').count()) {
+        await page.locator('[data-box="inbox"]').click();
+        await page.locator('[data-box="inbox"].chip--active').waitFor();
+        assert.equal(taskBoxRequests.at(-1), 'inbox', 'Management inbox selection must not reset to outbox');
+      }
+      if (role === 'superuser' && width === 390) {
+        await goTab('funding');
+        await page.locator('[data-funding-plan]').click();
+        await page.locator('#fundingPlanAmount').fill('1700');
+        await page.locator('#fundingPlanNote').fill('Моя корректировка');
+        await page.locator('#fundingPlanSave').click();
+        await page.locator('#fundingCompare').click();
+        await page.locator('#fundingFormError').filter({hasText: 'Правка коллеги'}).waitFor();
+        assert.equal(await page.locator('#fundingPlanAmount').inputValue(), '1700');
+        assert.equal(await page.locator('#fundingPlanNote').inputValue(), 'Моя корректировка');
+        assert.equal(planWrites.length, 1);
+        await audit('funding-plan-conflict');
+        await page.getByRole('button', {name:'Сохранить мои изменения'}).click();
+        await page.locator('.funding-account .funding-note').filter({hasText:'Моя корректировка'}).waitFor();
+        assert.deepEqual(planWrites.map(write => [write.revision, write.amount]), [[1,170000],[2,170000]]);
+      }
+    }
+    assert.deepEqual(errors, [], name + ' JS errors');
+    assert.deepEqual(externalRequests, [], name + ' external network dependency');
+    return { name, role, membership, width, variant, passed: true, errors, audits, loadedAssets };
+  } catch (error) {
+    await page.screenshot({ path: path.join(screenshotDir, name + '-failure.png'), fullPage: true }).catch(() => {});
+    fs.writeFileSync(path.join(output, name + '-failure.json'), JSON.stringify({ name, errors, audits, loadedAssets, micro:microProgress, requests: requests.slice(-20), message: error.message }, null, 2));
+    throw error;
+  } finally { await context.close(); }
+}
+
+(async () => {
+  const browser = await launchBrowser(browserEngine);
+  const results = [];
+  try {
+    if (microChecks) {
+      for (const options of [
+        { mode:'search-back-telegram', width:320, searchBack:'telegram' },
+        { mode:'search-back-browser', width:390, searchBack:'browser' },
+        { mode: 'motion', reducedMotion: 'no-preference' },
+        { mode: 'reduced-motion', reducedMotion: 'reduce' },
+        { mode: 'reduced-transparency', reducedMotion: 'reduce', reducedTransparency: true },
+        { mode: 'management-search', role: 'superuser', reducedMotion: 'no-preference', moreSearch: true },
+        { mode: 'pending-dialog', reducedMotion: 'no-preference', pendingDialog: true },
+        { mode: 'task-authoring', role: 'superuser', reducedMotion: 'no-preference', authoring: true },
+        { mode: 'task-authoring-desktop', role: 'superuser', width:1440, reducedMotion: 'no-preference', authoring: true },
+        { mode: 'hover', reducedMotion: 'reduce', hoverCheck: true },
+        { mode: 'touch', reducedMotion: 'reduce', touchCheck: true },
+      ]) {
+        // Keep this narrow regression opt-in: PRODUCT_MICRO_CHECK=1 PRODUCT_MICRO_MODE=hover.
+        if (options.hoverCheck && process.env.PRODUCT_MICRO_MODE !== options.mode) continue;
+        if (process.env.PRODUCT_MICRO_MODE && options.mode !== process.env.PRODUCT_MICRO_MODE) continue;
+        if (browserEngine === 'webkit' && options.reducedTransparency) continue;
+        results.push(await scenario(browser, options.role || 'participant', 'activist', options.width || 390, 'content', { ...options, micro: true, longContent: true }));
+      }
+    } else {
+    const actors = [['participant', 'activist'], ['participant', 'member'], ['leader', 'member'], ['coordinator', 'member'], ['superuser', 'member']];
+    for (const [role, membership] of actors) {
+      if (process.argv[3] && role !== process.argv[3]) continue;
+      for (const width of [320, 390, 768, 1440]) {
+        if (process.argv[4] && width !== Number(process.argv[4])) continue;
+        results.push(await scenario(browser, role, membership, width));
+        fs.writeFileSync(path.join(output, 'product-in-progress.json'), JSON.stringify(results, null, 2));
+      }
+    }
+    if (!process.argv[3]) {
+      results.push(await scenario(browser, 'participant', 'activist', 390, 'empty'));
+      results.push(await scenario(browser, 'participant', 'activist', 390, 'error'));
+    }
+    }
+    const issues = results.flatMap(result => result.audits.flatMap(audit => [...audit.unnamed.map(target => ({ scenario: result.name, stage: audit.stage, type: 'unnamed', target })), ...audit.smallTargets.map(target => ({ scenario: result.name, stage: audit.stage, type: 'touch', ...target }))]));
+    const glassIssues = results.flatMap(result => result.audits.filter(audit => audit.blurSupported && !audit.reducedTransparency).flatMap(audit => audit.floatingNavigation.filter(surface => surface.opaque || !surface.ownBlur).map(surface => ({scenario:result.name, stage:audit.stage, ...surface}))));
+    const borderIssues = results.flatMap(result => result.audits.flatMap(audit => [...audit.framedControls.map(target => ({scenario:result.name,stage:audit.stage,target,type:'control-frame'})), ...audit.framedPanels.map(target => ({scenario:result.name,stage:audit.stage,target,type:'panel-frame'})), ...audit.flatSelections.map(target => ({scenario:result.name,stage:audit.stage,target,type:'flat-selection'})), ...audit.gradientsOnSecondary.map(target => ({scenario:result.name,stage:audit.stage,target,type:'secondary-gradient'}))]));
+    fs.writeFileSync(path.join(output, microChecks ? 'micro-checks.json' : 'product-checks.json'), JSON.stringify({ results, issues, glassIssues, borderIssues }, null, 2));
+    const axeViolations = results.flatMap(result => result.audits).reduce((total, audit) => total + (audit.accessibility?.violations.length || 0), 0);
+    console.log(JSON.stringify({ engine: browserEngine, cases: results.length, passed: issues.length === 0 && axeViolations === 0 && (!glassChecks || glassIssues.length === 0) && (!borderlessChecks || borderIssues.length === 0), unnamedControls: issues.filter(i => i.type === 'unnamed').length, smallTargets: issues.filter(i => i.type === 'touch').length,
+      axeChecks: results.flatMap(result => result.audits).filter(audit => audit.accessibility).length,
+      axeViolations, glassIssues: glassIssues.length, borderIssues:borderIssues.length }));
+    assert.equal(issues.length, 0, 'Visible controls need accessible names and at least 44px targets');
+    assert.equal(axeViolations, 0, 'Accessibility violations remain');
+    if (glassChecks) assert.equal(glassIssues.length, 0, 'Floating navigation needs translucent materials and its own blur in supported glass mode');
+    if (borderlessChecks) assert.equal(borderIssues.length, 0, 'Borderless surfaces and gradient selections are required');
+  } finally {
+    await browser.close();
+  }
+})().catch(error => { console.error(error.stack); process.exitCode = 1; });

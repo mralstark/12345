@@ -61,8 +61,11 @@ async def materialize_event(session: AsyncSession, template: Event, today: date 
     while cursor <= horizon:
         event = Event(
             region_id=template.region_id,
+            cell_id=template.cell_id,
             title=template.title,
             date=cursor,
+            time=template.time,
+            location=template.location,
             description=template.description,
             responsible_member_id=template.responsible_member_id,
             status=EVENT_STATUS_PLANNED,

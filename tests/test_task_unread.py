@@ -5,6 +5,45 @@ from tests.conftest import login
 from utils.tz import now, today
 
 
+async def test_section_visit_migration_preserves_existing_reads_and_can_run_twice(monkeypatch):
+    from sqlalchemy import text
+    from sqlalchemy.ext.asyncio import create_async_engine
+    from scripts import migrate_task_section_seen
+    legacy = create_async_engine("sqlite+aiosqlite:///:memory:")
+    monkeypatch.setattr(migrate_task_section_seen, "engine", legacy)
+    try:
+        async with legacy.begin() as conn:
+            for table in ("tasks", "event_task_assignees"):
+                await conn.execute(text(f"CREATE TABLE {table} (id INTEGER PRIMARY KEY, is_read BOOLEAN)"))
+                await conn.execute(text(f"INSERT INTO {table} VALUES (1, TRUE)"))
+        await migrate_task_section_seen.migrate()
+        await migrate_task_section_seen.migrate()
+        async with legacy.connect() as conn:
+            assert (await conn.execute(text("SELECT is_read, section_seen, review_section_seen FROM tasks"))).one() == (1,0,0)
+            assert (await conn.execute(text("SELECT is_read, section_seen FROM event_task_assignees"))).one() == (1,0)
+    finally:
+        await legacy.dispose()
+
+
+async def test_visiting_inbox_keeps_18_other_cards_unread_and_next_arrival_counts(client, session, world):
+    owner, author = world["leader_moscow"], world["federal"]
+    session.add_all([Task(from_user_id=author.id, to_user_id=owner.id, title=f"Задача {n}") for n in range(19)])
+    await session.commit()
+    login(owner)
+    rows = (await client.get("/api/tasks")).json()["items"]
+    assert len(rows) == 19 and all(row["is_new_arrival"] and row["is_unread"] for row in rows)
+    receipt = {"box": "inbox", "items": [{"id": str(row["id"])} for row in rows]}
+    assert (await client.post("/api/tasks/visit", json=receipt)).status_code == 200
+    assert (await client.get("/api/me")).json()["counters"]["new_tasks"] == 0
+    await client.post("/api/tasks/seen", json={"box": "inbox", "items": receipt["items"][:1]})
+    rows = (await client.get("/api/tasks")).json()["items"]
+    assert sum(r["is_unread"] for r in rows) == 18 and not any(r["is_new_arrival"] for r in rows)
+    session.add(Task(from_user_id=author.id, to_user_id=owner.id, title="Двадцатая задача"))
+    await session.commit()
+    await client.post("/api/tasks/visit", json=receipt)
+    assert (await client.get("/api/me")).json()["counters"]["new_tasks"] == 1
+
+
 async def test_overdue_tasks_seen_without_completing_and_new_task_stays_unread(client, session, world):
     author, owner = world['federal'], world['leader_moscow']
     old = Task(from_user_id=author.id, to_user_id=owner.id, title='Просрочено', deadline=today()-timedelta(days=5))
@@ -25,6 +64,23 @@ async def test_overdue_tasks_seen_without_completing_and_new_task_stays_unread(c
     assert (await client.get('/api/me')).json()['counters']['new_tasks'] == 0
 
 
+async def test_old_unread_behind_200_completed_tasks_remains_accessible(client, session, world):
+    owner, author = world["leader_moscow"], world["federal"]
+    old = Task(from_user_id=author.id, to_user_id=owner.id, title="Старое поручение")
+    session.add(old)
+    await session.flush()
+    session.add_all([Task(from_user_id=author.id, to_user_id=owner.id, title="Закрыто", status="done") for _ in range(200)])
+    await session.commit()
+    login(owner)
+    first = (await client.get("/api/tasks")).json()
+    assert len(first["items"]) == 200 and first["older_arrivals"] == [{"id":str(old.id), "submitted_at":None}]
+    await client.post("/api/tasks/visit", json={"box":"inbox","items":first["older_arrivals"]})
+    assert (await client.get("/api/me")).json()["counters"]["new_tasks"] == 0
+    older = (await client.get("/api/tasks", params=first["next_page"])).json()
+    assert len(older["items"]) == 1 and older["items"][0]["id"] == old.id
+    assert older["items"][0]["is_unread"] and not older["items"][0]["is_new_arrival"] and not older["next_page"]
+
+
 async def test_review_view_is_separate_and_repeat_submission_not_lost(client, session, world):
     author, owner = world['federal'], world['leader_moscow']
     task = Task(from_user_id=author.id, to_user_id=owner.id, title='На проверке', status='review', submitted_at=now().replace(tzinfo=None))
@@ -34,6 +90,9 @@ async def test_review_view_is_separate_and_repeat_submission_not_lost(client, se
     listed = (await client.get('/api/tasks?box=outbox')).json()['items'][0]
     assert listed['is_unread'] and (await client.get('/api/me')).json()['counters']['management_tasks'] == 1
     body = {'items': [{'id': str(task.id), 'submitted_at': listed['submitted_at']}]}
+    await client.post('/api/tasks/visit', json={**body, 'box':'outbox'})
+    assert (await client.get('/api/me')).json()['counters']['management_tasks'] == 0
+    assert (await client.get('/api/tasks?box=outbox')).json()['items'][0]['is_unread']
     await client.post('/api/tasks/seen', json=body)
     assert (await client.get('/api/me')).json()['counters']['management_tasks'] == 0
     assert (await client.get('/api/tasks?box=outbox')).json()['items'][0]['status'] == 'review'
@@ -41,6 +100,7 @@ async def test_review_view_is_separate_and_repeat_submission_not_lost(client, se
     login(owner)
     await client.post(f'/api/tasks/{task.id}/status', json={'status': 'review'})
     login(author)
+    await client.post('/api/tasks/visit', json={**body, 'box':'outbox'})
     await client.post('/api/tasks/seen', json=body)
     assert (await client.get('/api/me')).json()['counters']['management_tasks'] == 1
     await client.post(f'/api/tasks/{task.id}/read')
@@ -57,6 +117,25 @@ async def test_legacy_review_can_be_seen_and_foreign_task_cannot(client, session
     login(world['federal'])
     assert (await client.post('/api/tasks/seen', json={'items':[{'id':str(task.id)}]})).status_code == 200
     assert (await client.get('/api/me')).json()['counters']['management_tasks'] == 0
+
+
+async def test_telegram_card_opened_before_resubmission_cannot_read_the_new_revision(session, world):
+    from sqlalchemy import update
+    from services.tasks import mark_read
+    author = world["federal"]
+    task = Task(from_user_id=author.id, to_user_id=world["leader_moscow"].id, title="Сдача",
+                status="review", submitted_at=now().replace(tzinfo=None))
+    session.add(task)
+    await session.commit()
+    first = task.submitted_at
+    # Keep the same already-loaded ORM row used by the Telegram callback while its
+    # SQL row receives a new submission. The old snapshot can no longer acknowledge it.
+    await session.execute(update(Task).where(Task.id == task.id).values(submitted_at=first + timedelta(seconds=1))
+                          .execution_options(synchronize_session=False))
+    assert task.submitted_at == first
+    await mark_read(session, task, author.id)
+    await session.refresh(task)
+    assert not task.review_is_read
 
 
 async def test_ball_is_in_honor_branch():

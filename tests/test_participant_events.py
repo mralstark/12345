@@ -34,7 +34,8 @@ async def _make_event(client, region_id, title="Собрание отделен�
 async def test_participant_sees_only_own_region_without_budget(client, world, participant):
     login(world["leader_moscow"])
     moscow_event = await _make_event(client, world["moscow"].id, title="Московское собрание")
-    await client.patch(f"/api/events/{moscow_event['id']}", json={"planned_budget": 500000})
+    updated = await client.patch(f"/api/events/{moscow_event['id']}", json={"planned_budget": 500000, "location": "Аудитория 305"})
+    assert updated.json()["location"] == "Аудитория 305"
 
     login(world["leader_tula"])
     await _make_event(client, world["tula"].id, title="Тульское собрание")
@@ -46,6 +47,7 @@ async def test_participant_sees_only_own_region_without_budget(client, world, pa
 
     assert [i["title"] for i in items] == ["Московское собрание"]
     item = items[0]
+    assert item["location"] == "Аудитория 305"
     assert "planned_budget" not in item
     assert "fact_expense" not in item
     assert "responsible_member_id" not in item
@@ -82,6 +84,30 @@ async def test_participant_cannot_rsvp_other_region(client, world, participant):
     login(participant)
     resp = await client.put(f"/api/events/{event['id']}/rsvp", json={"going": True})
     assert resp.status_code == 403
+
+
+async def test_cell_attendance_preserves_rsvp_outside_its_roster(client, session, world, participant):
+    local_member = Member(region_id=world["moscow"].id, cell_id=world["mgimo"].id, full_name="Участник ячейки")
+    session.add(local_member)
+    await session.commit()
+    login(world["cell_leader"])
+    event = await _make_event(client, world["moscow"].id)
+    url = f"/api/events/{event['id']}"
+    login(participant)
+    assert (await client.put(url + "/rsvp", json={"going": True})).status_code == 200
+
+    login(world["cell_leader"])
+    assert (await client.get(url)).json()["attended_member_ids"] == []
+    saved = await client.put(url + "/attendance", json={"member_ids": [local_member.id], "total_attendees": 60})
+    assert saved.status_code == 200
+    cell_detail = (await client.get(url)).json()
+    assert cell_detail["attended_member_ids"] == [local_member.id]
+    assert cell_detail["total_attendees"] == 60
+
+    login(participant)
+    assert (await client.get("/api/events/mine?scope=all")).json()["items"][0]["going"] is True
+    login(world["leader_moscow"])
+    assert set((await client.get(url)).json()["attended_member_ids"]) == {local_member.id, participant.member_id}
 
 
 async def test_participant_cannot_rsvp_non_planned_event(client, world, participant):

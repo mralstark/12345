@@ -213,6 +213,7 @@ async def test_browser_shell_has_no_blocking_telegram_dependency(client):
     assert '<script src="https://telegram.org' not in html
     assert '/static/bootstrap.js?v=' in html
     assert 'data-app="/static/app.js?v=' in html and 'data-articles="/static/articles.js?v=' in html
+    assert 'data-telegram="/static/vendor/telegram-web-app.js?v=' in html
 
 
 async def test_logout_cancels_pending_vk_attempt(client, session, monkeypatch):

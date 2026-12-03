@@ -36,7 +36,7 @@ from utils.access import AccessDenied, accessible_regions, actor_cell, can_edit_
 from utils.balance_calc import get_balance, get_cell_totals, get_totals
 from utils.counters import (
     new_event_tasks_count,
-    new_purchases_count,
+    new_purchases_by_region,
     new_tasks_count,
     open_tasks_count,
     pending_applications_count,
@@ -99,9 +99,11 @@ async def me(user: User = Depends(get_current_user), session: AsyncSession = Dep
     if my_cell is not None:
         event_stmt = event_stmt.where(Event.cell_id == my_cell.id)
     events_by_region = dict((await session.execute(event_stmt.group_by(Event.region_id))).all()) if ids else {}
-    region_counters = {str(r.id): {"academy": pending_by_region.get(r.id, 0), "events": events_by_region.get(r.id, 0)} for r in regions}
+    purchases_by_region = await new_purchases_by_region(session, user, ids)
+    region_counters = {str(r.id): {"academy": pending_by_region.get(r.id, 0), "events": events_by_region.get(r.id, 0),
+                                  "new_purchases": purchases_by_region.get(r.id, 0)} for r in regions}
     reviews = (await session.execute(select(func.count(Task.id)).where(
-        Task.from_user_id == user.id, Task.status == "review", Task.review_is_read.is_(False),
+        Task.from_user_id == user.id, Task.status == "review", Task.review_is_read.is_(False), Task.review_section_seen.is_(False),
     ))).scalar() or 0
     incoming = await new_tasks_count(session, user.id) + await new_event_tasks_count(session, user.member_id)
     from services.funding import scope as funding_scope
@@ -110,7 +112,10 @@ async def me(user: User = Depends(get_current_user), session: AsyncSession = Dep
         funding_enabled = True
     except AccessDenied:
         funding_enabled = funding_manager = funding_department = False
+    from services.ball_access import invitation_summary
+    ball = await invitation_summary(session, user)
     return {
+        **({"ball": ball} if ball else {}),
         "id": user.id,
         "funding_enabled": funding_enabled,
         "can_manage_funding": funding_manager,
@@ -152,7 +157,7 @@ async def me(user: User = Depends(get_current_user), session: AsyncSession = Dep
             # в тот же ящик, что и обычные, — значит и кружок у них общий.
             "new_tasks": incoming,
             "open_tasks": await open_tasks_count(session, user.id),
-            "new_purchases": await new_purchases_count(session, user),
+            "new_purchases": sum(purchases_by_region.values()),
             # Вкладка «Заявки» пока только у superuser (api/routers/applications.py) —
             # не считаем лишний раз для остальных ролей.
             "pending_applications": await pending_applications_count(session, user),
@@ -285,7 +290,7 @@ async def dashboard(
         "upcoming_events": upcoming,
         "birthdays": birthdays,
         "counters": {
-            "new_tasks": ((await session.execute(select(func.count(Task.id)).where(Task.from_user_id == user.id, Task.status == "review", Task.review_is_read.is_(False)))).scalar() or 0) + (await new_tasks_count(session, user.id) if user.member_id is None else 0),
+            "new_tasks": ((await session.execute(select(func.count(Task.id)).where(Task.from_user_id == user.id, Task.status == "review", Task.review_is_read.is_(False), Task.review_section_seen.is_(False)))).scalar() or 0) + (await new_tasks_count(session, user.id) if user.member_id is None else 0),
             "open_tasks": await open_tasks_count(session, user.id),
         },
     }

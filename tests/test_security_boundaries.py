@@ -16,6 +16,51 @@ def callback(user, data):
         data=data,answer=AsyncMock(),message=SimpleNamespace(edit_text=AsyncMock()),bot=None)
 
 
+async def test_documents_stay_within_their_recorded_region(client, session, world):
+    from database.models import Document
+
+    documents = []
+    for region, owner in (("moscow", "leader_moscow"), ("tula", "leader_tula")):
+        login(world[owner])
+        uploaded = await client.post("/api/documents", data={"region_id": world[region].id, "title": region},
+                                     files={"file": (region + ".txt", region.encode(), "text/plain")})
+        assert uploaded.status_code == 200
+        documents.append(await session.get(Document, uploaded.json()["id"]))
+    source, other = documents
+    login(world["leader_moscow"])
+    prepared = await client.post("/api/downloads/prepare", json={"kind": "document", "document_id": source.id})
+    assert prepared.status_code == 200
+    assert (await client.get(prepared.json()["url"])).content == b"moscow"
+
+    # A stale storage reference must not change the region a document belongs to.
+    source.stored_path = other.stored_path
+    await session.commit()
+    assert (await client.get(f"/api/documents/{source.id}/download")).status_code == 404
+    assert (await client.get(prepared.json()["url"])).status_code == 404
+    assert (await client.delete(f"/api/documents/{source.id}")).status_code == 200
+    login(world["leader_tula"])
+    assert (await client.get(f"/api/documents/{other.id}/download")).content == b"tula"
+
+
+async def test_document_event_metadata_uses_the_document_region(client, session, world):
+    from database.models import Document
+
+    region_id = world["moscow"].id
+    local = Event(region_id=region_id, title="Местная встреча", date=date.today())
+    other = Event(region_id=world["tula"].id, title="Другая встреча", date=date.today())
+    session.add_all([local, other])
+    await session.flush()
+    for event in (local, other):
+        session.add(Document(region_id=region_id, event_id=event.id, title=f"Файл {event.id}",
+                             stored_path=f"{region_id}/{event.id}.txt", original_name="file.txt", size_bytes=1))
+    await session.commit()
+    login(world["leader_moscow"])
+    params = {"region_id": region_id}
+    listing = (await client.get("/api/documents", params=params)).json()["items"]
+    assert {(item["event_id"], item["event_title"]) for item in listing} == {(local.id, local.title), (None, None)}
+    assert (await client.get("/api/documents", params={**params, "event_id": other.id})).json()["items"] == []
+
+
 async def application(session, world):
     row=MembershipApplication(region_id=world['moscow'].id,telegram_id=991122,
         full_name='Тестовый заявитель',faculty='Исходный факультет')

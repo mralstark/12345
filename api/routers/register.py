@@ -10,6 +10,7 @@
 
 import unicodedata
 import re
+from hashlib import sha256
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, model_validator
@@ -101,6 +102,8 @@ async def register_context(
         "regions": [{"id": r.id, "label": region_display_name(r)} for r in regions],
         "verified_phone": phone,
         "provider": identity.provider,
+        # A non-authorizing namespace for a short-lived form draft in this tab.
+        "draft_scope": sha256(f"registration:{identity.provider}:{identity.external_identity_id or identity.telegram_id}".encode()).hexdigest()[:24],
         "manual_contact_allowed": identity.provider == "vk_mini",
         "birth_date_min": "1900-01-01",
         "birth_date_max": tz_today().isoformat(),

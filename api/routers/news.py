@@ -5,8 +5,10 @@
 """
 
 import logging
+from datetime import datetime, timezone
 from utils.data_crypto import private_log_ref
 from html import escape
+from typing import Literal
 
 from aiogram.exceptions import TelegramAPIError
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
@@ -17,17 +19,21 @@ from fastapi import (
     File,
     Form,
     HTTPException,
+    Query,
+    Request,
     UploadFile,
 )
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select, text as sql_text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from utils.private_files import private_file_response
 
 from api.auth import get_current_user, get_db
-from config import STORAGE_DIR, WEBAPP_URL
+from config import MAX_UPLOAD_BYTES, STORAGE_DIR, WEBAPP_URL
+from utils.webapp_entry import entry_url
 from database.db import async_session
 from database.models import (
     NEWS_REACTIONS,
@@ -37,6 +43,7 @@ from database.models import (
     NewsNotification,
     NewsPhoto,
     NewsPost,
+    NewsView,
     User,
 )
 from services.news import (
@@ -62,16 +69,18 @@ from services.news import (
     delete_comment,
     delete_news,
     mark_viewed,
+    matching_album_size,
     news_audience_telegram_ids,
     news_feed,
     photo_token_valid,
     photo_url,
     reactions_for,
+    reactions_for_posts,
     short_name,
     toggle_reaction,
-    views_count,
 )
 from services.articles import cover_photo_id, article_link
+from services.news_search import normalize, search_news
 from utils.access import AccessDenied
 from utils.notify import get_notifier_bot, notify_telegram
 from utils.tz import iso_utc
@@ -91,18 +100,84 @@ async def list_news(
     # Из какого кабинета смотрят ленту. В личном человек — такой же читатель,
     # как все: крестик стоит только на своём (services/news.py::can_delete_post).
     personal: bool = False,
+    before_time: datetime | None = None,
+    before_id: int | None = Query(default=None, gt=0),
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
 ) -> dict:
-    posts = await news_feed(session, user)
+    if (before_time is None) != (before_id is None):
+        raise HTTPException(422, "Передайте оба значения границы страницы")
+    if before_time and before_time.tzinfo:
+        before_time = before_time.astimezone(timezone.utc).replace(tzinfo=None)
+    posts = await news_feed(session, user, limit=51, before=(before_time, before_id) if before_id else None)
+    result = await _feed_response(session, user, posts[:50], personal=personal, acknowledge=before_id is None)
+    result["has_more"] = len(posts) > 50
+    return result
+
+
+@router.get("/search")
+async def search_publications(
+    request: Request,
+    query: str = Query(default="", max_length=128),
+    kind: Literal["all", "articles"] = "all",
+    offset: int = Query(default=0, ge=0, le=100000),
+    limit: int = Query(default=20, ge=1, le=20),
+    personal: bool = False,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+) -> dict:
+    matches, has_more = await search_news(
+        session, query=query, kind=kind, offset=offset, limit=limit, disconnected=request.is_disconnected,
+    )
+    excerpts = dict(matches)
+    posts = list((await session.execute(
+        select(NewsPost).where(NewsPost.id.in_(excerpts), NewsPost.publication_state == "published")
+        .order_by(NewsPost.created_at.desc(), NewsPost.id.desc())
+    )).scalars()) if matches else []
+    result = await _feed_response(session, user, posts, personal=personal, acknowledge=False)
+    terms = normalize(query).split()
+    for item in result["items"]:
+        if item["content_kind"] == "article":
+            preview = " ".join((item["article_title"] or "", item["article_summary"] or "", item["byline"] or ""))
+        else:
+            preview = (item["text"] or "")[:400]
+        visible_text = normalize(preview)
+        item["search_excerpt"] = excerpts[item["id"]] if any(term not in visible_text for term in terms) else ""
+    result.update(has_more=has_more, next_offset=offset + len(matches) if has_more else None)
+    return result
+
+
+async def _feed_response(session, user, posts, *, personal=False, acknowledge=True):
     items = []
-    for post in posts:
-        author = await session.get(User, post.author_user_id)
-        photos = (
-            await session.execute(
-                select(NewsPhoto).where(NewsPhoto.post_id == post.id).order_by(NewsPhoto.sort_order, NewsPhoto.id)
+    post_ids = [post.id for post in posts]
+    authors, photos_by_post, view_counts = {}, {}, {}
+    if post_ids:
+        author_ids = {post.author_user_id for post in posts}
+        authors = {author.id: author for author in (
+            await session.scalars(select(User).where(User.id.in_(author_ids)))
+        )}
+        photos = await session.execute(
+            select(NewsPhoto.post_id, NewsPhoto.id, NewsPhoto.description)
+            .where(NewsPhoto.post_id.in_(post_ids))
+            .order_by(NewsPhoto.post_id, NewsPhoto.sort_order, NewsPhoto.id)
+        )
+        for post_id, photo_id, description in photos:
+            photos_by_post.setdefault(post_id, []).append(
+                {"id": photo_id, "url": photo_url(photo_id), "description": description or ""}
             )
-        ).scalars().all()
+        view_counts = dict((await session.execute(
+            select(NewsView.post_id, func.count(NewsView.id))
+            .where(NewsView.post_id.in_(post_ids)).group_by(NewsView.post_id)
+        )).all())
+    reactions = await reactions_for_posts(session, post_ids, user)
+    avatars, moderation = {}, {}
+    for post in posts:
+        author_id = post.author_user_id
+        author = authors.get(author_id)
+        if post.byline_kind == BYLINE_PERSONAL and author_id not in avatars:
+            avatars[author_id] = await avatar_url_for_user(session, author)
+        if author_id not in moderation:
+            moderation[author_id] = await can_delete_post(session, user, post, personal=personal)
         comments = []
         if COMMENTS_OPEN:
             newest_comments = (
@@ -147,23 +222,23 @@ async def list_news(
                 "avatar": (
                     BYLINE_LOGOS.get(post.byline_kind)
                     if post.byline_kind != BYLINE_PERSONAL
-                    else await avatar_url_for_user(session, author)
+                    else avatars[author_id]
                 ),
                 "profile_open": post.byline_kind == BYLINE_PERSONAL,
                 "created_at": iso_utc(post.created_at),
-                "can_delete": await can_delete_post(session, user, post, personal=personal),
-                "photos": [{"id": photo.id, "url": photo_url(photo.id)} for photo in photos],
+                "can_delete": moderation[author_id],
+                "photos": photos_by_post.get(post.id, []),
                 # Комментарии закрыты (services/news.py::COMMENTS_OPEN) —
                 # ни новых, ни старых лента не показывает.
                 "comments": comment_items if COMMENTS_OPEN else [],
-                "reactions": await reactions_for(session, post.id, user),
-                "views": await views_count(session, post.id),
+                "reactions": reactions.get(post.id, []),
+                "views": view_counts.get(post.id, 0),
             }
         )
     # Свой аватар и имя — для строки «Что нового?» над лентой.
     return {
         "items": items,
-        "seen_cursor": max((post.id for post in posts), default=0),
+        "seen_cursor": max((post.id for post in posts), default=0) if acknowledge else 0,
         # Из личного кабинета не пишет никто, кем бы ни был: лента — голос
         # организации, а личный кабинет — место, где человек читатель.
         # Кнопку прячем здесь, отказ на сам запрос — в publish ниже.
@@ -205,6 +280,7 @@ async def my_byline(
         "audience": audience,
         "can_official": can_post_officially(user),
         "photo_limit": PHOTO_LIMIT,
+        "photo_max_bytes": MAX_UPLOAD_BYTES,
     }
 
 
@@ -260,7 +336,7 @@ async def _send_news_notifications(post_id: int) -> None:
     if WEBAPP_URL:
         keyboard = InlineKeyboardMarkup(
             inline_keyboard=[[InlineKeyboardButton(text="Читать статью" if post.content_kind == "article" else "🏛 Открыть в кабинете",
-                web_app=WebAppInfo(url=article_link(post.id) if post.content_kind == "article" else WEBAPP_URL))]]
+                web_app=WebAppInfo(url=article_link(post.id) if post.content_kind == "article" else entry_url(WEBAPP_URL, post=post.id)))]]
         )
 
     # Запоминаем, какое сообщение у кого получилось: без этого удалённая
@@ -285,6 +361,8 @@ async def _send_news_notifications(post_id: int) -> None:
 async def publish(
     background_tasks: BackgroundTasks,
     text: str = Form(..., min_length=1, max_length=4000),
+    title: str = Form(default="", max_length=256),
+    descriptions: list[str] = Form(default=[]),
     official: bool = Form(default=False),
     region_id: int | None = Form(default=None),
     # Из какого кабинета пишут. Из личного — ни от кого не принимаем: см.
@@ -306,11 +384,28 @@ async def publish(
     if len([f for f in (files or []) if f is not None]) > PHOTO_LIMIT:
         raise ValueError(f"К одной новости можно приложить не больше {PHOTO_LIMIT} фотографий")
 
-    post = await create_news(session, user, text, official=official, region_id=region_id, commit=False)
+    if descriptions and (len(descriptions) != len(files) or any(len(d) > 500 for d in descriptions)):
+        raise ValueError("Для каждого изображения допустимо одно описание до 500 знаков")
+    descriptions = [d.strip() for d in descriptions]
+    # Serialize the recent-post check and its album commit, including old clients
+    # that reopen the form without a request key.
+    if session.get_bind().dialect.name == "sqlite":
+        try:
+            await session.execute(sql_text("BEGIN IMMEDIATE"))
+        except OperationalError:
+            await session.rollback()
+            raise HTTPException(503, "Публикация ещё сохраняется. Повторите попытку") from None
+    else:
+        await session.execute(select(User.id).where(User.id == user.id).with_for_update())
+    post = await create_news(session, user, text, official=official, region_id=region_id, commit=False,
+                             title=title, descriptions=descriptions)
     if getattr(post, "duplicate", False):
-        photos = len((await session.execute(select(NewsPhoto).where(NewsPhoto.post_id == post.id))).scalars().all())
+        photos = await matching_album_size(session, post, files, descriptions)
+        if photos is None:
+            raise HTTPException(409, "Новость с этим текстом уже опубликована с другим альбомом. Проверьте ленту. "
+                                "Если это отдельная новость, попробуйте снова через две минуты.")
         return {"id": post.id, "byline": post.byline, "photos": photos}
-    photos = await attach_photos(session, post, files, commit=False)
+    photos = await attach_photos(session, post, files, commit=False, descriptions=descriptions)
     await session.commit()
     # Уведомление ставим в очередь после того, как фотографии легли на диск:
     # человек нажмёт кнопку в уведомлении и увидит пост целиком, а не текст
@@ -368,6 +463,19 @@ async def photo(
         filename=item.original_name,
         headers={"Cache-Control": "private, max-age=120", "X-Content-Type-Options": "nosniff"},
     )
+
+
+@router.get("/posts/{post_id}")
+async def linked_post(
+    post_id: int,
+    personal: bool = False,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+) -> dict:
+    post = await session.get(NewsPost, post_id) if 0 < post_id <= 9_007_199_254_740_991 else None
+    if post is None or post.publication_state != "published" or not await can_see_post(session, user, post):
+        raise HTTPException(404, "Публикация недоступна")
+    return await _feed_response(session, user, [post], personal=personal, acknowledge=False)
 
 
 @router.post("/{post_id}/comments")
@@ -456,7 +564,7 @@ async def _warn_leadership(post_id: int, byline: str, author: str, words: list) 
     keyboard = None
     if WEBAPP_URL:
         keyboard = InlineKeyboardMarkup(
-            inline_keyboard=[[InlineKeyboardButton(text="🏛 Открыть кабинет", web_app=WebAppInfo(url=WEBAPP_URL))]]
+            inline_keyboard=[[InlineKeyboardButton(text="🏛 Открыть кабинет", web_app=WebAppInfo(url=entry_url(WEBAPP_URL)))]]
         )
     for telegram_id in recipients:
         await notify_telegram(telegram_id, text, reply_markup=keyboard, retries=4, retry_delay=5)

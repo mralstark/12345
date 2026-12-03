@@ -19,12 +19,18 @@ def previous_schema_hash() -> str:
 
 
 FUNDING_TABLES = ("funding_plans", "funding_entries", "funding_plan_audits")
+# Exact inventory of the deployed funding release, before events.location.
+PRE_LOCATION_SCHEMA_HASH = "7f70d3d51e10832c3a9da1bd34a910284bc757d8d2db836e4a224f1a2785a319"
+# Inventory deployed before news photo descriptions and finance corrections.
+PRE_NEWS_FINANCE_HASH = "5d4e611d4b12e25fb1df3ffdcee024045964f54252ef0036e59a9a6292bdee0a"
 
 
 def legacy_empty_tables() -> dict[str, tuple[str, ...]]:
     return {
         previous_schema_hash(): ("mentor_preparations", *FUNDING_TABLES),
         "7dac02060a32993c6d10dba40f55e8c5d0a143435975a0b383a0d7aeb242cafa": FUNDING_TABLES,
+        PRE_LOCATION_SCHEMA_HASH: (),
+        PRE_NEWS_FINANCE_HASH: (),
     }
 
 
@@ -35,6 +41,27 @@ async def write_state(conn) -> None:
         "key": active, "schema": schema_hash(),
         "canary": encrypt_bytes(b"bratstvo-database-ready-v1", "database-canary"),
     })
+
+
+async def verify_event_locations(conn) -> None:
+    # A previous binary can run against the additive schema after rollback.
+    # Authenticate any venues left by the newer binary before re-enrolling them.
+    async with conn.stream(text("SELECT location FROM events WHERE location IS NOT NULL")) as rows:
+        async for value in rows.scalars():
+            try:
+                decrypt_bytes(value, "events.location").decode("utf-8")
+            except UnicodeDecodeError as error:
+                raise DataEncryptionError("Invalid encrypted event location") from error
+
+
+async def verify_news_finance_fields(conn) -> None:
+    # A previous binary ignores these additive fields, including records
+    # retained over a rollback. Authenticate each populated value on enrollment.
+    for relation, name in (("news_photos","description"), ("finance_transaction_changes","payload")):
+        field = sql_table(relation, column(name, Text())).c[name]
+        async with conn.stream(select(field).where(field.is_not(None))) as result:
+            async for value in result.scalars():
+                decrypt_bytes(value, relation + "." + name).decode("utf-8")
 
 
 async def ensure_encryption_ready(conn) -> None:
@@ -67,5 +94,8 @@ async def ensure_encryption_ready(conn) -> None:
         for table in legacy_empty_tables()[row.schema_hash]:
             if (await conn.execute(text("SELECT 1 FROM " + table + " LIMIT 1"))).first():
                 raise DataEncryptionError("Offline encryption migration is required")
+        if row.schema_hash != PRE_NEWS_FINANCE_HASH:
+            await verify_event_locations(conn)
+        await verify_news_finance_fields(conn)
         await conn.execute(text("UPDATE data_encryption_state SET schema_hash=:new WHERE id=1 AND schema_hash=:old"),
                            {"new": schema_hash(), "old": row.schema_hash})

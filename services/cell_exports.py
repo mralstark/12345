@@ -21,12 +21,12 @@ async def export_scope(session, user, region_id=None):
         ids = [region_id]
     if not ids:
         raise AccessDenied('Нет доступных регионов')
-    if len(ids) > 50:
-        raise HTTPException(413, 'Выберите один регион для выгрузки')
     return ids
 
 async def prepare_cells(session, user, region_id, mode, cell_id=None):
     ids = await export_scope(session, user, region_id)
+    if len(ids) > 50:
+        raise HTTPException(413, 'Выберите один регион для выгрузки')
     stmt = select(UniversityCell).where(UniversityCell.region_id.in_(ids), UniversityCell.is_active.is_(True))
     if cell_id is not None:
         stmt = stmt.where(UniversityCell.id == cell_id)

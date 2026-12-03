@@ -5,6 +5,11 @@ window.CabinetArticles = function (deps) {
   const tags = new Set(['p','h3','h4','blockquote','ul','ol','li','b','strong','i','em','a','br','hr','figure','figcaption','img']);
   let active = null;
 
+  function currentIntent() {
+    const checkpoint = deps.pendingUiCheckpoint && deps.pendingUiCheckpoint();
+    return () => !checkpoint || deps.isUiCheckpointCurrent(checkpoint);
+  }
+
   function safeLink(url) {
     if (!url || /[\s\\]/.test(url)) return false;
     try { const u = new URL(url); return ['http:','https:'].includes(u.protocol) && !u.username && !u.password; }
@@ -53,9 +58,9 @@ window.CabinetArticles = function (deps) {
     return Array.from(root.childNodes).map((n) => visit(n, 0)).flat().filter((n) => n !== null);
   }
 
-  function mount() {
+  function mount(opener) {
     if (active) active.close();
-    const previousFocus = document.activeElement;
+    const previousFocus = opener || document.activeElement;
     const root = document.createElement('section');
     root.className = 'article-overlay';
     root.setAttribute('role', 'dialog'); root.setAttribute('aria-modal', 'true');
@@ -72,12 +77,11 @@ window.CabinetArticles = function (deps) {
     bg.forEach((el) => { el.inert = true; });
     const tg = window.Telegram && window.Telegram.WebApp;
     let back = () => close();
-    const hadBack = tg && tg.BackButton && tg.BackButton.isVisible;
     const closingConfirmation = tg && tg.isClosingConfirmationEnabled;
-    function onBack() { back(); }
+    const releaseBack = deps.pushBackLayer && deps.pushBackLayer(() => back());
     function key(event) {
       if (document.querySelector('.modal-backdrop, .viewer')) return;
-      if (event.key === 'Escape' && !document.querySelector('.modal-backdrop, .viewer')) { event.preventDefault(); back(); }
+      if (event.key === 'Escape') { event.preventDefault(); back(); }
       if (event.key !== 'Tab') return;
       const focusable = Array.from(root.querySelectorAll('button:not(:disabled),input:not([hidden]),textarea,select,a[href],[contenteditable="true"]')).filter((n) => n.offsetParent !== null && !n.closest('[inert]'));
       if (!focusable.length) return;
@@ -86,16 +90,16 @@ window.CabinetArticles = function (deps) {
       else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
     }
     function close() {
+      if (!root.isConnected) return;
       root.remove(); document.body.classList.remove('article-open'); document.documentElement.classList.remove('article-open'); document.removeEventListener('keydown', key);
       if (viewport) { viewport.removeEventListener('resize', resizeViewport); viewport.removeEventListener('scroll', resizeViewport); }
       bg.forEach((el, i) => { el.inert = oldInert[i]; });
-      if (tg && tg.BackButton) { tg.BackButton.offClick(onBack); if (!hadBack) tg.BackButton.hide(); }
+      if (releaseBack) releaseBack();
       if (tg && !closingConfirmation && tg.disableClosingConfirmation) tg.disableClosingConfirmation();
       if (previousFocus && previousFocus.isConnected) previousFocus.focus({preventScroll:true});
       active = null;
     }
     document.addEventListener('keydown', key);
-    if (tg && tg.BackButton) { tg.BackButton.onClick(onBack); tg.BackButton.show(); }
     active = {root, close, setBack(fn) { back = fn; }};
     root.focus({preventScroll:true});
     return active;
@@ -115,24 +119,89 @@ window.CabinetArticles = function (deps) {
 
   function wirePhotos(root, article) {
     root.querySelectorAll('[data-article-photo]').forEach((img) => {
-      img.onclick = () => {
-        const id = Number(img.dataset.articlePhoto);
-        photoViewer(article.photos, Math.max(0, article.photos.findIndex((p) => p.id === id)));
-      };
+      if (img.closest('a')) return;
+      const index = article.photos.findIndex(p => p.id === Number(img.dataset.articlePhoto));
+      if (index < 0) return;
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'article-illustration';
+      button.setAttribute('aria-label', 'Открыть фото ' + (index + 1) + ' из ' + article.photos.length);
+      img.replaceWith(button);
+      button.appendChild(img);
+      button.onclick = () => photoViewer(article.photos, index, button);
     });
   }
 
-  async function open(id) {
+  function revealExcerpt(root, match) {
+    const fold = value => value.normalize('NFKC').toLocaleLowerCase('ru').replace(/ё/g,'е').replace(/ß/g,'ss').replace(/\s/g,' ');
+    const excerpt = fold(match.excerpt || '');
+    const words = Array.from(new Set(fold(match.query || '').trim().split(/\s+/))).filter(word => word && excerpt.includes(word));
+    const blocks = root.querySelectorAll('.article-title, .article-lead, .article-meta, .article-content p, .article-content h3, .article-content h4, .article-content blockquote, .article-content li, .article-content figcaption');
+    let best = null;
+    for (const block of blocks) {
+      const text = fold(block.textContent);
+      for (const word of words) {
+        const quoteAt = excerpt.indexOf(word);
+        for (let at = text.indexOf(word); at >= 0; at = text.indexOf(word, at + word.length)) {
+          let left = 0, right = 0;
+          while (left < 32 && left < at && left < quoteAt && text[at-left-1] === excerpt[quoteAt-left-1]) left++;
+          while (right < 32 && at+word.length+right < text.length &&
+            text[at+word.length+right] === excerpt[quoteAt+word.length+right]) right++;
+          const score = word.length + left + right;
+          if (!best || score > best.score) best = {block, at, end:at + word.length, score};
+        }
+      }
+    }
+    if (!best) { toast('Текст статьи изменился. Фрагмент больше не найден.'); return; }
+    const raw = best.block.textContent;
+    // Unicode normalization can expand a ligature or compose a pair of code points.
+    function rawOffset(index) {
+      let low = 0, high = raw.length;
+      while (low < high) {
+        const mid = Math.floor((low + high) / 2);
+        if (fold(raw.slice(0,mid)).length < index) low = mid + 1;
+        else high = mid;
+      }
+      return low;
+    }
+    const start = rawOffset(best.at), end = rawOffset(best.end);
+    const walker = document.createTreeWalker(best.block, NodeFilter.SHOW_TEXT);
+    const pieces = [];
+    let offset = 0, node;
+    while ((node = walker.nextNode()) && offset < end) {
+      const next = offset + node.length;
+      if (next > start && next > offset) pieces.push({node, from:Math.max(0,start-offset), to:Math.min(node.length,end-offset)});
+      offset = next;
+    }
+    const marks = pieces.map(({node, from, to}) => {
+      const range = document.createRange();
+      range.setStart(node,from); range.setEnd(node,to);
+      const mark = document.createElement('mark');
+      mark.className = 'article-match';
+      range.surroundContents(mark);
+      return mark;
+    });
+    if (!marks.length) return;
+    best.block.tabIndex = -1;
+    best.block.focus({preventScroll:true});
+    const scroller = root.querySelector('.article-scroll');
+    const offsetTop = marks[0].getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+    scroller.scrollTop += offsetTop - Math.min(scroller.clientHeight / 3,160);
+    setTimeout(() => marks.forEach(mark => mark.replaceWith(...mark.childNodes)), 2400);
+  }
+
+  async function open(id, opener, match) {
     if (active) return;
-    const pane = mount();
-    pane.root.innerHTML = '<div class="article-topbar">' + backButton('К новостям', 'articleBack') + '</div><div class="loader">Открываем статью…</div>';
+    const returnLabel = opener?.closest('#feedArchive') ? 'К результатам' : 'К новостям';
+    const pane = mount(opener);
+    pane.root.innerHTML = '<div class="article-topbar">' + backButton(returnLabel, 'articleBack') + '</div><div class="loader">Открываем статью…</div>';
     pane.root.querySelector('#articleBack').onclick = pane.close;
     try {
       const article = await api('/news/articles/' + id);
       if (!pane.root.isConnected) return;
-      pane.root.innerHTML = '<div class="article-topbar">' + backButton('К новостям', 'articleBack') +
+      pane.root.innerHTML = '<div class="article-topbar">' + backButton(returnLabel, 'articleBack') +
         (article.can_edit && deps.canEdit() ? '<button class="btn btn--small btn--ghost" id="articleEdit">Редактировать</button>' : '') +
-        '</div><div class="article-scroll">' + readingHtml(article) + '<div class="article-bottom">' + backButton('К новостям', 'articleBottomBack') + '<button type="button" class="btn btn--small btn--ghost" id="articleCopyLink">Скопировать ссылку</button></div></div>';
+        '</div><div class="article-scroll">' + readingHtml(article) + '<div class="article-bottom">' + backButton(returnLabel, 'articleBottomBack') + '<button type="button" class="btn btn--small btn--ghost" id="articleCopyLink">Скопировать ссылку</button></div></div>';
       pane.root.querySelector('#articleBack').onclick = pane.close;
       pane.root.querySelector('#articleBottomBack').onclick = pane.close;
       pane.root.querySelector('#articleCopyLink').onclick = async () => {
@@ -145,54 +214,105 @@ window.CabinetArticles = function (deps) {
       const edit = pane.root.querySelector('#articleEdit');
       if (edit) edit.onclick = async () => { edit.disabled = true; try {
         const draft = await api('/news/articles/' + id + '/edit', {method:'POST'});
+        if (!pane.root.isConnected) return;
         pane.close(); await editor(draft);
       } catch (e) { toast(e.message); edit.disabled = false; } };
       wirePhotos(pane.root, article);
+      if (match) revealExcerpt(pane.root, match);
       api('/news/views', {method:'POST', body:{post_ids:[article.id]}}).catch(() => {});
-    } catch (e) { toast(e.message); pane.close(); }
+    } catch (e) {
+      if (!pane.root.isConnected) return;
+      const unavailable = e.status === 403 || e.status === 404;
+      pane.root.innerHTML = '<div class="article-topbar">' + backButton(returnLabel, 'articleBack') +
+        '</div><div class="article-scroll"><div class="article-paper"><h1 class="article-title">' + (unavailable ? 'Статья недоступна' : 'Статья не открылась') + '</h1><p role="status"></p>' +
+        (unavailable ? '' : '<button class="btn btn--ghost" id="articleRetry">Попробовать снова</button>') + '</div></div>';
+      pane.root.querySelector('[role="status"]').textContent = unavailable ? 'Вернитесь в ленту, чтобы открыть другую публикацию.' : e.message;
+      pane.root.querySelector('#articleBack').onclick = pane.close;
+      const retry = pane.root.querySelector('#articleRetry');
+      if (retry) retry.onclick = () => { pane.close(); return open(id, opener, match); };
+    }
   }
 
   async function drafts() {
+    const current = currentIntent();
     const data = await api('/news/articles/drafts');
-    modal('Черновики статей', data.items.length ? '<div class="article-drafts">' + data.items.map((a) =>
-      '<div class="row"><button type="button" class="row__main article-draft-open" data-draft="' + a.id + '">' + esc(a.title) + '</button>' +
-      '<button type="button" class="btn btn--small btn--ghost" data-drop-draft="' + a.id + '" aria-label="Удалить черновик">Удалить</button></div>').join('') + '</div>' : '<p>Сохранённые черновики появятся здесь.</p>', () => {
-      on('[data-draft]', 'click', async (e) => {
-        const a = await api('/news/articles/' + e.currentTarget.dataset.draft); closeModal(); await editor(a);
+    if (!current() || active) return;
+    function showList(returnId) {
+      modal('Черновики статей', data.items.length ? '<div class="article-drafts">' + data.items.map(a =>
+        '<div class="row"><button type="button" class="row__main article-draft-open" data-draft="' + a.id + '">' + esc(a.title || 'Без названия') +
+        (a.updated_at ? '<small class="row__sub">' + esc(new Date(a.updated_at).toLocaleString('ru-RU',{dateStyle:'short',timeStyle:'short'})) + '</small>' : '') + '</button>' +
+        '<button type="button" class="btn btn--small btn--ghost" data-drop-draft="' + a.id + '" aria-label="Удалить черновик «' + esc(a.title || 'Без названия') + '»">Удалить</button></div>').join('') +
+        '</div>' : '<p>Сохранённые черновики появятся здесь.</p>', root => {
+        on('[data-draft]', 'click', async event => {
+          const stillOpen = currentIntent();
+          const draft = await api('/news/articles/' + event.currentTarget.dataset.draft);
+          if (!stillOpen()) return;
+          closeModal(true); await editor(draft);
+        }, root);
+        on('[data-drop-draft]', 'click', event => {
+          const draft = data.items.find(item => String(item.id) === event.currentTarget.dataset.dropDraft);
+          if (draft) confirmRemoval(draft);
+        }, root);
       });
-      on('[data-drop-draft]', 'click', async (e) => {
-        const id = e.currentTarget.dataset.dropDraft;
-        // Deleting an unpublished draft never deletes its published source.
-        await api('/news/' + id, {method:'DELETE'}); await drafts();
-      });
-    });
+      if (returnId) document.querySelector('#modal [data-drop-draft="' + returnId + '"]')?.focus({preventScroll:true});
+    }
+    function confirmRemoval(draft) {
+      let removing = false;
+      const keep = () => { if (!removing) showList(draft.id); };
+      modal('Удалить черновик?', '<p>«' + esc(draft.title || 'Без названия') + '»</p>' +
+        '<div class="btn-row"><button class="btn" type="button" id="keepArticleDraft">Оставить</button>' +
+        '<button class="btn btn--danger" type="button" id="deleteArticleDraft">Удалить черновик</button></div>' +
+        '<p id="draftDeleteStatus" role="status"></p>', root => {
+        const keepButton = root.querySelector('#keepArticleDraft'), status = root.querySelector('#draftDeleteStatus');
+        keepButton.onclick = keep;
+        on('#deleteArticleDraft', 'click', async () => {
+          const stillOpen = currentIntent();
+          removing = true; keepButton.disabled = true; status.textContent = 'Удаляем…';
+          try {
+            await api('/news/' + draft.id, {method:'DELETE'});
+            data.items = data.items.filter(item => item.id !== draft.id);
+            if (stillOpen()) showList();
+          } catch (error) {
+            if (stillOpen()) status.textContent = error.message;
+          } finally { removing = false; keepButton.disabled = false; }
+        }, root);
+      }, keep);
+    }
+    showList();
   }
 
   async function create() {
+    const current = currentIntent();
     const identities = await deps.identities();
-    const first = identities[0];
-    const a = await api('/news/articles', {method:'POST', body:{official:first.official, region_id:first.regionId || null}});
-    await editor(a, identities);
+    if (!current() || active) return;
+    await editor({title:'',summary:'',content:[],photos:[],revision:1}, identities);
   }
 
   async function editor(initial, suppliedIdentities) {
+    const current = currentIntent();
     const identities = suppliedIdentities || await deps.identities();
+    if (!current() || active) return;
     let article = initial;
-    const mediaLimits = article.media_limits || {max_bytes:20 * 1024 * 1024, max_photos:10};
+    const mediaLimits = article.media_limits || identities[0].media_limits || {max_bytes:25 * 1024 * 1024, max_photos:10};
     const pane = mount();
     let changed = 0, saved = 0, saving = null, timer = null, actionBusy = false, range = null, previewing = false, publicationAttempt = null;
     const tg = window.Telegram && window.Telegram.WebApp;
     if (tg && tg.enableClosingConfirmation) tg.enableClosingConfirmation();
     const identityIndex = identities.findIndex((i) => article.region_id ? i.regionId === article.region_id : !i.regionId && i.kind === article.byline_kind);
+    const formatButton = ([command,label,name]) => '<button type="button" class="article-tool" data-format="' + command +
+      '" title="' + name + '" aria-label="' + name + '" aria-controls="articleBody">' + label + '</button>';
     pane.root.innerHTML = '<div class="article-topbar">' + backButton('К новостям', 'articleEditorBack') +
-      '<span class="article-save-state" id="articleSaveState" role="status">Черновик сохранён</span></div>' +
+      '<span class="article-save-state" id="articleSaveState" role="status">' + (article.id ? 'Черновик сохранён' : 'Новая статья') +
+      '</span><button type="button" class="btn btn--ghost btn--small" id="articlePreviewTop" aria-label="Предпросмотр статьи">Просмотр</button></div>' +
       '<div class="article-scroll article-editor-scroll"><div class="article-paper article-editor">' +
       '<div class="article-kicker">' + (article.source_id ? 'Редактирование статьи' : 'Новая статья') + '</div>' +
       '<label class="sr-only" for="articleTitle">Заголовок статьи</label><textarea class="article-title-input" id="articleTitle" maxlength="256" rows="2" placeholder="Заголовок статьи">' + esc(article.title) + '</textarea>' +
       '<div class="article-editor-meta"><label for="articleIdentity">От лица</label><select id="articleIdentity"' + (article.source_id ? ' disabled' : '') + '>' + identities.map((i,n) => '<option value="' + n + '"' + (n === Math.max(0,identityIndex) ? ' selected' : '') + '>' + esc(i.label) + '</option>').join('') + '</select></div>' +
       '<label class="sr-only" for="articleSummary">Краткое описание</label><textarea class="article-summary-input" id="articleSummary" maxlength="500" rows="2" placeholder="Короткое описание для ленты (необязательно)">' + esc(article.summary) + '</textarea>' +
       '<div class="article-toolbar" role="toolbar" aria-label="Форматирование статьи">' +
-      [['bold','Ж','Жирный'],['italic','К','Курсив'],['h3','H1','Подзаголовок'],['h4','H2','Малый подзаголовок'],['p','Текст','Обычный текст'],['blockquote','Цитата','Цитата'],['insertUnorderedList','• Список','Маркированный список'],['insertOrderedList','1. Список','Нумерованный список'],['link','Ссылка','Добавить ссылку'],['photo','Фото','Вставить фотографию'],['removeFormat','Очистить','Убрать выделение']].map((b) => '<button type="button" class="article-tool" data-format="' + b[0] + '" title="' + b[2] + '" aria-label="' + b[1] + ': ' + b[2] + '" aria-controls="articleBody">' + b[1] + '</button>').join('') + '</div>' +
+      [['bold','Ж','Жирный'],['italic','К','Курсив'],['link','Ссылка','Добавить ссылку'],['photo','Фото','Вставить фотографию']].map(formatButton).join('') +
+      '<details class="article-formats"><summary>Ещё</summary><div class="btn-row">' +
+      [['h3','Подзаголовок','Подзаголовок'],['h4','Малый подзаголовок','Малый подзаголовок'],['p','Текст','Обычный текст'],['blockquote','Цитата','Цитата'],['insertUnorderedList','• Список','Маркированный список'],['insertOrderedList','1. Список','Нумерованный список'],['removeFormat','Очистить','Убрать форматирование']].map(formatButton).join('') + '</div></details></div>' +
       '<div id="articleBody" class="article-content article-editable" contenteditable="true" role="textbox" aria-label="Текст статьи" aria-multiline="true" data-placeholder="Начните историю…">' + documentHtml(article.content, article.photos, true) + '</div>' +
       '<input id="articleFile" type="file" accept="image/jpeg,image/png,image/webp,image/gif" multiple hidden>' +
       '<p class="article-media-hint">JPEG, PNG, GIF и WebP · до ' + Math.floor(mediaLimits.max_bytes / (1024 * 1024)) + ' МБ на файл. Можно выбрать несколько, вставить из буфера или перетащить. GIF сохраняет анимацию.</p>' +
@@ -230,6 +350,11 @@ window.CabinetArticles = function (deps) {
       if (last) { r.setStartAfter(last); r.collapse(true); selection.removeAllRanges(); selection.addRange(r); }
       remember(); dirty();
     }
+    async function ensureDraft() {
+      if (article.id) return;
+      const identity = identities[Number(identitySelect.value)] || identities[0];
+      article = await api('/news/articles', {method:'POST', body:{official:identity.official,region_id:identity.regionId || null}});
+    }
     function save() {
       clearTimeout(timer);
       if (saving) return saving;
@@ -237,6 +362,10 @@ window.CabinetArticles = function (deps) {
         while (saved !== changed && pane.root.isConnected) {
           const version = changed;
           const i = identities[Number(identitySelect.value)] || identities[0];
+          if (!article.id && !title.value.trim() && !summary.value.trim() && !body.textContent.trim()) {
+            saved = version; setStatus('Новая статья'); continue;
+          }
+          await ensureDraft();
           const payload = {title:title.value, summary:summary.value, content:nodesFromDom(body), revision:article.revision,
                            official:i.official, region_id:i.regionId || null};
           setStatus('Сохраняем…');
@@ -317,7 +446,7 @@ window.CabinetArticles = function (deps) {
     function lockEditor(locked) {
       body.contentEditable = String(!locked); title.disabled = summary.disabled = locked;
       identitySelect.disabled = locked || Boolean(article.source_id);
-      pane.root.querySelectorAll('.article-toolbar button, #articleSave, #articlePreview, .article-remove-photo').forEach((b) => { b.disabled = locked; });
+      pane.root.querySelectorAll('.article-toolbar button, #articleSave, #articlePreview, #articlePreviewTop, .article-remove-photo').forEach((b) => { b.disabled = locked; });
       body.querySelectorAll('figcaption').forEach((c) => { c.contentEditable = String(!locked); });
     }
     async function uploadFiles(files) {
@@ -328,7 +457,7 @@ window.CabinetArticles = function (deps) {
       actionBusy = true;
       let uploaded = 0;
       try {
-        lockEditor(true); await save();
+        lockEditor(true); await save(); await ensureDraft();
         for (const file of files) {
           setStatus('Загружаем изображение ' + (uploaded + 1) + ' из ' + files.length + '…');
           const previous = new Set(article.photos.map((p) => p.id));
@@ -358,7 +487,8 @@ window.CabinetArticles = function (deps) {
         }
         setStatus('Черновик сохранён');
       } catch (e) {
-        setStatus(uploaded ? 'Изображения добавлены: ' + uploaded + '. Проверьте сохранение черновика' : 'Загрузка не завершена — текст сохранён', true);
+        setStatus(saved !== changed ? 'Изменения текста ещё не сохранены. Повторите сохранение черновика.' :
+          uploaded ? 'Добавлено изображений: ' + uploaded + '. Остальные не загружены.' : 'Изображение не загружено. Попробуйте ещё раз.', true);
         toast(e.name === 'AbortError' ? 'Загрузка заняла слишком много времени. Проверьте связь и откройте сохранённый черновик перед повторной загрузкой.' : e.message);
       } finally { lockEditor(false); actionBusy = false; }
     }
@@ -400,7 +530,8 @@ window.CabinetArticles = function (deps) {
       restore();
     }
     pane.root.querySelector('#articlePreview').onclick = previewArticle;
-    pane.root.querySelector('#articleSave').onclick = async () => { if (actionBusy) return; try { await save(); toast('Черновик сохранён'); } catch (e) { toast(e.message); } };
+    pane.root.querySelector('#articlePreviewTop').onclick = previewArticle;
+    pane.root.querySelector('#articleSave').onclick = async () => { if (actionBusy) return; try { await save(); toast(article.id ? 'Черновик сохранён' : 'Добавьте заголовок, текст или изображение'); } catch (e) { toast(e.message); } };
   }
   return {open, create, drafts, documentHtml, nodesFromDom, safeLink};
 };

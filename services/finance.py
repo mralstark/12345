@@ -1,14 +1,32 @@
 """Финансы региона: категории, ключевые слова, операции (ТЗ §7)."""
 
+import hashlib
+import hmac
+import json
 from datetime import date
 
-from sqlalchemy import func, select
+from fastapi import HTTPException
+from sqlalchemy import func, select, text
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from database.defaults import DEFAULT_CATEGORIES
-from database.models import Category, Keyword, Transaction
+from database.models import Category, FinanceTransactionRequest, Keyword, Transaction
+from utils.data_crypto import keyring
 from utils.parser import normalize_keyword
 from utils.tz import today
+
+
+async def reserve_financial_write(session: AsyncSession) -> None:
+    """Reserve SQLite's writer before a read/modify/write sequence; Postgres uses row locks."""
+    if session.get_bind().dialect.name == "sqlite":
+        try:
+            await session.execute(text("BEGIN IMMEDIATE"))
+        except OperationalError:
+            await session.rollback()
+            raise HTTPException(409, "Реестр занят. Повторите запрос через несколько секунд") from None
 
 
 async def ensure_default_categories(session: AsyncSession, region_id: int) -> None:
@@ -77,13 +95,30 @@ async def create_transaction(
     author_id: int | None = None,
     tx_date: date | None = None,
     comment: str | None = None,
+    request_key: str | None = None,
 ) -> Transaction:
     if amount_kopecks <= 0:
         raise ValueError("Сумма должна быть положительной")
     if tx_type not in ("income", "expense"):
         raise ValueError("Тип операции — income или expense")
 
+    comment = (comment or "").strip()[:255] or None
+    request_ref = None
+    if request_key is not None:
+        if author_id is None:
+            raise ValueError("Для повторяемой операции нужен автор")
+        request_ref = hashlib.sha256(f"{author_id}:{request_key}".encode()).hexdigest()
+        # Bind to the submitted date (including its omission), even across midnight.
+        values = [request_ref, region_id, amount_kopecks, tx_type, category_id, event_id, cell_id,
+                  tx_date.isoformat() if tx_date else None, comment]
+        replay = await _reserve_request(session, request_ref, values)
+        if replay is not None:
+            if replay.region_id != region_id or replay.cell_id != cell_id:
+                raise HTTPException(409, "Область операции изменилась. Проверьте журнал")
+            return replay
+
     transaction = Transaction(
+        request_ref=request_ref,
         region_id=region_id,
         amount=amount_kopecks,
         type=tx_type,
@@ -92,11 +127,41 @@ async def create_transaction(
         cell_id=cell_id,
         author_id=author_id,
         date=tx_date or today(),
-        comment=(comment or "").strip()[:255] or None,
+        comment=comment,
     )
     session.add(transaction)
     await session.commit()
     await session.refresh(transaction)
+    return transaction
+
+
+async def _reserve_request(session, request_ref: str, values: list) -> Transaction | None:
+    # A keyed digest preserves payload-conflict checks after edits and deletion
+    # without copying the comment into an index, a response cache or another row.
+    active, keys = keyring()
+    message = json.dumps(
+        values, separators=(",", ":"), ensure_ascii=False,
+    ).encode()
+
+    def signature(key_id):
+        signing_key = hmac.digest(keys[key_id], b"finance.transaction.request.v1", "sha256")
+        return key_id + ":" + hmac.new(signing_key, message, hashlib.sha256).hexdigest()
+
+    insert = sqlite_insert if session.get_bind().dialect.name == "sqlite" else pg_insert
+    claim = (insert(FinanceTransactionRequest).values(request_ref=request_ref, signature=signature(active))
+             .on_conflict_do_nothing(index_elements=["request_ref"])
+             .returning(FinanceTransactionRequest.request_ref))
+    if (await session.execute(claim)).scalar_one_or_none() is not None:
+        # Both this insert and the journal row are committed by the caller.
+        return None
+
+    receipt = await session.get(FinanceTransactionRequest, request_ref)
+    key_id = receipt.signature.partition(":")[0]
+    if key_id not in keys or not hmac.compare_digest(receipt.signature, signature(key_id)):
+        raise HTTPException(409, "Этот запрос уже использован. Проверьте журнал операций")
+    transaction = await session.scalar(select(Transaction).where(Transaction.request_ref == request_ref))
+    if transaction is None:
+        raise HTTPException(410, "Ранее записанная операция удалена")
     return transaction
 
 

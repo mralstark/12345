@@ -36,6 +36,17 @@ async def test_coordinator_cannot_export_other_region(client,world):
     login(world['coordinator'])
     assert (await prepared(client,region_id=world['tula'].id)).status_code==403
 
+
+async def test_single_region_download_for_leader_with_many_regions(client, session, world):
+    from database.models import Region
+    session.add_all(Region(name=f"Регион {i}") for i in range(50))
+    await session.commit()
+    login(world["superuser"])
+    selected = await prepared(client, region_id=world["moscow"].id)
+    assert selected.status_code == 200
+    assert (await client.get(selected.json()["url"])).status_code == 200
+    assert (await prepared(client)).status_code == 413
+
 async def test_finance_keeps_unassigned_regional_money_out(client,session,world):
     from datetime import date
     r=world['moscow'].id;c=world['mgimo'].id

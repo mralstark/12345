@@ -14,6 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from api.routers import (
+    ball,
     academy,
     academy_materials,
     mentor_preparation,
@@ -166,6 +167,7 @@ async def image_busy_handler(request: Request, exc: ImageProcessorBusy) -> JSONR
 
 
 for router in (
+    ball.router,
     vk_mini.router,
     vk_login.router,
     browser_login.router,
@@ -244,6 +246,6 @@ if WEBAPP_DIR.exists():
         """Подставляем в ссылки на app.js/styles.css версию по mtime файла —
         адрес меняется сам при каждом деплое. index.html отдаём с no-store."""
         html = (WEBAPP_DIR / "index.html").read_text(encoding="utf-8")
-        for asset in ("app.js", "styles.css", "articles.js", "funding.js", "bootstrap.js", "vk-platform.js", "vendor/vk-bridge.min.js"):
+        for asset in ("app.js", "styles.css", "product-ui.css", "articles.js", "funding.js", "ball.js", "ball.css", "bootstrap.js", "vk-platform.js", "vendor/vk-bridge.min.js", "vendor/telegram-web-app.js"):
             html = html.replace(f"/static/{asset}", f"/static/{asset}?v={_asset_version(asset)}")
         return HTMLResponse(html, headers={"Cache-Control": "no-store"})

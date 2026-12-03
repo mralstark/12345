@@ -23,7 +23,6 @@ from database.models import (
     ROLE_SUPERUSER,
     Event,
     Member,
-    Region,
     University,
     UniversityCell,
     User,
@@ -32,6 +31,7 @@ from services.admin_actions import create_cell_leader, remove_cell_leader
 from utils.access import AccessDenied, actor_cell, require_edit, require_view
 from utils.balance_calc import get_cell_totals
 from utils.notify import send_role_assigned_notice, send_role_removed_notice
+from utils.permissions import has_role
 from utils.tz import today as tz_today
 
 router = APIRouter(prefix="/cells", tags=["cells"])
@@ -67,23 +67,31 @@ def _require_region_leader(user: User) -> None:
     региона — не руководитель ячейки: require_edit(region_id) пропускает и
     того, и другого (иначе ячейка не смогла бы работать со своим составом),
     здесь нужно сузить дополнительно."""
-    if user.role == ROLE_CELL_LEADER:
+    if user.role == ROLE_CELL_LEADER and not has_role(user, ROLE_SUPERUSER):
         raise AccessDenied("Данные ячейки правит руководитель региона")
+
+
+async def validate_region_cell(session: AsyncSession, region_id: int, cell_id: int | None) -> None:
+    if cell_id is None:
+        return
+    cell = await session.get(UniversityCell, cell_id)
+    if cell is None or cell.region_id != region_id or not cell.is_active:
+        raise HTTPException(400, "Выберите действующую ячейку своего региона")
 
 
 async def _cell_brief(session: AsyncSession, cell: UniversityCell) -> dict:
     leader = await session.get(User, cell.leader_user_id) if cell.leader_user_id else None
     members_total = (
         await session.execute(
-            select(func.count(Member.id)).where(Member.cell_id == cell.id, Member.is_active.is_(True))
+            select(func.count(Member.id)).where(Member.region_id == cell.region_id, Member.cell_id == cell.id, Member.is_active.is_(True))
         )
     ).scalar() or 0
     _, expense = await get_cell_totals(session, cell.id)
     next_event = (
         await session.execute(
             select(Event.title, Event.date)
-            .where(Event.cell_id == cell.id, Event.date >= tz_today())
-            .order_by(Event.date)
+            .where(Event.region_id == cell.region_id, Event.cell_id == cell.id, Event.date >= tz_today())
+            .order_by(Event.date, Event.id)
             .limit(1)
         )
     ).first()
@@ -148,11 +156,12 @@ async def get_cell(
 
     members_result = await session.execute(
         select(Member)
-        .where(Member.cell_id == cell.id, Member.is_active.is_(True))
+        .where(Member.region_id == cell.region_id, Member.cell_id == cell.id, Member.is_active.is_(True))
         .order_by(Member.status, Member.id)
     )
     events_result = await session.execute(
-        select(Event).where(Event.cell_id == cell.id).order_by(Event.date.desc()).limit(50)
+        select(Event).where(Event.region_id == cell.region_id, Event.cell_id == cell.id)
+        .order_by(Event.date.desc(), Event.id.desc()).limit(50)
     )
 
     members = sorted(members_result.scalars().all(), key=lambda m: (m.status, m.full_name.casefold(), m.id))
@@ -223,14 +232,9 @@ async def _cell_leader_target(session: AsyncSession, user: User, cell_id: int) -
     cell = await session.get(UniversityCell, cell_id)
     if cell is None:
         raise HTTPException(404, "Ячейка не найдена")
-    from utils.permissions import has_role
-
     if user.role != ROLE_LEADER and not has_role(user, ROLE_SUPERUSER):
         raise HTTPException(403, "Недоступно")
-    if not has_role(user, ROLE_SUPERUSER):
-        region = (await session.execute(select(Region).where(Region.leader_user_id == user.id))).scalar_one_or_none()
-        if region is None or region.id != cell.region_id:
-            raise HTTPException(403, "Доступно только руководителю этого региона")
+    await require_edit(session, user, cell.region_id)
     return cell
 
 

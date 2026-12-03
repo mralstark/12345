@@ -10,6 +10,8 @@ from sqlalchemy import select
 
 from database.models import (
     ROLE_PARTICIPANT,
+    BallAudit,
+    BallParticipant,
     Base,
     BirthdayNotice,
     BrowserSession,
@@ -21,6 +23,10 @@ from database.models import (
     EventTask,
     EventTaskAssignee,
     ExternalIdentity,
+    FundingEntry,
+    FundingPlan,
+    FundingPlanAudit,
+    FinanceTransactionChange,
     Member,
     MemberQuestProgress,
     MembershipApplication,
@@ -183,6 +189,10 @@ async def test_exclude_member_with_account_cleans_up_every_reference(session, wo
     session.add(event_task)
     await session.flush()
     session.add_all([
+        BallParticipant(user_id=user.id, updated_by_user_id=other.id),
+        BallParticipant(user_id=other.id, updated_by_user_id=user.id, revision=3),
+        BallAudit(participant_user_id=user.id, actor_user_id=other.id, action="invited"),
+        BallAudit(participant_user_id=other.id, actor_user_id=user.id, action="invited"),
         NewsView(post_id=other_post.id, user_id=user.id),
         NewsReaction(post_id=other_post.id, user_id=user.id, emoji="❤️"),
         NewsComment(post_id=other_post.id, author_user_id=user.id, text="Согласен"),
@@ -213,6 +223,12 @@ async def test_exclude_member_with_account_cleans_up_every_reference(session, wo
 
     assert await session.get(Member, member_id) is None
     assert await session.get(User, user_id) is None
+
+    invitation = (await session.scalars(select(BallParticipant))).one()
+    assert (invitation.user_id, invitation.invited, invitation.revision) == (other_id, True, 3)
+    assert invitation.updated_by_user_id is None
+    entry = (await session.scalars(select(BallAudit))).one()
+    assert (entry.participant_user_id, entry.action, entry.actor_user_id) == (other_id, "invited", None)
 
     tx_after = await session.get(Transaction, tx_id)
     assert tx_after.author_id is None
@@ -285,6 +301,43 @@ async def test_leader_cannot_exclude_member_of_other_region(client, session, wor
 
     session.expire_all()
     assert await session.get(Member, member_id) is not None
+
+
+@pytest.mark.parametrize("authored", ["plan", "entry", "audit", "correction"])
+async def test_exclusion_preserves_funding_author_and_membership(client, session, world, authored):
+    member = Member(region_id=world["moscow"].id, full_name="Автор журнала")
+    session.add(member)
+    await session.flush()
+    user = User(member_id=member.id, full_name=member.full_name, role=ROLE_PARTICIPANT)
+    session.add(user)
+    await session.flush()
+    plan = FundingPlan(month=date(2026, 11, 1), region_id=world["tula"].id, amount=1500,
+                       updated_by_id=user.id if authored == "plan" else world["federal"].id)
+    session.add(plan)
+    await session.flush()
+    original = plan
+    if authored == "entry":
+        original = FundingEntry(plan_id=plan.id, amount=1500, date=plan.month, comment="Бумага",
+                                created_by_id=user.id, request_id="example-request")
+    if authored == "audit":
+        original = FundingPlanAudit(plan_id=plan.id, revision=1, actor_id=user.id, payload="{}")
+    if authored == "correction":
+        original = FinanceTransactionChange(transaction_id=None, revision=1, actor_id=user.id, payload="{}")
+    session.add(original)
+    invitation = BallParticipant(user_id=user.id, updated_by_user_id=world["federal"].id)
+    session.add(invitation)
+    await session.commit()
+    member_id, user_id, invitation_id, record_id = member.id, user.id, invitation.id, original.id
+    login(world["leader_moscow"])
+    response = await client.delete(f"/api/members/{member_id}")
+    assert response.status_code == 409
+    assert "авторство" in response.json()["detail"]
+    session.expire_all()
+    assert (await session.get(User, user_id)).member_id == member_id
+    assert (await session.get(BallParticipant, invitation_id)).invited
+    record = await session.get(type(original), record_id)
+    author_column = {"plan": "updated_by_id", "entry": "created_by_id", "audit": "actor_id", "correction": "actor_id"}[authored]
+    assert getattr(record, author_column) == user_id
 
 
 async def test_exclude_vk_only_member_revokes_all_login_proofs_and_preserves_application_history(session, world):

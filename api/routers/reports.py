@@ -9,10 +9,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from utils.private_files import private_file_response
 
 from api.auth import get_current_user, get_db
-from config import STORAGE_DIR
-from database.models import Document, Region, User
+from api.routers.documents import authorized_document
+from database.models import Region, User
 from services.reports import gather_region_report
-from utils.access import actor_cell, require_view, require_regional_documents
+from utils.access import actor_cell, require_view
 from utils.period import resolve_period
 from utils.report_export import build_region_pdf, build_region_xlsx
 from services.report_downloads import decode_ticket, export_path, generation_slots, save_export
@@ -112,7 +112,7 @@ async def download_region_report(
     if user is None or not user.is_active:
         raise HTTPException(403, "Доступ закрыт")
     enforce_user_rate_limit(user.telegram_id, "GET", "/api/downloads")
-    if data.get("kind") not in {"academy_book", "funding"}:
+    if data.get("kind") not in {"academy_book", "funding", "document"}:
         await require_view(session, user, data["rid"])
     cell = await actor_cell(session, user)
     kind = data.get("kind", "report")
@@ -133,9 +133,8 @@ async def download_region_report(
     if kind == "finance" and cell is not None and cell.id != data.get("cell_id"):
         raise HTTPException(403, "Область доступа к финансовому отчёту изменилась")
     if kind == "document":
-        await require_regional_documents(session, user, data["rid"])
-        document = await session.get(Document, data.get("document_id"))
-        if document is None or document.region_id != data["rid"]:
+        document, document_path = await authorized_document(data["document_id"], user, session)
+        if document.region_id != data["rid"]:
             raise HTTPException(404, "Документ удалён или перемещён")
     if kind not in {"report", "finance", "document", "academy_book", "cells", "funding"}:
         raise HTTPException(403, "Ссылка недействительна")
@@ -143,9 +142,7 @@ async def download_region_report(
     if not path.is_file():
         raise HTTPException(410, "Файл больше недоступен. Подготовьте его заново")
     if kind == "document":
-        path = (STORAGE_DIR / document.stored_path).resolve()
-        if STORAGE_DIR.resolve() not in path.parents or not path.is_file():
-            raise HTTPException(404, "Файл отсутствует на диске")
+        path = document_path
     elif kind == "academy_book":
         from services.academy_materials import authorized_book
         book, path = await authorized_book(session, data.get("book_id"))

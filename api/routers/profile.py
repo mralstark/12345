@@ -8,7 +8,8 @@ from datetime import date
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from utils.private_files import private_file_response
@@ -67,6 +68,7 @@ class ProfilePatch(BaseModel):
     # Показывать ли номер телефона остальным членам Братства в профиле.
     # Ник в телеграме такого выключателя не имеет: написать можно всем.
     show_phone: bool | None = None
+    expected: dict[str, str | int | bool | None] | None = Field(default=None, max_length=15)
 
     @field_validator("birth_date")
     @classmethod
@@ -74,13 +76,49 @@ class ProfilePatch(BaseModel):
         return validate_birth_date(value, tz_today()) if value is not None else value
 
 
-async def _own_member(user: User, session: AsyncSession) -> Member:
-    if user.member_id is None:
+async def _own_member(user: User, session: AsyncSession, *, lock: bool = False) -> Member:
+    member_id = user.member_id
+    if lock:
+        # SQLite has no row locks. Reserve the writer before reading the baseline.
+        if session.get_bind().dialect.name == "sqlite":
+            try:
+                await session.execute(text("BEGIN IMMEDIATE"))
+            except OperationalError:
+                await session.rollback()
+                raise HTTPException(503, "Профиль занят. Попробуйте сохранить ещё раз") from None
+        account = await session.get(User, user.id, with_for_update=True, populate_existing=True)
+        if account is None or not account.is_active or account.member_id != member_id:
+            raise HTTPException(403, "Доступ к профилю изменился")
+    if member_id is None:
         raise HTTPException(404, "У этого аккаунта нет личного кабинета — он не привязан к «Составу»")
-    member = await session.get(Member, user.member_id)
-    if member is None:
+    member = await session.get(Member, member_id, with_for_update=lock, populate_existing=lock)
+    if member is None or (lock and not member.is_active):
         raise HTTPException(404, "Запись в составе не найдена")
     return member
+
+
+def _check_profile_baseline(member: Member, data: dict, expected: dict) -> None:
+    # Graduation clears both stored study fields. A university selection is regional.
+    required = set(data) | {"id"}
+    if "university_id" in data:
+        required.add("region_id")
+    if "education_level" in data or "course" in data:
+        required.add("graduated_university")
+    if data.get("graduated_university"):
+        required.update(("course", "education_level"))
+    if required != expected.keys():
+        raise HTTPException(422, "Не хватает исходных данных профиля. Откройте форму заново")
+    for key in required:
+        current = getattr(member, key)
+        previous = expected[key]
+        # Compare the exact values read by GET, before any input masks. Dates
+        # travel as ISO strings, nullable text is stored as None.
+        wire = current.isoformat() if isinstance(current, date) else current
+        if type(previous) is type(wire) and previous == wire:
+            continue
+        if key in data and data[key] == current:
+            continue  # The same edit already reached the server.
+        raise HTTPException(409, "Профиль уже изменился. Сверьте сохранённое значение со своим")
 
 
 def education_rows(
@@ -238,8 +276,8 @@ async def update_profile(
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
 ) -> dict:
-    member = await _own_member(user, session)
-    data = payload.model_dump(exclude_unset=True)
+    member = await _own_member(user, session, lock=True)
+    data = payload.model_dump(exclude_unset=True, exclude={"expected"})
 
     # «О себе» видит каждый, кто откроет профиль, — это такой же публичный
     # текст, как пост, и проверяется так же (services/moderation.py).
@@ -255,6 +293,12 @@ async def update_profile(
                 data["telegram_username"] = normalize_telegram_username(raw)
             except ValueError as exc:
                 raise HTTPException(400, str(exc)) from exc
+
+    for field, value in data.items():
+        if isinstance(value, str):
+            data[field] = value.strip() or None
+    if payload.expected is not None:
+        _check_profile_baseline(member, data, payload.expected)
 
     if "university_id" in data:
         university_id = data["university_id"]
@@ -287,8 +331,6 @@ async def update_profile(
         member.course_bumped_year = academic_year(tz_today())
 
     for field, value in data.items():
-        if isinstance(value, str):
-            value = value.strip() or None
         setattr(member, field, value)
 
     await session.commit()

@@ -82,7 +82,9 @@ async def set_plan(payload:PlanIn,user:User=Depends(get_current_user),session:As
 
 @router.get('/entries')
 async def entries(month:Month|None=None,region_id:int|None=Query(None,gt=0),limit:int=Query(50,ge=1,le=100),skip:int=Query(0,ge=0,le=100000),user:User=Depends(get_current_user),session:AsyncSession=Depends(get_db)):
-    return await funding.entries(session,user,month_date(month),region_id,limit,skip)
+    selected_month = month_date(month)
+    ledger = await funding.entries(session,user,selected_month,region_id,limit,skip)
+    return {**ledger, 'month':selected_month.strftime('%Y-%m')}
 
 
 @router.post('/entries')
@@ -104,14 +106,20 @@ async def history(plan_id:int,skip:int=Query(0,ge=0,le=100000),user:User=Depends
 async def export(month:Month|None=None,region_id:int|None=Query(None,gt=0),user:User=Depends(get_current_user),session:AsyncSession=Depends(get_db)):
     if generation_slots.locked():raise HTTPException(429,'Файлы уже формируются. Повторите позже')
     async with generation_slots:
-        # Keep the summary and journal on the same database snapshot.
-        if session.get_bind().dialect.name=='postgresql':
-            await session.execute(text('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ'))
-        data=await funding.overview(session,user,month_date(month),region_id)
-        ids=[r['region_id'] for r in data['items'] if r['region_id'] is not None]
-        department=any(r['region_id'] is None for r in data['items'])
-        if len(ids)>50:raise HTTPException(413,'Выберите один регион для выгрузки')
-        ledger=await funding.entries(session,user,month_date(month),region_id,limit=10000)
+        selected_month = month_date(month)
+        async with session.begin():
+            # sqlite3's legacy transaction mode does not start a transaction
+            # on SELECT. Both workbook sheets must describe the same snapshot.
+            if session.get_bind().dialect.name == 'postgresql':
+                await session.execute(text('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ'))
+            else:
+                await session.execute(text('BEGIN'))
+            data = await funding.overview(session, user, selected_month, region_id)
+            ids = [r['region_id'] for r in data['items'] if r['region_id'] is not None]
+            department = any(r['region_id'] is None for r in data['items'])
+            if len(ids) > 50:
+                raise HTTPException(413, 'Выберите один регион для выгрузки')
+            ledger = await funding.entries(session, user, selected_month, region_id, limit=10000)
         if ledger['has_more']:raise HTTPException(413,'Слишком много выдач. Выберите один регион')
         content=await asyncio.to_thread(workbook,data,ledger['items'])
         filename='funding_'+data['month']+'.xlsx'

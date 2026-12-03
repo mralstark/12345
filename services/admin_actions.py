@@ -10,7 +10,7 @@
 import logging
 from pathlib import Path
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from config import STORAGE_DIR
@@ -21,6 +21,8 @@ from database.models import (
     ROLE_LEADER,
     ROLE_PARTICIPANT,
     ROLE_SUPERUSER,
+    BallAudit,
+    BallParticipant,
     BirthdayNotice,
     BureauMember,
     BrowserSession,
@@ -32,6 +34,10 @@ from database.models import (
     Event,
     EventAttendance,
     EventTaskAssignee,
+    FundingEntry,
+    FundingPlan,
+    FundingPlanAudit,
+    FinanceTransactionChange,
     Keyword,
     Member,
     MemberQuestProgress,
@@ -457,6 +463,13 @@ async def reactivate_user(session: AsyncSession, user_id: int) -> User:
 # перечень писался руками и отстал от схемы на пять таблиц. Считать ссылки
 # глазами оказалось нельзя — теперь их считает тест.
 EXCLUDE_HANDLES_USER_REFS = frozenset({
+    "ball_participants.user_id",
+    "ball_participants.updated_by_user_id",
+    "ball_audits.participant_user_id",
+    "ball_audits.actor_user_id",
+    "funding_entries.created_by_id",
+    "funding_plans.updated_by_id",
+    "funding_plan_audits.actor_id",
     "mentor_preparations.invited_by_user_id",
     "browser_sessions.user_id",
     "external_identities.user_id",
@@ -478,6 +491,7 @@ EXCLUDE_HANDLES_USER_REFS = frozenset({
     "tasks.to_user_id",
     "documents.author_id",
     "transactions.author_id",
+    "finance_transaction_changes.actor_id",
 })
 
 EXCLUDE_HANDLES_MEMBER_REFS = frozenset({
@@ -498,12 +512,27 @@ async def _delete_all(session: AsyncSession, model, condition) -> None:
         await session.delete(row)
 
 
+class FundingAuthorConflict(ValueError):
+    """A retained financial record requires the original author's account."""
+
+
 async def exclude_member(
     session: AsyncSession, member_id: int, *, commit: bool = True
 ) -> set[Path]:
     member = await session.get(Member, member_id)
     if member is None:
         raise ValueError("Человек не найден в составе")
+
+    user = await session.scalar(select(User).where(User.member_id == member_id).with_for_update())
+    if user is not None:
+        retained = await session.scalar(select(or_(
+            select(FundingPlan.id).where(FundingPlan.updated_by_id == user.id).exists(),
+            select(FundingEntry.id).where(FundingEntry.created_by_id == user.id).exists(),
+            select(FundingPlanAudit.id).where(FundingPlanAudit.actor_id == user.id).exists(),
+            select(FinanceTransactionChange.id).where(FinanceTransactionChange.actor_id == user.id).exists(),
+        )))
+        if retained:
+            raise FundingAuthorConflict("Исключить человека нельзя: его авторство сохранено в финансовом журнале.")
 
     stored_files: set[Path] = set()
     avatar = _stored_file(member.avatar_path)
@@ -524,8 +553,15 @@ async def exclude_member(
     await _delete_all(session, EventAttendance, EventAttendance.member_id == member_id)
     await _delete_all(session, EventTaskAssignee, EventTaskAssignee.member_id == member_id)
 
-    user = (await session.execute(select(User).where(User.member_id == member_id))).scalar_one_or_none()
     if user is not None:
+        # Уходит личное приглашение исключённого. Чужие приглашения и их история
+        # сохраняются, даже если последнее изменение сделал этот пользователь.
+        await session.execute(delete(BallAudit).where(BallAudit.participant_user_id == user.id))
+        await session.execute(delete(BallParticipant).where(BallParticipant.user_id == user.id))
+        await session.execute(update(BallAudit).where(
+            BallAudit.actor_user_id == user.id).values(actor_user_id=None))
+        await session.execute(update(BallParticipant).where(
+            BallParticipant.updated_by_user_id == user.id).values(updated_by_user_id=None))
         for preparation in (await session.execute(select(MentorPreparation).where(MentorPreparation.invited_by_user_id == user.id))).scalars():
             preparation.invited_by_user_id = None
         for tx in (await session.execute(select(Transaction).where(Transaction.author_id == user.id))).scalars().all():

@@ -5,7 +5,7 @@ from datetime import date
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from database.models import Category, Transaction
+from database.models import Category, Event, Transaction, UniversityCell
 
 
 async def get_totals(
@@ -62,24 +62,23 @@ async def get_category_breakdown(
     return [(name or "Без категории", emoji, total or 0) for name, emoji, total in result.all()]
 
 
-async def get_event_fact(session: AsyncSession, event_id: int) -> int:
+async def _event_amount(session: AsyncSession, event_id: int, tx_type: str, cell_id: int | None) -> int:
+    stmt = select(func.sum(Transaction.amount)).join(Event, Event.id == Transaction.event_id).where(
+        Event.id == event_id, Transaction.region_id == Event.region_id, Transaction.type == tx_type
+    )
+    if cell_id is not None:
+        stmt = stmt.where(Transaction.cell_id == cell_id)
+    return await session.scalar(stmt) or 0
+
+
+async def get_event_fact(session: AsyncSession, event_id: int, cell_id: int | None = None) -> int:
     """Фактические расходы по мероприятию — сумма помеченных им операций-расходов.
     Именно это сравнивается с планируемым бюджетом в карточке (ТЗ §8)."""
-    result = await session.execute(
-        select(func.sum(Transaction.amount)).where(
-            Transaction.event_id == event_id, Transaction.type == "expense"
-        )
-    )
-    return result.scalar() or 0
+    return await _event_amount(session, event_id, "expense", cell_id)
 
 
-async def get_event_income(session: AsyncSession, event_id: int) -> int:
-    result = await session.execute(
-        select(func.sum(Transaction.amount)).where(
-            Transaction.event_id == event_id, Transaction.type == "income"
-        )
-    )
-    return result.scalar() or 0
+async def get_event_income(session: AsyncSession, event_id: int, cell_id: int | None = None) -> int:
+    return await _event_amount(session, event_id, "income", cell_id)
 
 
 async def get_cell_totals(
@@ -93,7 +92,11 @@ async def get_cell_totals(
     (UniversityCell.allocated_budget против расхода отсюда — тем же приёмом,
     что и у мероприятия, get_event_fact). С датами — для вкладки «Финансы»
     руководителя ячейки, где нужен выбор периода, как и у региона целиком."""
-    stmt = select(Transaction.type, func.sum(Transaction.amount)).where(Transaction.cell_id == cell_id)
+    stmt = (
+        select(Transaction.type, func.sum(Transaction.amount))
+        .join(UniversityCell, UniversityCell.id == Transaction.cell_id)
+        .where(UniversityCell.id == cell_id, Transaction.region_id == UniversityCell.region_id)
+    )
     if start is not None:
         stmt = stmt.where(Transaction.date >= start)
     if end is not None:

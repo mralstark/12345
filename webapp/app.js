@@ -4,6 +4,7 @@
 
 (function () {
   'use strict';
+  if (window.CabinetStartup && window.CabinetStartup.cancelled) return;
 
   // Studio visual system: Forum + Roboto, matte obsidian / warm gold / optical glass.
   // Keep a JS revision so Telegram's existing version check refreshes old CSS too.
@@ -23,7 +24,8 @@
     const match = src && src.match(/[?&]v=(\d+)/);
     if (!match) return; // открыли без ?v= (локальная отладка не через index()) — не проверяем
     const myVersion = match[1];
-    if (sessionStorage.getItem('bratstvo_version_reloaded') === myVersion) return; // уже перегружались на эту версию — не зацикливаемся
+    try { if (sessionStorage.getItem('bratstvo_version_reloaded') === myVersion) return; }
+    catch (error) { return; } // Storage can be disabled by the WebView privacy settings.
 
     fetch('/webapp-version', { cache: 'no-store' })
       .then((r) => r.json())
@@ -57,41 +59,35 @@
 
   const vkMini = window.CabinetVK || null;
   const tg = !vkMini && new URLSearchParams(location.search).get('web') !== '1' && window.Telegram && window.Telegram.WebApp;
+  if (navigator.deviceMemory && navigator.deviceMemory <= 2) document.documentElement.classList.add('lightweight-glass');
 
-  // Фирменная тема (тона academists.ru) — светлая временно отключена по
-  // просьбе (переключатель спрятан в index.html, не удалён), всегда тёмная.
-  // Код переключения оставлен рабочим специально, чтобы включить обратно
-  // было достаточно вернуть исходный initTheme и убрать hidden у кнопки.
   const THEME_KEY = 'bratstvo_theme';
-  function applyTheme(theme) {
+  const systemLight = window.matchMedia('(prefers-color-scheme: light)');
+  let themeChoice = 'dark';
+  try {
+    const saved = localStorage.getItem(THEME_KEY);
+    if (['system','dark','light'].includes(saved)) themeChoice = saved;
+  } catch (_) { /* Private WebViews can disable storage. */ }
+  function applyTheme() {
+    const system = tg && tg.initData && ['dark','light'].includes(tg.colorScheme) ? tg.colorScheme : (systemLight.matches ? 'light' : 'dark');
+    const theme = themeChoice === 'system' ? system : themeChoice;
     document.documentElement.dataset.theme = theme;
-    const btn = document.getElementById('themeToggle');
-    if (btn) btn.textContent = theme === 'dark' ? '🌙' : '☀️';
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.content = theme === 'light' ? '#f5f3ee' : '#101012';
   }
-  function initTheme() {
-    applyTheme('dark');
-  }
-  initTheme();
-  document.getElementById('themeToggle').onclick = () => {
-    const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
-    localStorage.setItem(THEME_KEY, next);
-    applyTheme(next);
-  };
+  applyTheme();
+  systemLight.addEventListener?.('change', applyTheme);
+  tg?.onEvent?.('themeChanged', applyTheme);
 
-  // Полноэкранное приветствие (webapp/index.html #intro) — «Добрый день,
-  // {Имя}» на фоне случайного кадра жизни Братства с подписью-цитатой снизу
-  // (в духе Сбербанка), зовётся из boot() как только известно имя (state.me),
-  // держится INTRO_HOLD_MS, потом гаснет. Кадр меняется на каждый новый вход —
-  // просто случайный выбор из списка, не последовательность без повторов.
-  // Список рассчитан на то, чтобы добавлять новые кадры просто новыми
-  // записями — остальные категории (съезд/фронт) уберут и подберут заново.
+  // Show the greeting only during a real wait for the first screen.
+  // Fast launches should not even request a full-screen photograph.
   const INTRO_BACKGROUNDS = [
     { src: '/static/intro-bg-ball.jpg', quote: '«Кругом блеск, шум, говор, И прекрасные черты...»', author: 'Весенний Бал Академистов' },
     { src: '/static/intro-bg-hangout.jpg', quote: '«Дружба да братство дороже всякого богатства»', author: 'Имперские салоны' },
     { src: '/static/intro-bg-brat.jpg', quote: '«Единство духа в союзе мира»', author: 'Братский день' },
     { src: '/static/intro-bg-sjezd.jpg', quote: '«Сердце разумного ищет знания»', author: 'Съезд Академистов Сибири' },
   ];
-  const INTRO_HOLD_MS = 2600;
+  let greetingTimer = 0;
 
   function greetingWord() {
     const hour = new Date().getHours();
@@ -110,13 +106,22 @@
 
   function showIntroGreeting(fullName) {
     const intro = document.getElementById('intro');
+    if (!intro || intro.classList.contains('intro--hidden') || motionPreference.matches) return;
+    clearTimeout(greetingTimer);
+    greetingTimer = setTimeout(() => {
+      if (intro.classList.contains('intro--hidden')) return;
+      paintIntroGreeting(fullName);
+    }, 350);
+  }
+
+  function paintIntroGreeting(fullName) {
     const bg = document.getElementById('introBg');
     const greeting = document.getElementById('introGreetingWrap');
     const text = document.getElementById('introGreeting');
     const caption = document.getElementById('introCaptionWrap');
     const quote = document.getElementById('introQuote');
     const author = document.getElementById('introAuthor');
-    if (!intro || !bg || !greeting || !text || !caption || !quote || !author) return;
+    if (!bg || !greeting || !text || !caption || !quote || !author) return;
 
     const pic = INTRO_BACKGROUNDS[Math.floor(Math.random() * INTRO_BACKGROUNDS.length)];
     bg.style.backgroundImage = "url('" + pic.src + "')";
@@ -132,7 +137,6 @@
       greeting.classList.add('intro__greeting--visible');
       caption.classList.add('intro__caption--visible');
     });
-    setTimeout(() => { intro.classList.add('intro--hidden'); }, INTRO_HOLD_MS);
   }
 
   if (tg && tg.initData) {
@@ -157,7 +161,7 @@
     // Telegram сообщит новый размер.
     if (typeof tg.onEvent === 'function') {
       tg.onEvent('viewportChanged', applyLayoutWidth);
-      tg.onEvent('viewportChanged', revealFocusedField);
+      tg.onEvent('viewportChanged', () => revealFocusedField(false));
       tg.onEvent('fullscreenChanged', applyLayoutWidth);
     }
   }
@@ -169,6 +173,7 @@
   // источник ненадёжен: про изменение высоты разные клиенты сообщают
   // по-разному, а иногда не сообщают вовсе.
   let focusedField = null;
+  let fieldRevealTimer = 0;
   const KEYBOARD_DELAY_MS = 320;
 
   function isTextField(node) {
@@ -176,18 +181,35 @@
       || (node.tagName === 'INPUT' && !['checkbox', 'radio', 'file', 'button'].includes(node.type)));
   }
 
-  function revealFocusedField() {
+  function revealFocusedField(animate = true) {
     if (!focusedField || !focusedField.isConnected || document.activeElement !== focusedField) return;
-    focusedField.scrollIntoView({ block: 'center', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    const viewport = window.visualViewport;
+    if (viewport && Math.abs(viewport.scale - 1) >= .01) return;
+    const viewportTop = viewport ? viewport.offsetTop : 0;
+    let top = viewportTop + 12;
+    let bottom = viewportTop + (viewport ? viewport.height : window.innerHeight) - 12;
+    const scroller = focusedField.closest('.modal, .article-scroll');
+    if (scroller) {
+      const bounds = scroller.getBoundingClientRect();
+      top = Math.max(top, bounds.top + 12); bottom = Math.min(bottom, bounds.bottom - 12);
+    }
+    const header = scroller ? scroller.querySelector('.modal__header') : document.querySelector('.topbar');
+    if (header && ['sticky','fixed'].includes(getComputedStyle(header).position)) top = Math.max(top, header.getBoundingClientRect().bottom + 12);
+    const dock = !scroller && document.getElementById('tabs');
+    if (dock && dock.getClientRects().length && getComputedStyle(dock).getPropertyValue('--rail').trim() !== '1') bottom = Math.min(bottom, dock.getBoundingClientRect().top - 12);
+    const fieldBounds = focusedField.getBoundingClientRect();
+    if (fieldBounds.top >= top && fieldBounds.bottom <= bottom) return;
+    focusedField.scrollIntoView({ block: 'center', behavior: animate !== false && !window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'auto' });
   }
 
   document.addEventListener('focusin', (event) => {
     focusedField = isTextField(event.target) ? event.target : null;
     // Клавиатура выезжает не мгновенно: подтянуть поле сразу — значит
     // подтянуть его туда, где через полсекунды будет клавиатура. Ждём.
-    if (focusedField) setTimeout(revealFocusedField, KEYBOARD_DELAY_MS);
+    clearTimeout(fieldRevealTimer);
+    if (focusedField) fieldRevealTimer = setTimeout(revealFocusedField, KEYBOARD_DELAY_MS);
   });
-  document.addEventListener('focusout', () => { focusedField = null; });
+  document.addEventListener('focusout', () => { focusedField = null; clearTimeout(fieldRevealTimer); });
 
   // И ещё раз — когда место под полем действительно убавилось. Клиенты
   // сообщают об этом по-разному: visualViewport есть в браузере, а Telegram
@@ -200,11 +222,11 @@
       document.documentElement.style.setProperty('--visible-height', normalScale ? viewport.height + 'px' : '100dvh');
       document.documentElement.style.setProperty('--visible-top', normalScale ? viewport.offsetTop + 'px' : '0px');
     };
-    window.visualViewport.addEventListener('resize', () => { syncVisibleViewport(); revealFocusedField(); });
+    window.visualViewport.addEventListener('resize', () => { syncVisibleViewport(); revealFocusedField(false); });
     window.visualViewport.addEventListener('scroll', syncVisibleViewport);
     syncVisibleViewport();
   }
-  window.addEventListener('resize', revealFocusedField);
+  window.addEventListener('resize', () => revealFocusedField(false));
 
   const state = {
     me: null,
@@ -218,8 +240,10 @@
     profileEdit: false,
     personId: null,
     personBackTab: null,
-    membersFilter: { q: '', status: '' },
+    membersFilters: Object.create(null),
     tasksBox: 'inbox',
+    tasksContext: null,
+    tasksViews: {},
     lobbyBranch: null,
     shopTab: null,
     shopFilter: null,
@@ -291,7 +315,11 @@
     opts.headers = Object.assign({}, opts.headers);
     const method = String(opts.method || 'GET').toUpperCase();
     const mutating = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method);
-    const fingerprint = mutating ? method + ' ' + path + ' ' + requestBodyFingerprint(opts.body) : null;
+    const ledgerWrite = method === 'POST' && path === '/finance/transactions';
+    // Two albums can have files with identical metadata. When the form provides
+    // an intent key, separate distinct submissions even if the body looks alike.
+    const fingerprint = mutating && !ledgerWrite
+      ? JSON.stringify([method, path, opts.headers['Idempotency-Key'] || '', requestBodyFingerprint(opts.body)]) : null;
     const existing = fingerprint && recentMutations.get(fingerprint);
     if (existing && existing.expiresAt > Date.now()) return existing.promise;
 
@@ -303,30 +331,60 @@
       opts.body = JSON.stringify(opts.body);
     }
     const promise = (async () => {
-      const response = await fetch('/api' + path, opts);
-      if (!response.ok) {
-        let detail = response.status === 413 ? 'Файл или запрос слишком большой. Выберите файл меньшего размера.' :
-          response.status === 429 ? 'Слишком много запросов. Подождите несколько секунд и повторите.' :
-          'Ошибка ' + response.status;
-        try {
-          const data = await response.json();
-          if (data && typeof data.detail === 'string') {
-            detail = data.detail;
-          } else if (data && data.detail) {
-            detail = validationMessage(data.detail);
-          }
-        } catch (e) { /* тело не JSON — оставляем код ответа */ }
-        const error = new Error(detail);
-        error.status = response.status;
-        throw error;
+      const controller = new AbortController();
+      const callerSignal = opts.signal;
+      const cancel = () => controller.abort();
+      if (callerSignal) {
+        if (callerSignal.aborted) cancel();
+        else callerSignal.addEventListener('abort', cancel, {once:true});
       }
-      if (mutating && state.me && !['/me/seen', '/character/me/seen'].includes(path)) scheduleCountersRefresh();
-      if (response.status === 204) return null;
-      return response.json();
+      opts.signal = controller.signal;
+      const timeout = setTimeout(() => controller.abort(), mutating ? 120000 : 30000);
+      try {
+        const response = await fetch('/api' + path, opts);
+        if (!response.ok) {
+          let detail = response.status === 413 ? 'Файл или запрос слишком большой. Выберите файл меньшего размера.' :
+            response.status === 429 ? 'Слишком много запросов. Подождите несколько секунд и повторите.' :
+            'Ошибка ' + response.status;
+          try {
+            const data = await response.json();
+            if (data && typeof data.detail === 'string') {
+              detail = data.detail;
+            } else if (data && data.detail) {
+              detail = validationMessage(data.detail);
+            }
+          } catch (e) { /* тело не JSON — оставляем код ответа */ }
+          const error = new Error(detail);
+          error.status = response.status;
+          if (response.status === 401 || response.status === 403) screenPreviews.clear();
+          throw error;
+        }
+        if (mutating && state.me && !['/me/seen', '/character/me/seen'].includes(path)) scheduleCountersRefresh();
+        if (response.status === 204) return null;
+        return await response.json();
+      } catch (error) {
+        if (controller.signal.aborted) {
+          throw new Error(mutating
+            ? 'Ответ не получен вовремя. Проверьте результат в разделе перед повторным действием.'
+            : 'Сервер не ответил вовремя. Проверьте соединение и попробуйте снова.');
+        }
+        if (error instanceof TypeError) throw new Error('Соединение прервалось. Проверьте интернет и попробуйте снова.');
+        throw error;
+      } finally {
+        clearTimeout(timeout);
+        if (callerSignal) callerSignal.removeEventListener('abort', cancel);
+      }
     })();
     if (fingerprint) {
       const entry = { promise: promise, expiresAt: Date.now() + MUTATION_DEDUP_MS };
       recentMutations.set(fingerprint, entry);
+      // These controls can go A → B → A. Coalesce only concurrent requests,
+      // since replaying a completed response would skip the last change.
+      if (/^\/news\/\d+\/reactions$/.test(path) || (method === 'PUT' && /^\/events\/\d+\/attendance$/.test(path)) ||
+          (method === 'PATCH' && (path === '/profile/me' || /^\/events\/\d+$/.test(path)))) {
+        const release = () => { if (recentMutations.get(fingerprint) === entry) recentMutations.delete(fingerprint); };
+        promise.then(release, release);
+      } else promise.catch(() => { if (recentMutations.get(fingerprint) === entry) recentMutations.delete(fingerprint); });
       setTimeout(() => {
         if (recentMutations.get(fingerprint) === entry) recentMutations.delete(fingerprint);
       }, MUTATION_DEDUP_MS);
@@ -334,10 +392,9 @@
     return promise;
   }
 
-  function wireDownloadLink(link, file) {
+  function wireDownloadLink(link, file, expiresAt = Date.now() + (file.expires_in || 600) * 1000 - 5000) {
     let lastClick = 0;
     let dialogOpen = false;
-    const expiresAt = Date.now() + (file.expires_in || 600) * 1000 - 5000;
     link.onclick = (event) => {
       if (Date.now() >= expiresAt) {
         event.preventDefault();
@@ -373,7 +430,7 @@
   }
 
   const pendingDownloads = new Map();
-  function download(path, fallbackName) {
+  function download(path, fallbackName, onDownloadRequested) {
     if (pendingDownloads.has(path)) return pendingDownloads.get(path);
     const generation = viewGen;
     const promise = (async () => {
@@ -397,6 +454,7 @@
         '" href="' + esc(href) + '">Скачать файл</a>' +
         '<button class="btn btn--ghost" id="fileClose">Вернуться</button></div>', () => {
           wireDownloadLink(document.getElementById('fileDownload'), file);
+          if (onDownloadRequested) document.getElementById('fileDownload').addEventListener('click', onDownloadRequested, {once:true});
           document.getElementById('fileClose').onclick = closeModal;
         });
     })().finally(() => pendingDownloads.delete(path));
@@ -473,7 +531,18 @@
     const rubles = Math.floor(abs / 100);
     const cents = abs % 100;
     const formatted = rubles.toLocaleString('ru-RU');
-    return sign + formatted + (cents ? ',' + String(cents).padStart(2, '0') : '') + ' ₽';
+    return sign + formatted + (cents ? ',' + String(cents).padStart(2, '0') : '') + '\u00a0₽';
+  }
+
+  function parseRubles(value, allowZero) {
+    const raw = String(value).trim().replace(/[ \u00a0\u202f]/g, '');
+    const match = /^(0|[1-9]\d{0,7})(?:[,.](\d{1,2}))?$/.exec(raw);
+    if (!match) throw new Error('Введите сумму в рублях, например 1000 или 1000,50');
+    const amount = Number(match[1]) * 100 + Number((match[2] || '').padEnd(2, '0'));
+    if (!Number.isSafeInteger(amount) || amount > 2147483647 || (!allowZero && amount <= 0)) {
+      throw new Error('Сумма должна быть ' + (allowZero ? 'от 0' : 'больше 0') + ' до 21 474 836,47 ₽');
+    }
+    return amount;
   }
 
   function dateRu(iso) {
@@ -508,7 +577,13 @@
   }
   function ruDateToIso(ru) {
     const match = /^(\d{2})\.(\d{2})\.(\d{4})$/.exec((ru || '').trim());
-    return match ? match[3] + '-' + match[2] + '-' + match[1] : null;
+    if (!match) return null;
+    const day = Number(match[1]), month = Number(match[2]), year = Number(match[3]);
+    if (year < 1 || month < 1 || month > 12 || day < 1 || day > 31) return null;
+    const date = new Date(0);
+    date.setUTCFullYear(year, month - 1, day);
+    if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return null;
+    return match[3] + '-' + match[2] + '-' + match[1];
   }
 
   function toast(text) {
@@ -521,10 +596,45 @@
     setTimeout(() => node.remove(), 2600);
   }
 
-  function fail(error) {
+  function fail(error, control) {
     // Устаревший рендер — не поломка, а смена экрана: молчим.
     if (error === STALE_RENDER) return;
-    toast(error && error.message ? error.message : 'Что-то пошло не так');
+    const message = error && error.message;
+    const text = message && /[А-Яа-яЁё]/.test(message) && !/undefined|null|\.map\(|evaluating|TypeError|ReferenceError/i.test(message)
+      ? message : 'Не удалось выполнить действие. Повторите попытку.';
+    if (!control) { toast(text); return; }
+    if (!control.isConnected) return;
+    const dialog = control.closest('.modal');
+    let status = dialog?.querySelector('.action-error');
+    if (!status) {
+      status = document.createElement('p');
+      status.className = 'action-error field-error';
+      status.setAttribute('role','alert');
+      (control.closest('.btn-row') || control).before(status);
+    }
+    status.textContent = text;
+  }
+
+  function fieldError(id, message) {
+    const input = document.getElementById(id);
+    if (!input) { toast(message); return; }
+    let error = document.getElementById(id + 'Error');
+    if (!error) {
+      error = document.createElement('p'); error.id = id + 'Error';
+      error.className = 'field-error'; error.setAttribute('role','alert');
+      (input.closest('.date-choice, .phone-verify') || input).insertAdjacentElement('afterend', error);
+    }
+    error.textContent = message; error.hidden = false;
+    input.setAttribute('aria-invalid','true');
+    const descriptions = new Set((input.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean));
+    descriptions.add(error.id); input.setAttribute('aria-describedby',Array.from(descriptions).join(' '));
+    if (!input.dataset.errorClearBound) {
+      const clear = () => { input.removeAttribute('aria-invalid'); error.hidden = true; };
+      input.addEventListener('input', clear); input.addEventListener('change', clear);
+      input.dataset.errorClearBound = '1';
+    }
+    input.focus({preventScroll:true});
+    (input.closest('.field') || input).scrollIntoView({block:'center'});
   }
 
   function canEdit() {
@@ -556,12 +666,288 @@
   // обработчики на узлы чужого, уже показанного экрана.
   const STALE_RENDER = { stale: true };
 
+  const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const elementMotions = new WeakMap();
+  const liveMotions = new Set();
+  function stopMotion(node) {
+    const animation = node && elementMotions.get(node);
+    if (animation) animation.cancel();
+  }
+  function animateSurface(node, keyframes, options) {
+    stopMotion(node);
+    if (!node || motionPreference.matches || typeof node.animate !== 'function') return null;
+    const animation = node.animate(keyframes, Object.assign({duration:280, easing:'cubic-bezier(.2,.85,.24,1)'}, options));
+    elementMotions.set(node, animation); liveMotions.add(animation);
+    const release = () => { liveMotions.delete(animation); if (elementMotions.get(node) === animation) elementMotions.delete(node); };
+    animation.finished.then(release, release);
+    return animation;
+  }
+  const reduceMotion = () => {
+    if (!motionPreference.matches) return;
+    finishPageTransition();
+    liveMotions.forEach(animation => animation.cancel());
+  };
+  if (motionPreference.addEventListener) motionPreference.addEventListener('change', reduceMotion);
+  else if (motionPreference.addListener) motionPreference.addListener(reduceMotion);
+
+  // Session-only positions contain no profile data and never leave memory.
+  const screenPositions = new Map();
+  const screenPreviews = new Map();
+  const cabinetSections = new Map();
+  let displayedScreenKey = null;
+  let displayedScopeKey = null;
+  let scrollTrackingPaused = false;
+  let restoreFrame = 0;
+  let pendingScrollPosition = null;
+  let pageTransition = null;
+  let pageSuspended = false;
+  let queuedNavigation = null;
+  let queuedRender = null;
+  let navigationDepth = 0;
+  let pendingScreenKey = null;
+  let pageLoading = null;
+  let disconnectFeed = null;
+  let pendingViewInert = null;
+  let pendingSectionAction = null;
+  const PAGE_DURATION = 320;
+  function screenScopeKey() {
+    return [state.me && state.me.id || 'entry', state.cabinetMode || 'personal',
+      state.cabinetMode === 'region' ? state.regionId || '' : ''].join(':');
+  }
+  function screenKey() {
+    const tab = state.cabinetMode === 'personal' && state.tab === 'news' ? 'home' : state.tab;
+    return [state.me && state.me.id || 'entry', state.cabinetMode || 'personal',
+      state.cabinetMode === 'region' ? state.regionId || '' : '', tab || '', tab === 'person' ? state.personId || '' : ''].join(':');
+  }
+  function settleScreenPosition() {
+    const pending = pendingScrollPosition;
+    pendingScrollPosition = null;
+    if (!pending || pending.key !== displayedScreenKey || pending.gen !== undefined && pending.gen !== viewGen) return;
+    if (pending.top !== null) window.scrollTo({top:pending.top, left:0, behavior:'instant'});
+  }
+  function rememberScreenPosition() {
+    if (!displayedScreenKey || scrollTrackingPaused || document.body.classList.contains('has-modal')) return;
+    screenPositions.delete(displayedScreenKey);
+    screenPositions.set(displayedScreenKey, Math.max(0, window.scrollY));
+    if (screenPositions.size > 40) screenPositions.delete(screenPositions.keys().next().value);
+  }
+  window.addEventListener('scroll', rememberScreenPosition, {passive:true});
+  function prepareScreenRender() {
+    settleScreenPosition();
+    rememberScreenPosition();
+    cancelAnimationFrame(restoreFrame);
+    // Keep the previous page alive (including scrolling) while its successor
+    // waits for data. Only the actual DOM exchange pauses scroll bookkeeping.
+    scrollTrackingPaused = false;
+  }
+  function restoreScreenPosition(key, gen, changed, afterRestore) {
+    const top = changed ? screenPositions.get(key) || 0 : null;
+    pendingScrollPosition = {key, gen, top};
+    restoreFrame = requestAnimationFrame(() => {
+      if (key !== displayedScreenKey || gen !== undefined && gen !== viewGen) return;
+      settleScreenPosition();
+      // Layout and fonts settle before passive scroll events can update memory.
+      restoreFrame = requestAnimationFrame(() => {
+        if (key !== displayedScreenKey || gen !== undefined && gen !== viewGen) return;
+        scrollTrackingPaused = false;
+        if (afterRestore) afterRestore();
+      });
+    });
+  }
+
+  // Queue intent before changing application state. A fast third tap replaces
+  // the second queued tap, while the page already moving completes normally.
+  function requestNavigation(action) {
+    if (pageSuspended || document.visibilityState === 'hidden') { queuedNavigation = action; queuedRender = null; return; }
+    if (pageTransition) finishPageTransition();
+    queuedNavigation = null; queuedRender = null;
+    navigationDepth++;
+    try { action(); } finally { navigationDepth--; }
+  }
+  function flushNavigation() {
+    if (pageTransition || pageSuspended || document.visibilityState === 'hidden') return;
+    const navigation = queuedNavigation;
+    const renderer = navigation ? null : queuedRender;
+    queuedNavigation = null; queuedRender = null;
+    if (navigation) requestNavigation(navigation);
+    else if (renderer) startRender(renderer);
+  }
+  function clearPageLoading() {
+    if (pageLoading) pageLoading.remove();
+    pageLoading = null;
+    if (pendingViewInert) {
+      for (const entry of modalBackgroundState) {
+        if (entry[0] === pendingViewInert.node) entry[1] = pendingViewInert.original;
+      }
+      pendingViewInert.node.inert = pendingViewInert.original || document.body.classList.contains('has-modal');
+      pendingViewInert = null;
+    }
+  }
+  function showPageLoading() {
+    clearPageLoading();
+    const node = view();
+    const destination = screenKey();
+    if (displayedScreenKey !== destination) {
+      if (displayedScreenKey && node.dataset.preview !== 'true' && node.getAttribute('aria-busy') !== 'true') {
+        const snapshot = node.cloneNode(true);
+        snapshot.querySelectorAll(':scope > .screen-heading, :scope > .management-guide').forEach(item => item.remove());
+        snapshot.querySelectorAll('[id]').forEach(item => item.removeAttribute('id'));
+        screenPreviews.delete(displayedScreenKey);
+        screenPreviews.set(displayedScreenKey, snapshot.innerHTML);
+        if (screenPreviews.size > 12) screenPreviews.delete(screenPreviews.keys().next().value);
+      }
+      const cached = screenPreviews.get(destination);
+      const placeholder = '<div class="section-skeleton" aria-hidden="true"><span></span><span></span><span></span></div>';
+      setView('<div class="section-refresh" role="status">' + (cached ? 'Обновляем…' : 'Загружаем…') + '</div>' +
+        (cached ? '<div class="section-preview" inert aria-hidden="true">' + cached + '</div>' : placeholder), viewGen);
+      node.dataset.preview = 'true';
+    }
+    node.setAttribute('aria-busy', 'true');
+    if (node.dataset.preview === 'true') return;
+    if (!displayedScreenKey || !node.children.length) {
+      node.innerHTML = '<div class="screen-loading" role="status"><span class="screen-loading__spinner" aria-hidden="true"></span><span>Загрузка…</span></div>';
+      return;
+    }
+    // Do not let controls from another region submit using the new region ID.
+    // Navigation and scrolling remain available; this lock ends before motion.
+    if (displayedScopeKey !== screenScopeKey()) {
+      const modalBaseline = modalBackgroundState.find(entry => entry[0] === node);
+      pendingViewInert = {node, original:modalBaseline ? modalBaseline[1] : node.inert}; node.inert = true;
+    }
+    pageLoading = document.createElement('div');
+    pageLoading.className = 'page-loading';
+    pageLoading.setAttribute('role', 'status');
+    pageLoading.setAttribute('aria-label', 'Загрузка раздела');
+    pageLoading.innerHTML = '<span class="screen-loading__spinner" aria-hidden="true"></span>';
+    pageLoading.style.cssText = 'position:fixed;right:18px;top:' + Math.max(12, (document.querySelector('.topbar')?.getBoundingClientRect().bottom || 0) + 8) + 'px;pointer-events:none;z-index:30';
+    document.body.appendChild(pageLoading);
+  }
+  function makePageGhost(node) {
+    const rect = node.getBoundingClientRect();
+    const headerBottom = Math.max(0, document.querySelector('.topbar')?.getBoundingClientRect().bottom || 0);
+    const tabs = document.getElementById('tabs');
+    const dockTop = tabs && !tabs.hidden && getComputedStyle(tabs).getPropertyValue('--rail').trim() !== '1' ? tabs.getBoundingClientRect().top : window.innerHeight;
+    const bottom = dockTop > headerBottom ? Math.min(window.innerHeight, dockTop) : window.innerHeight;
+    const shell = document.createElement('div');
+    shell.className = 'page-ghost'; shell.inert = true; shell.setAttribute('aria-hidden', 'true');
+    shell.style.cssText = 'position:fixed;pointer-events:none;overflow:hidden;contain:layout paint;z-index:2;left:0;right:0;top:' + headerBottom + 'px;height:' + Math.max(0,bottom-headerBottom) + 'px';
+    const page = document.createElement('div');
+    page.className = node.className + ' page-ghost__page';
+    page.dataset.screen = node.dataset.screen || '';
+    // IDs are removed so immediate renderer bindings can only find new nodes.
+    // Retain the geometry of the few controls whose layout used an ID selector.
+    const geometryProperties = ['display','grid-template-columns','grid-template-rows','gap','flex-direction','flex-grow','flex-shrink','flex-basis','align-items','justify-content',
+      'margin-top','margin-right','margin-bottom','margin-left','padding-top','padding-right','padding-bottom','padding-left'];
+    const idGeometry = Array.from(node.querySelectorAll('[id]'), child => {
+      const box = child.getBoundingClientRect();
+      const style = getComputedStyle(child);
+      return [child, box.width, box.height, geometryProperties.map(property => [property,style.getPropertyValue(property)])];
+    });
+    for (const [child,width,height,properties] of idGeometry) {
+      properties.forEach(([property,value]) => child.style.setProperty(property,value));
+      if (width && height) { child.style.width = width + 'px'; child.style.height = height + 'px'; child.style.boxSizing = 'border-box'; }
+    }
+    for (const child of node.querySelectorAll('*')) {
+      for (const attr of Array.from(child.attributes)) {
+        if (attr.name === 'id' || attr.name === 'name' || attr.name === 'for' || attr.name === 'autofocus' || attr.name.startsWith('data-') || attr.name.startsWith('on')) child.removeAttribute(attr.name);
+      }
+      if (child.matches('button,input,select,textarea,a,[tabindex]')) child.tabIndex = -1;
+    }
+    while (node.firstChild) page.appendChild(node.firstChild);
+    // Moving real image nodes preserves decoded resources and never fetches a
+    // second copy. The fixed clipped layer is outside the document flow.
+    page.style.cssText = 'position:absolute;left:' + rect.left + 'px;top:' + (rect.top-headerBottom) + 'px;width:' + rect.width + 'px;max-width:none;margin:0;min-height:' + rect.height + 'px;box-sizing:border-box;animation:none';
+    shell.appendChild(page); document.body.appendChild(shell);
+    return {shell, page};
+  }
+  function finishPageTransition() {
+    const transition = pageTransition;
+    if (!transition) return;
+    settleScreenPosition();
+    pageTransition = null;
+    clearTimeout(transition.timer);
+    for (const animation of transition.animations) animation.cancel();
+    transition.ghost.shell.remove();
+    transition.node.style.transform = '';
+    transition.node.style.willChange = '';
+    transition.node.removeAttribute('data-page-transition');
+    document.body.classList.remove('page-transition-active');
+    scrollTrackingPaused = false;
+    // A synchronous setView is followed by renderer event bindings. Give them
+    // their turn before executing the next requested navigation.
+    Promise.resolve().then(flushNavigation);
+  }
+  function beginPageTransition(node, ghost, direction) {
+    const sign = direction === 'left' ? -1 : 1;
+    const distance = Math.max(1, Math.min(node.getBoundingClientRect().width, window.innerWidth));
+    const nested = Boolean(direction);
+    const duration = nested ? PAGE_DURATION : 150;
+    const transition = {node,ghost,animations:[],timer:0};
+    pageTransition = transition;
+    node.dataset.pageTransition = 'incoming';
+    document.body.classList.add('page-transition-active');
+    if (nested) node.style.transform = 'translate3d(' + (sign*distance) + 'px,0,0)';
+    node.style.willChange = nested ? 'transform' : 'opacity';
+    // The document clips horizontal overflow. A clip-path here would create a
+    // backdrop root and flatten glass panels until the transition ends.
+    transition.timer = setTimeout(finishPageTransition, duration + 180);
+    return () => {
+      if (pageTransition !== transition) return;
+      if (motionPreference.matches || pageSuspended || document.visibilityState === 'hidden') { finishPageTransition(); return; }
+      const options = {duration,easing:'cubic-bezier(.32,.72,0,1)'};
+      const outgoing = animateSurface(ghost.page, nested ? [{transform:'translate3d(0,0,0)'},{transform:'translate3d(' + (-sign*distance) + 'px,0,0)'}] : [{opacity:1},{opacity:0}],options);
+      const incoming = animateSurface(node,nested ? [{transform:'translate3d(' + (sign*distance) + 'px,0,0)'},{transform:'translate3d(0,0,0)'}] : [{opacity:0},{opacity:1}],options);
+      transition.animations = [outgoing,incoming].filter(Boolean);
+      if (!transition.animations.length) { finishPageTransition(); return; }
+      Promise.all(transition.animations.map(animation => animation.finished.catch(() => {}))).then(() => { if (pageTransition === transition) finishPageTransition(); });
+    };
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') finishPageTransition();
+    else flushNavigation();
+  });
+  window.addEventListener('pagehide', () => {
+    pageSuspended = true;
+    finishPageTransition();
+    if (pageLoading) pageLoading.remove();
+    pageLoading = null;
+    // The page can return from bfcache before its pending request resolves.
+    // Keep old-region controls inert until their replacement (or error page).
+  });
+  window.addEventListener('pageshow', () => {
+    pageSuspended = false;
+    if (pendingScreenKey && view().getAttribute('aria-busy') === 'true') showPageLoading();
+    flushNavigation();
+  });
+  let pageViewportWidth = window.innerWidth;
+  window.addEventListener('resize', () => {
+    const width = window.innerWidth;
+    if (Math.abs(width - pageViewportWidth) > 1) finishPageTransition();
+    pageViewportWidth = width;
+  }, {passive:true});
+
   // Единственная дверь к рендеру экрана: поднимает номер и отдаёт его
   // рендереру, чтобы тот пометил им свою запись.
-  function startRender(renderer) {
+  function startRender(renderer, navigation = false) {
+    if (pageTransition || pageSuspended || document.visibilityState === 'hidden') { if (!queuedNavigation) queuedRender = renderer; return; }
+    // An old page remains visible while a destination fetches. Its local
+    // refresh must not replace that destination with the old renderer.
+    if (!navigation && !navigationDepth && pendingScreenKey && pendingScreenKey !== displayedScreenKey) return;
+    prepareScreenRender();
     const gen = ++viewGen;
+    pendingScreenKey = screenKey();
     Promise.resolve()
       .then(() => renderer(gen))
+      .then(async () => {
+        const action = pendingSectionAction;
+        if (!action || gen !== viewGen || action.scope !== screenScopeKey() || action.section !== state.tab) return;
+        pendingSectionAction = null;
+        if (!document.getElementById(action.control)) { toast('Это действие сейчас недоступно в выбранном кабинете.'); return; }
+        if (action.section === 'finance') {
+          await transactionForm(action.kind);
+        } else if (action.section === 'tasks') await taskForm();
+        else if (action.section === 'events') await eventForm(null);
+      })
       .catch((error) => {
         if (error === STALE_RENDER || gen !== viewGen) return;
         if (view().getAttribute('aria-busy') === 'true') {
@@ -569,16 +955,14 @@
             '<p class="row__sub">Проверьте соединение и повторите попытку. Можно также открыть другой раздел внизу.</p>' +
             '<button class="btn" id="retrySection">Попробовать снова</button></section>', gen);
           document.getElementById('retrySection').onclick = renderTab;
-        } else fail(error);
+        } else { pendingScreenKey = null; clearPageLoading(); scrollTrackingPaused = false; fail(error); }
       });
   }
 
   // gen — номер рендера, от имени которого идёт запись. Без него (вызов не из
   // рендерера — например, фатальная ошибка при запуске) пишем всегда.
-  // Между разделами — короткое проявление. Только при смене раздела: та же
-  // анимация на каждой перерисовке (отметил задачу, поставил лайк) мигала бы
-  // всем экраном на любое действие. 280 мс выбраны так, чтобы переход
-  // читался, но не заставлял ждать: на кнопку жмут подряд.
+  // Only navigation moves pages. Local updates (like a task checkbox) stay in
+  // place; both pages share one 320 ms timeline and one last-intent queue.
   let lastRenderedTab = null;
   let lastRenderedCabinet = null;
   let fieldLabelSequence = 0;
@@ -597,50 +981,66 @@
 
   function setView(html, gen) {
     if (gen !== undefined && gen !== viewGen) throw STALE_RENDER;
+    if (disconnectFeed) { disconnectFeed(); disconnectFeed = null; }
+    finishStartup();
     const node = view();
     const cabinet = (state.cabinetMode || 'personal') + ':' + (state.regionId || '');
     const changed = lastRenderedTab !== state.tab || lastRenderedCabinet !== cabinet;
     const from = tabDirection(lastRenderedTab, state.tab);
+    const nextScreenKey = screenKey();
+    if (!scrollTrackingPaused) rememberScreenPosition();
+    const screenChanged = displayedScreenKey !== nextScreenKey;
+    const returnViewFocus = screenChanged && node.contains(document.activeElement);
+    clearPageLoading();
+    const canSlide = changed && displayedScreenKey && node.children.length &&
+      !motionPreference.matches && !pageSuspended && document.visibilityState !== 'hidden' && typeof node.animate === 'function';
+    const ghost = canSlide ? makePageGhost(node) : null;
+    scrollTrackingPaused = true;
+    displayedScreenKey = nextScreenKey;
+    displayedScopeKey = screenScopeKey();
+    pendingScreenKey = null;
     lastRenderedTab = state.tab;
     lastRenderedCabinet = cabinet;
     node.removeAttribute('aria-busy');
+    delete node.dataset.preview;
     node.dataset.screen = state.tab || '';
+    syncTelegramBack();
     const section = state.me && gen !== undefined && tabsConfig().find((item) => item.id === state.tab);
-    const hasOwnHeading = ['profile', 'person', 'academyManage', 'funding'].includes(state.tab);
-    node.innerHTML = (section && !hasOwnHeading
-      ? '<header class="screen-heading"><h1>' + esc(section.label) + '</h1></header>' : '') + managementGuide() + html;
+    const hasOwnHeading = ['profile', 'person', 'academyManage', 'reports'].includes(state.tab);
+    const sectionTitle = section?.label || (state.tab === 'funding' ? 'Финансирование' : '');
+    node.innerHTML = (sectionTitle && !hasOwnHeading
+      ? '<header class="screen-heading"><h1>' + esc(sectionTitle) + '</h1></header>' : '') + managementGuide() + html;
     associateFieldLabels(node);
     on('[data-section-go]', 'click', event => goSection(event.currentTarget.dataset.sectionGo), node);
     const managementBack = node.querySelector('#backToManagement');
-    if (managementBack) managementBack.onclick = () => switchCabinet('own');
-    if (!changed) return;
-    window.scrollTo(0, 0);
-    // Перезапуск анимации: без снятия класса и обращения к offsetWidth
-    // повторное добавление того же класса браузер не считает изменением.
+    if (managementBack) managementBack.onclick = returnFromRegion;
+    // WAAPI owns the surface transform, so CSS never runs a second animation.
     node.classList.remove('view--enter', 'view--from-right', 'view--from-left');
-    void node.offsetWidth;
-    node.classList.add('view--enter');
-    if (from) node.classList.add('view--from-' + from);
+    node.style.animation = 'none';
+    const startMotion = ghost ? beginPageTransition(node, ghost, from) : null;
+    restoreScreenPosition(nextScreenKey, gen, screenChanged, () => {
+      if (returnViewFocus && document.activeElement === document.body && !document.body.classList.contains('has-modal')) {
+        if (!node.hasAttribute('tabindex')) node.tabIndex = -1;
+        node.focus({preventScroll:true});
+      }
+      if (startMotion) startMotion();
+    });
   }
 
-  // Экран приезжает с той стороны, где стоит его вкладка: ушли вправо по
-  // панели — содержимое въезжает справа. Порядок берём из самой панели, а не
-  // из отдельного списка, — иначе он разошёлся бы с ней при первой же правке.
-  // Разделы вне панели («Новости», страница человека) направления не имеют:
-  // им остаётся простое проявление.
+  // Only a move into or out of a detail page has spatial direction.
   function tabDirection(before, after) {
     if (!before || before === after) return '';
-    const ids = tabsConfig().map((item) => item.id);
-    const a = ids.indexOf(before);
-    const b = ids.indexOf(after);
-    if (a === -1 || b === -1) return '';
-    return b > a ? 'right' : 'left';
+    const parents = {shop:'profile', funding:'finance', person:state.personBackTab || 'home'};
+    if (parents[after] === before) return 'right';
+    if (parents[before] === after) return 'left';
+    return '';
   }
   function on(selector, event, handler, root) {
     (root || document).querySelectorAll(selector).forEach((node) => {
+      if (node.closest('.page-ghost')) return;
       if (event !== 'click' || node.tagName !== 'BUTTON') {
         node.addEventListener(event, handler);
-        if (event === 'click' && node.matches('.row--clickable, .row--tap, tr[data-region]')) {
+        if (event === 'click' && node.matches('.row--clickable, .row--tap')) {
           if (!node.hasAttribute('tabindex')) node.tabIndex = 0;
           if (node.tagName !== 'TR' && !node.hasAttribute('role')) node.setAttribute('role', 'button');
           node.addEventListener('keydown', (action) => {
@@ -669,9 +1069,9 @@
   function submitOnce(button, label, handler) {
     if (!button) return;
     let busy = false;
-    const original = button.textContent;
     button.onclick = async () => {
       if (busy) return;
+      const original = button.textContent;
       busy = true;
       button.disabled = true;
       button.textContent = label;
@@ -694,6 +1094,10 @@
   // фотографии, и отпускать их надо в любом случае.
   let modalCleanups = [];
   let modalReturnFocus = null;
+  let modalRevision = 0;
+  function pendingUiCheckpoint() { return {generation:viewGen, revision:modalRevision}; }
+  function isUiCheckpointCurrent(checkpoint) { return checkpoint.generation === viewGen && checkpoint.revision === modalRevision; }
+  let modalBackgroundState = [];
   let pointerModalOpener = null;
   let pointerModalOpenerAt = 0;
   // Safari does not focus buttons on pointer clicks. Remember the actual
@@ -707,7 +1111,147 @@
     modalCleanups.push(handler);
   }
 
-  function modal(title, bodyHtml, onMount) {
+  // Only the frontmost layer owns Telegram Back. A photo can sit over a
+  // reader or a sheet; dismissing it must leave the underlying state intact.
+  const telegramBack = tg && tg.initData && (!tg.isVersionAtLeast || tg.isVersionAtLeast('6.1')) && tg.BackButton;
+  const backLayers = [];
+  // The host handles Back inside a Mini App. A regular tab gets a same-document
+  // entry while a detail or dialog is open, including a dialog above a detail.
+  const browserHistory = !tg?.initData && !vkMini;
+  const historyFlag = 'academistDetail';
+  const documentHistoryId = crypto.randomUUID?.() || String(Math.random());
+  function forgetOldEntry() {
+    if (!history.state?.[historyFlag] || history.state[historyFlag] === documentHistoryId) return;
+    const clean = {...history.state}; delete clean[historyFlag];
+    try { history.replaceState(clean, ''); } catch (_) {}
+  }
+  if (browserHistory) forgetOldEntry();
+  let consumingEntry = false;
+  let syncQueued = false;
+  function syncBrowserHistory() {
+    if (!browserHistory || syncQueued) return;
+    syncQueued = true;
+    queueMicrotask(() => {
+      syncQueued = false;
+      if (consumingEntry) return;
+      const needsBack = Boolean(currentBackAction());
+      const hasEntry = history.state?.[historyFlag] === documentHistoryId;
+      try {
+        if (needsBack && !hasEntry) history.pushState({...history.state, [historyFlag]:documentHistoryId}, '');
+        else if (!needsBack && hasEntry) {
+          consumingEntry = true;
+          history.back();
+        }
+      } catch (_) { consumingEntry = false; }
+    });
+  }
+  if (browserHistory) window.addEventListener('popstate', () => {
+    if (consumingEntry) { consumingEntry = false; syncBrowserHistory(); return; }
+    // A previous forward entry can outlive the detail that created it.
+    if (history.state?.[historyFlag]) { forgetOldEntry(); syncBrowserHistory(); return; }
+    const action = currentBackAction();
+    if (action) action();
+    syncBrowserHistory();
+  });
+
+  function currentBackAction() {
+    if (backLayers.length) return backLayers[backLayers.length - 1].back;
+    if (!state.me || displayedScreenKey !== screenKey()) return null;
+    if (state.tab === 'home' || state.tab === 'news') {
+      const search = view().querySelector('#feedSearchToggle[aria-expanded="true"]');
+      if (search) return () => search.click();
+    }
+    if (state.tab === 'profile' && state.profileEdit) return () => {
+      state.profileEdit = false;
+      startRender(renderProfile);
+    };
+    if (state.tab === 'person') return backFromPerson;
+    if (state.tab === 'shop' && state.cabinetMode === 'personal') return () => goSection('profile');
+    if (state.tab === 'funding' && state.cabinetMode === 'region') return () => goSection('finance');
+    if (state.tab === 'reports') return backFromReport;
+    if (state.cabinetMode === 'region' && state.tab === 'dashboard' && hasOwnCabinet()) return returnFromRegion;
+    return null;
+  }
+
+  function syncTelegramBack() {
+    syncBrowserHistory();
+    if (!telegramBack) return;
+    const visible = Boolean(currentBackAction());
+    if (visible !== telegramBack.isVisible) {
+      if (visible) telegramBack.show(); else telegramBack.hide();
+    }
+  }
+
+  function pushBackLayer(back) {
+    const layer = {back};
+    backLayers.push(layer);
+    syncTelegramBack();
+    return () => {
+      const index = backLayers.indexOf(layer);
+      if (index >= 0) backLayers.splice(index, 1);
+      syncTelegramBack();
+    };
+  }
+
+  if (telegramBack) telegramBack.onClick(() => {
+    const action = currentBackAction();
+    if (action) action();
+  });
+
+  function scaledDimmerColor(color, scale) {
+    const rgb = color.match(/^rgba?\(([^)]+)\)$/);
+    const channels = rgb && rgb[1].match(/[\d.]+/g);
+    if (!channels || channels.length < 3) return color;
+    const alpha = channels.length > 3 ? Number(channels[3]) : 1;
+    return 'rgba(' + channels.slice(0,3).join(',') + ',' + Math.max(0,Math.min(1,alpha * scale)) + ')';
+  }
+
+  // Keep the original form mounted while confirming a dismissal. In
+  // particular, a selected File cannot be reconstructed from its filename.
+  function protectDraft(dialog, cancel, hasDraft, title, onDiscard) {
+    const backdrop = dialog.closest('.modal-backdrop');
+    const heading = dialog.querySelector('.modal__title');
+    let resume = null;
+    function dismiss(next) {
+      if (backdrop.classList.contains('modal-backdrop--closing')) return;
+      if (resume) { resume(); return; }
+      if (!hasDraft()) { if (next) next(); else closeModal(); return; }
+      const previousTitle = heading.textContent, scroll = dialog.scrollTop;
+      const previousFocus = dialog.contains(document.activeElement) ? document.activeElement : dialog;
+      const fields = Array.from(dialog.children).filter(node => !node.hidden && !node.matches('.modal__header,.modal__grabber'));
+      fields.forEach(node => { node.hidden = true; });
+      heading.textContent = title;
+      const choices = document.createElement('div');
+      choices.className = 'btn-row draft-confirm-actions';
+      choices.innerHTML = '<button class="btn" type="button" data-draft-keep>Продолжить ввод</button>' +
+        '<button class="btn btn--danger" type="button" data-draft-discard>Закрыть без сохранения</button>';
+      dialog.appendChild(choices);
+      const keep = choices.querySelector('[data-draft-keep]');
+      resume = () => {
+        choices.remove();
+        fields.forEach(node => { node.hidden = false; });
+        heading.textContent = previousTitle;
+        resume = null;
+        dialog.scrollTop = scroll;
+        previousFocus.focus({preventScroll:true});
+      };
+      keep.onclick = resume;
+      const discard = choices.querySelector('[data-draft-discard]');
+      if (next) discard.textContent = 'Перейти без сохранения';
+      discard.onclick = () => {
+        if (onDiscard) onDiscard();
+        if (next) { resume(); next(); } else closeModal();
+      };
+      dialog.scrollTop = 0;
+      keep.focus({preventScroll:true});
+    }
+    backdrop.requestDismiss = () => dismiss();
+    cancel.onclick = backdrop.requestDismiss;
+    return dismiss;
+  }
+
+  function modal(title, bodyHtml, onMount, onDismiss) {
+    modalRevision++;
     closeModal(true);
     modalReturnFocus = document.activeElement;
     if ((!modalReturnFocus || modalReturnFocus === document.body) && pointerModalOpener &&
@@ -717,22 +1261,38 @@
     pointerModalOpener = null;
     const root = document.getElementById('modalRoot');
     root.innerHTML =
-      '<div class="modal-backdrop"><div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle" tabindex="-1">' +
+      '<div class="modal-backdrop"><div class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle" tabindex="-1">' +
+      '<div class="modal__grabber" aria-hidden="true"><span></span></div>' +
       '<div class="modal__header"><h2 class="modal__title" id="modalTitle">' + esc(title) + '</h2>' +
       '<button type="button" class="modal__close" id="modalCloseX" aria-label="Закрыть">×</button></div>' +
       bodyHtml +
       '</div></div>';
     const backdrop = root.querySelector('.modal-backdrop');
-    backdrop.addEventListener('click', (event) => { if (event.target === backdrop) closeModal(); });
-    document.getElementById('modalCloseX').onclick = () => closeModal();
+    backdrop.requestDismiss = onDismiss || (() => closeModal());
+    const dismiss = () => backdrop.requestDismiss();
+    backdrop.releaseBack = pushBackLayer(dismiss);
+    backdrop.addEventListener('click', (event) => { if (event.target === backdrop) dismiss(); });
+    document.getElementById('modalCloseX').onclick = dismiss;
     if (onMount) onMount(root);
     associateFieldLabels(root);
     document.body.classList.add('has-modal');
-    document.querySelectorAll('.topbar, #view, #tabs').forEach((node) => { node.inert = true; });
+    modalBackgroundState = Array.from(document.querySelectorAll('.topbar, #view, #tabs, .article-overlay'), node => [node, node.inert]);
+    modalBackgroundState.forEach(([node]) => { node.inert = true; });
     const dialog = root.querySelector('.modal');
+    backdrop.style.animation = 'none'; dialog.style.animation = 'none';
+    const dimmerColor = window.getComputedStyle(backdrop).backgroundColor;
+    // Keep the parent opaque as a compositing layer: parent opacity would
+    // prevent the sheet's glass from sampling the page behind it.
+    animateSurface(backdrop, [{backgroundColor:scaledDimmerColor(dimmerColor,0)}, {backgroundColor:dimmerColor}], {duration:180});
+    animateSurface(dialog, [
+      {transform:'translate3d(0,26px,0) scale(.985)', opacity:.78},
+      {transform:'translate3d(0,-.5px,0) scale(1)', opacity:1, offset:.84},
+      {transform:'translate3d(0,0,0) scale(1)', opacity:1},
+    ], {duration:340});
     dialog.focus({preventScroll: true});
+    wireSheetDrag(backdrop, dialog, dimmerColor);
     backdrop.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeModal(); }
+      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); dismiss(); }
       if (event.key !== 'Tab') return;
       const controls = Array.from(dialog.querySelectorAll('button, a[href], input, select, textarea, [tabindex]'))
         .filter((node) => !node.disabled && node.tabIndex >= 0 && node.getClientRects().length);
@@ -743,8 +1303,73 @@
     });
   }
 
+  function wireSheetDrag(backdrop, dialog, dimmerColor) {
+    if (window.innerWidth >= 768) return;
+    const handles = dialog.querySelectorAll('.modal__grabber, .modal__header');
+    let gestureRevision = 0;
+    handles.forEach(handle => {
+      handle.style.touchAction = 'pan-x';
+      if (handle.classList.contains('modal__grabber')) handle.style.touchAction = 'none';
+      let gesture = null;
+      handle.addEventListener('pointerdown', event => {
+        if (gesture || event.isPrimary === false || event.button !== 0 || event.target.closest('button, a, input, select, textarea') ||
+            event.clientX < 20 || event.clientX > window.innerWidth - 20) return;
+        gestureRevision++;
+        stopMotion(dialog); stopMotion(backdrop);
+        gesture = {id:event.pointerId, x:event.clientX, y:event.clientY, distance:0};
+        handle.setPointerCapture(event.pointerId);
+      });
+      handle.addEventListener('pointermove', event => {
+        if (!gesture || event.pointerId !== gesture.id) return;
+        const dx = event.clientX - gesture.x, dy = event.clientY - gesture.y;
+        if (Math.abs(dx) > Math.max(12, Math.abs(dy))) {
+          const id = gesture.id; gesture = null;
+          if (handle.hasPointerCapture(id)) handle.releasePointerCapture(id);
+          dialog.style.transform = ''; backdrop.style.backgroundColor = ''; return;
+        }
+        gesture.distance = Math.min(window.innerHeight * .8, Math.max(0, dy));
+        if (gesture.distance < 3) return;
+        event.preventDefault();
+        dialog.style.transform = 'translate3d(0,' + gesture.distance + 'px,0)';
+        backdrop.style.backgroundColor = scaledDimmerColor(dimmerColor, Math.max(.5, 1 - gesture.distance / window.innerHeight));
+      });
+      const release = event => {
+        if (!gesture || event.pointerId !== gesture.id) return;
+        const distance = gesture.distance, id = gesture.id;
+        gesture = null;
+        if (handle.hasPointerCapture(id)) handle.releasePointerCapture(id);
+        if (event.type === 'pointerup' && distance >= 90) {
+          backdrop.requestDismiss();
+          if (!backdrop.inert) { dialog.style.transform = ''; backdrop.style.backgroundColor = ''; }
+          return;
+        }
+        const revision = gestureRevision;
+        const reset = () => {
+          if (revision === gestureRevision && isCurrentDialog(dialog)) { dialog.style.transform = ''; backdrop.style.backgroundColor = ''; }
+        };
+        const draggedColor = window.getComputedStyle(backdrop).backgroundColor;
+        backdrop.style.backgroundColor = '';
+        animateSurface(backdrop, [{backgroundColor:draggedColor}, {backgroundColor:dimmerColor}], {duration:260});
+        const animation = animateSurface(dialog, [
+          {transform:'translate3d(0,' + distance + 'px,0)'},
+          {transform:'translate3d(0,-1px,0)', offset:.8},
+          {transform:'translate3d(0,0,0)'},
+        ], {duration:260});
+        if (animation) animation.finished.then(reset, reset); else reset();
+      };
+      handle.addEventListener('pointerup', release);
+      handle.addEventListener('pointercancel', release);
+      handle.addEventListener('lostpointercapture', release);
+    });
+  }
+
   // Cleanup is synchronous: pending requests and object URLs are released
   // immediately. Only the existing visual shell remains during its exit.
+  function isCurrentDialog(dialog) {
+    return Boolean(dialog && dialog.isConnected && document.getElementById('modal') === dialog &&
+      !dialog.closest('.modal-backdrop').classList.contains('modal-backdrop--closing'));
+  }
+
   function closeModal(immediate) {
     const root = document.getElementById('modalRoot');
     const backdrop = root.querySelector('.modal-backdrop');
@@ -752,31 +1377,54 @@
       if (immediate === true) backdrop.finishClose();
       return;
     }
+    // Closing is also a new intent: late pagination or lookup responses must
+    // not reopen a sheet the user has dismissed.
+    if (backdrop) modalRevision++;
     const pending = modalCleanups;
     modalCleanups = [];
     for (const handler of pending) handler();
     const returnFocus = modalReturnFocus;
+    const previousBackground = modalBackgroundState;
     modalReturnFocus = null;
+    modalBackgroundState = [];
     let finished = false;
     const finish = () => {
       if (finished) return;
       finished = true;
-      if (backdrop) backdrop.remove();
-      // A newly opened dialog owns the background lock and focus now.
-      if (root.querySelector('.modal-backdrop')) return;
-      document.body.classList.remove('has-modal');
-      document.querySelectorAll('.topbar, #view, #tabs').forEach((node) => { node.inert = false; });
-      if (returnFocus && returnFocus.isConnected) returnFocus.focus({preventScroll: true});
+      if (backdrop) { backdrop.remove(); backdrop.releaseBack(); }
     };
-    if (!backdrop || immediate === true || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    // Release interaction now; the closing shell is purely visual. Preserve
+    // an article overlay's pre-existing inert state instead of unlocking it.
+    const otherDialog = Array.from(root.querySelectorAll('.modal-backdrop')).some(node => node !== backdrop && !node.classList.contains('modal-backdrop--closing'));
+    if (!otherDialog) {
+      document.body.classList.remove('has-modal');
+      previousBackground.forEach(([node, inert]) => {
+        if (node.isConnected) node.inert = inert || Boolean(pendingViewInert && pendingViewInert.node === node);
+      });
+      if (returnFocus && returnFocus.isConnected) returnFocus.focus({preventScroll:true});
+    }
+    if (!backdrop || immediate === true || motionPreference.matches) {
+      if (backdrop) { stopMotion(backdrop); stopMotion(backdrop.querySelector('.modal')); }
       finish(); return;
     }
     backdrop.finishClose = finish;
     backdrop.inert = true;
+    backdrop.setAttribute('aria-hidden', 'true');
+    backdrop.style.pointerEvents = 'none';
     backdrop.classList.add('modal-backdrop--closing');
-    backdrop.querySelector('.modal').addEventListener('animationend', finish, {once: true});
-    // Hidden tabs and interrupted/reduced animations may not emit animationend.
-    setTimeout(finish, 240);
+    const dialog = backdrop.querySelector('.modal');
+    const transform = window.getComputedStyle(dialog).transform;
+    let y = 0;
+    try { y = new DOMMatrixReadOnly(transform).m42; } catch (error) { /* Older WebViews. */ }
+    const dimmerColor = window.getComputedStyle(backdrop).backgroundColor;
+    animateSurface(backdrop, [{backgroundColor:dimmerColor}, {backgroundColor:scaledDimmerColor(dimmerColor,0)}], {duration:160});
+    const animation = animateSurface(dialog, [
+      {transform, opacity:window.getComputedStyle(dialog).opacity},
+      {transform:'translate3d(0,' + (y + 24) + 'px,0) scale(.99)', opacity:0},
+    ], {duration:160});
+    if (animation) animation.finished.then(finish, finish); else finish();
+    // Backgrounded WebViews do not guarantee animation completion callbacks.
+    setTimeout(finish, 220);
   }
 
   // Строкой — как раньше, объектом — когда одной фразы мало: у снятия с
@@ -786,9 +1434,9 @@
     modal(o.title || 'Подтверждение',
       '<p>' + esc(o.body) + '</p>' +
       (o.note ? '<div class="row__sub">' + esc(o.note) + '</div>' : '') +
-      '<div class="btn-row">' +
-      '<button class="btn btn--danger" id="confirmYes">' + esc(o.confirmLabel || 'Да') + '</button>' +
-      '<button class="btn btn--ghost" id="confirmNo">Отмена</button></div>',
+      '<div class="btn-row' + (o.cancelLabel ? ' draft-confirm-actions' : '') + '">' +
+      '<button class="btn btn--danger" id="confirmYes">' + esc(o.confirmLabel || 'Подтвердить') + '</button>' +
+      '<button class="btn btn--ghost" id="confirmNo">' + esc(o.cancelLabel || 'Отмена') + '</button></div>',
       () => {
         document.getElementById('confirmYes').onclick = () => { closeModal(); onYes(); };
         document.getElementById('confirmNo').onclick = closeModal;
@@ -816,25 +1464,14 @@
 
   function tabsConfig() {
     if (state.cabinetMode === 'personal') {
-      // У участника (role=participant) управленческого кабинета вовсе нет,
-      // переключаться не на что.
-      // Пять мест в нижней панели — ровно столько, сколько разделов. Новости
-      // уехали с панели на «Главную» карточкой и в «Профиль» строкой: их
-      // листают изредка, а место в панели одно из пяти.
-      // Вся работа человека — в «Задачах»: и то, что поручили напрямую, и
-      // задачи мероприятий. Вкладка есть у каждого, потому что получить
-      // задачу может каждый; раздаёт их только руководитель, из кабинета
-      // управления.
-      // Панель при этом остаётся из пяти кнопок: «Академия» и «Магазин» уходят
-      // под «Ещё» — за ними ходят реже, чем за своими задачами, и лишние
-      // значки внизу мешают больше, чем лишнее нажатие.
+      // Five daily destinations stay visible for every personal account.
+      // Shopping and account settings are secondary actions in the profile.
       return [
-        { id: 'home', label: 'Главная', badge: (state.me.counters || {}).news },
-        { id: 'myEvents', label: 'Мероприятия', badge: (state.me.counters || {}).personal_events },
-        { id: 'character', label: 'Академия' },
+        { id: 'home', label: 'Новости', badge: (state.me.counters || {}).news },
         { id: 'tasks', label: 'Задачи', badge: (state.me && state.me.counters || {}).new_tasks },
+        { id: 'character', label: 'Академия' },
+        { id: 'myEvents', label: 'События', badge: (state.me.counters || {}).personal_events },
         { id: 'profile', label: 'Профиль' },
-        { id: 'shop', label: 'Магазин' },
       ];
     }
 
@@ -843,6 +1480,7 @@
     if (state.cabinetMode === 'own') {
       const items = [
         { id: 'analytics', label: 'Аналитика' },
+        { id: 'tasks', label: 'Задачи', badge: counters.management_tasks },
         { id: 'news', label: 'Новости', badge: counters.news },
         { id: 'regions', label: 'Регионы' },
       ];
@@ -855,9 +1493,9 @@
       }
       if (state.me.funding_enabled) items.push({ id: 'funding', label: 'Финансирование' });
       items.push({ id: 'reports', label: 'Отчёты' });
-      items.push({ id: 'bureau', label: 'Бюро' });
-      items.push({ id: 'tasks', label: 'Задачи', badge: counters.management_tasks });
+      items.push({ id: 'bureau', label: 'Состав бюро' });
       items.push({ id: 'character', label: 'Академия' });
+      if (state.me.ball && state.me.ball.can_manage) items.push({ id: 'ballManage', label: 'Участники бала' });
       return items;
     }
 
@@ -869,20 +1507,20 @@
     // финансы, ячейки, документы и отчёты — то, что открывают периодически.
     const items = [
       { id: 'dashboard', label: 'Сводка' },
-      { id: 'members', label: 'Состав', badge: counters.new_purchases },
-      { id: 'character', label: 'Академия' },
-      { id: 'events', label: 'Мероприятия', badge: ((counters.regions || {})[state.regionId] || {}).events },
+      { id: 'members', label: 'Состав', badge: ((counters.regions || {})[state.regionId] || {}).new_purchases },
+      { id: 'events', label: 'События', badge: ((counters.regions || {})[state.regionId] || {}).events },
     ];
     // У federal/coordinator/superuser задачи — в их собственном кабинете
     // (cabinetMode 'own'), не здесь, где они бы мешались с данными
     // просматриваемого региона. У leader/cell_leader отдельного «своего»
     // кабинета нет — задачи остаются прямо тут же, как и раньше.
     if (!hasOwnCabinet()) {
-      items.push({ id: 'tasks', label: 'Задачи', badge: counters.management_tasks });
+      items.splice(1, 0, { id: 'tasks', label: 'Задачи', badge: counters.management_tasks });
       if (state.me && state.me.role === 'leader') {
         items.push({ id: 'applications', label: 'Заявки', badge: counters.pending_applications });
       }
     }
+    items.push({ id: 'character', label: 'Академия' });
     items.push({ id: 'finance', label: 'Финансы' });
     // Руководитель ячейки работает через эти же вкладки — сервер сам сужает
     // их до его ячейки (см. utils/access.actor_cell). Отдельная вкладка нужна
@@ -903,6 +1541,7 @@
     if (!hasOwnCabinet()) {
       items.push({ id: 'news', label: 'Новости', badge: counters.news });
     }
+    if (state.me.ball && state.me.ball.can_manage) items.push({ id: 'ballManage', label: 'Участники бала' });
     return items;
   }
 
@@ -910,6 +1549,16 @@
   // 24×24 — так они одинаково читаются и перекрашиваются вместе с текстом
   // через currentColor, в отличие от эмодзи.
   const TAB_ICON_PATHS = {
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    upload: '<path d="M12 16V3m-5 5 5-5 5 5M4 15v6h16v-6"/>',
+    edit: '<path d="m16 3 5 5M4 20l4-1L20 7a2.1 2.1 0 0 0-3-3L5 16z"/>',
+    search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/>',
+    arrowLeft: '<path d="m10 5-7 7 7 7M3 12h18"/>',
+    chevron: '<path d="m9 5 7 7-7 7"/>',
+    book: '<path d="M3 4c4-1 6 0 9 2 3-2 5-3 9-2v15c-4-1-6 0-9 2-3-2-5-3-9-2zM12 6v15"/>',
+    filter: '<path d="M4 6h16M7 12h10M10 18h4"/>',
+    close: '<path d="m6 6 12 12M6 18 18 6"/>',
+    trash: '<path d="M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7"/>',
     home: '<path d="M3 10.5 12 3l9 7.5"/><path d="M5.5 9.5V20h13V9.5"/>',
     calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
     shield: '<path d="M12 3l7 3v6c0 4.4-3 7.8-7 9-4-1.2-7-4.6-7-9V6z"/>',
@@ -918,6 +1567,7 @@
     chart: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
     people: '<circle cx="9" cy="8" r="3"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><path d="M16 5.5a3 3 0 0 1 0 5.8"/><path d="M17.5 14.2c2 .8 3.5 2.7 3.5 5.3"/>',
     wallet: '<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18"/><circle cx="17" cy="14.5" r="1"/>',
+    transfer: '<path d="M3 8h16m-4-4 4 4-4 4M21 16H5m4-4-4 4 4 4"/>',
     checks: '<path d="M9 5h9M9 12h9M9 19h9"/><path d="M4 5.5l1.2 1.2L7.5 4"/><path d="M4 12.5l1.2 1.2L7.5 11"/><path d="M4 19.5l1.2 1.2L7.5 18"/>',
     building: '<path d="M4 20V9l8-5 8 5v11"/><path d="M9 20v-6h6v6"/>',
     doc: '<path d="M6 3h7l5 5v13H6z"/><path d="M13 3v5h5"/>',
@@ -930,7 +1580,8 @@
   };
 
   const TAB_ICONS = {
-    home: 'home',
+    ballManage: 'people',
+    home: 'news',
     dashboard: 'chart',
     members: 'people',
     events: 'calendar',
@@ -941,7 +1592,8 @@
     documents: 'doc',
     tasks: 'checks',
     reports: 'download',
-    funding: 'wallet',
+    funding: 'transfer',
+    people: 'people',
     analytics: 'chart',
     regions: 'globe',
     applications: 'inbox',
@@ -951,6 +1603,8 @@
     academyManage: 'shield',
     shop: 'bag',
     profile: 'person',
+    plus: 'plus', upload: 'upload', edit: 'edit', search: 'search', arrowLeft: 'arrowLeft', chevron: 'chevron',
+    book: 'book', download: 'download', filter: 'filter', close: 'close', trash: 'trash',
   };
 
   function tabIcon(id) {
@@ -963,12 +1617,23 @@
   // занимает «Ещё» — остальные уходят в шторку. Счётчик скрытого раздела не
   // теряется: на «Ещё» загорается точка.
   const NAV_SLOTS = 5;
+  function navigationCapacity() {
+    return innerWidth < 430 && parseFloat(getComputedStyle(document.documentElement).fontSize) >= 20 ? 3 : NAV_SLOTS;
+  }
 
   // Подложка активной вкладки переезжает, а не перескакивает. Живёт
   // отдельным элементом поверх сетки кнопок: сама сетка перерисовывается
   // целиком при каждой смене раздела, и полоска внутри неё анимироваться бы
   // не смогла — новый элемент начинает сразу на месте.
   function moveTabMarker(tabs) {
+    if (!tabs || !tabs.isConnected) return;
+    const capacity = navigationCapacity();
+    document.documentElement.classList.toggle('large-navigation', capacity === 3);
+    if (tabs.dataset.capacity && Number(tabs.dataset.capacity) !== capacity && state.me) {
+      renderTabs();
+      return;
+    }
+    document.documentElement.style.setProperty('--dock-height', tabs.getBoundingClientRect().height + 'px');
     let marker = tabs.querySelector('.tabs__marker');
     if (!marker) {
       marker = document.createElement('span');
@@ -976,13 +1641,29 @@
       tabs.appendChild(marker);
     }
     const active = tabs.querySelector('.tab--active');
-    if (!active) { marker.style.opacity = '0'; return; }
-    const width = Math.max(0, active.offsetWidth - 4);
+    if (!active || !tabs.getClientRects().length) { stopMotion(marker); marker.style.opacity = '0'; marker.dataset.target = ''; return; }
+    const width = Math.max(0, Math.round((active.getBoundingClientRect().width - 4) * 2) / 2);
+    const x = Math.round((active.offsetLeft + 2) * 2) / 2;
+    const y = Math.max(0, active.offsetTop - 5);
+    marker.style.height = Math.max(44, active.getBoundingClientRect().height) + 'px';
+    marker.style.bottom = 'auto';
+    const target = x + ':' + y + ':' + width;
+    if (marker.dataset.target === target && marker.style.opacity === '1') return;
+    const visible = marker.style.opacity === '1';
+    const previous = window.getComputedStyle(marker);
+    const previousTransform = previous.transform;
+    const previousWidth = previous.width;
+    stopMotion(marker);
+    marker.style.transition = 'none';
     marker.style.opacity = '1';
     marker.style.width = width + 'px';
-    marker.style.transform = 'translateX(' +
-      Math.round(active.offsetLeft + 2) + 'px)';
+    marker.style.transform = 'translate(' + x + 'px,' + y + 'px)';
+    marker.dataset.target = target;
     marker.setAttribute('aria-hidden', 'true');
+    if (visible) animateSurface(marker, [
+      {transform:previousTransform, width:previousWidth},
+      {transform:marker.style.transform, width:width + 'px'},
+    ], {duration:PAGE_DURATION, easing:'cubic-bezier(.32,.72,0,1)'});
   }
 
   // Resize and font loading can change Russian labels and the selected pill.
@@ -990,6 +1671,8 @@
     new ResizeObserver(() => moveTabMarker(document.getElementById('tabs')))
       .observe(document.getElementById('tabs'));
   }
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => moveTabMarker(document.getElementById('tabs')));
+  window.addEventListener('resize', () => moveTabMarker(document.getElementById('tabs')), {passive:true});
 
   function renderTabs() {
     const items = tabsConfig();
@@ -998,83 +1681,131 @@
     // так, будто человек нигде.
     let activeId = state.cabinetMode === 'personal' && state.tab === 'news' ? 'home' : state.tab;
     if (state.tab === 'funding' && state.cabinetMode === 'region') activeId = 'finance';
+    if (state.tab === 'shop' && state.cabinetMode === 'personal') activeId = 'profile';
     // Страница человека — не вкладка: подсвечиваем ту, с которой на неё ушли.
     if (state.tab === 'person') activeId = state.personBackTab || 'home';
     // Панель всегда из пяти кнопок: не помещается — последняя становится «Ещё».
-    const visible = items.length > NAV_SLOTS ? items.slice(0, NAV_SLOTS - 1) : items;
-    const hidden = items.length > NAV_SLOTS ? items.slice(NAV_SLOTS - 1) : [];
+    const capacity = navigationCapacity();
+    const visible = items.length > capacity ? items.slice(0, capacity - 1) : items;
+    const hidden = items.length > capacity ? items.slice(capacity - 1) : [];
 
     let html = visible.map((item) =>
       '<button type="button" class="tab' + (activeId === item.id ? ' tab--active' : '') + '" data-tab="' + item.id + '"' + (activeId === item.id ? ' aria-current="page"' : '') + '>' +
       tabIcon(item.id) +
       '<span class="tab__label">' + esc(item.label) + '</span>' +
-      (item.badge ? '<span class="tab__badge">' + item.badge + '</span>' : '') +
+      (item.badge ? '<span class="tab__badge" title="' + esc(String(item.badge)) + '">' + (Number(item.badge) > 99 ? '99+' : esc(String(item.badge))) + '</span>' : '') +
       '</button>').join('');
 
     if (hidden.length) {
-      const activeInside = hidden.some((item) => item.id === activeId);
+      const activeInside = hidden.find((item) => item.id === activeId);
       const badgeInside = hidden.some((item) => item.badge);
-      html += '<button type="button" class="tab' + (activeInside ? ' tab--active' : '') + '" id="tabMore" aria-haspopup="dialog">' +
-        tabIcon('more') + '<span class="tab__label">Ещё</span>' +
+      html += '<button type="button" class="tab' + (activeInside ? ' tab--active' : '') + '" id="tabMore" aria-haspopup="dialog"' +
+        (activeInside ? ' aria-current="page" aria-label="Разделы. Открыт раздел «' + esc(activeInside.label) + '»"' : '') + '>' +
+        tabIcon('more') + '<span class="tab__label">Разделы</span>' +
         (badgeInside ? '<span class="tab__dot"></span>' : '') + '</button>';
     }
 
     const tabs = document.getElementById('tabs');
+    const focusedControl = tabs.contains(document.activeElement) ? document.activeElement : null;
+    const focusedTab = focusedControl && focusedControl.dataset.tab;
+    const focusedMore = focusedControl && focusedControl.id === 'tabMore';
     // Кнопки меняем, полоску оставляем: если пересоздать и её, она будет
     // каждый раз появляться на новом месте, а не переезжать туда.
     Array.from(tabs.children).forEach((node) => {
       if (!node.classList.contains('tabs__marker')) node.remove();
     });
     tabs.insertAdjacentHTML('afterbegin', html);
+    tabs.dataset.capacity = capacity;
     moveTabMarker(tabs);
     on('[data-tab]', 'click', (event) => {
-      if (state.tab === event.currentTarget.dataset.tab) return;
-      state.tab = event.currentTarget.dataset.tab;
-      renderTabs();
-      renderTab();
+      goSection(event.currentTarget.dataset.tab, true);
     }, tabs);
-    if (hidden.length) document.getElementById('tabMore').onclick = () => moreSheet(items);
+    if (hidden.length) document.getElementById('tabMore').onclick = () => moreSheet(items, hidden);
+    // Counter updates and navigation recreate buttons. Keep keyboard focus on
+    // the same destination instead of dropping it back to the document body.
+    const replacement = focusedMore ? document.getElementById('tabMore') :
+      focusedTab ? tabs.querySelector('[data-tab="' + focusedTab + '"]') : null;
+    if (replacement) replacement.focus({preventScroll:true});
   }
 
   const sectionHelp = {
     dashboard: 'Состав, деньги и ближайшие события региона', analytics: 'Сравнить показатели доступных регионов',
     members: 'Найти участника, изменить сведения и статус', events: 'Создать мероприятие и отметить участников',
-    finance: 'Записать доходы и расходы региона', funding: 'Планы по месяцам, выдачи и остаток финансирования',
+    finance: 'Деньги, доходы и расходы региона', funding: 'Деньги, планы по месяцам, выдачи и остаток финансирования',
     reports: 'Скачать отчёт по региону, ячейкам или финансированию', cells: 'Руководители, состав и статус вузовских ячеек',
-    applications: 'Рассмотреть новые заявки на вступление', tasks: 'Поручения и проверка выполнения',
-    bureau: 'Состав бюро, должности и закреплённые регионы', regions: 'Открыть отделение и управлять назначениями',
+    applications: 'Заявка, одобрить вступление', tasks: 'Задача, поручить, выполнить, проверить результат',
+    bureau: 'назначить должность должности закрепить регион', regions: 'Открыть отделение и управлять назначениями',
+    ballManage: 'Пригласить на бал, отозвать приглашение, участники',
     character: 'Библиотека, вокабуляр и подготовка к менторству', documents: 'Загрузить и скачать документы региона',
     news: 'Лента, публикации и черновики', profile: 'Личные сведения и настройки', home: 'Новости и события',
     myEvents: 'Мероприятия, в которых можно участвовать', shop: 'Товары и заказы'
   };
-  function goSection(id) { state.tab = id; renderTabs(); renderTab(); }
-  function moreSheet(items) {
-    modal('Все разделы', '<div class="field"><label for="sectionSearch">Найти раздел или действие</label>' +
-      '<input id="sectionSearch" type="search" placeholder="Например, отчёт или участник" /></div>' +
-      '<div class="more-list">' + items.map(item =>
-        '<button class="more-list__item' + (item.id === state.tab ? ' more-list__item--active' : '') + '"' + (item.id === state.tab ? ' aria-current="page"' : '') + ' data-more="' + item.id + '">' + tabIcon(item.id) +
-        '<span class="more-list__label">' + esc(item.label) + '<small class="section-description">' + esc(sectionHelp[item.id] || '') + '</small></span>' +
+  function goSection(id, scrollOnReselect = false) {
+    requestNavigation(() => {
+      if (state.tab === id) {
+        if (scrollOnReselect && displayedScreenKey === screenKey() && window.scrollY > 0) {
+          window.scrollTo({top:0, behavior:motionPreference.matches ? 'instant' : 'smooth'});
+        }
+        return;
+      }
+      if (id === 'reports') rememberReportOrigin(state.tab);
+      state.tab = id; renderTabs(); renderTab();
+    });
+  }
+  function moreSheet(items, extraItems) {
+    const additional = new Set(extraItems.map(item => item.id));
+    const actions = [];
+    const has = id => items.some(item => item.id === id);
+    if (has('finance') && canEdit()) actions.push(
+      {id:'expense', label:'Записать расход', section:'finance', kind:'expense', control:'addTx', terms:'добавить внести оплатить расход расходы'},
+      {id:'income', label:'Записать доход', section:'finance', kind:'income', control:'addTx', terms:'добавить внести поступление деньги доходы'});
+    if (has('tasks') && state.cabinetMode !== 'personal') actions.push({id:'task', label:'Поставить задачу', section:'tasks', control:'addTask', terms:'назначить создать добавить поручение задачу'});
+    if (has('events') && canEdit()) actions.push({id:'event', label:'Создать мероприятие', section:'events', control:'addEvent', terms:'добавить запланировать встречу событие мероприятие'});
+    modal('Разделы', '<div class="field"><label for="sectionSearch">Найти раздел или действие</label>' +
+      '<input id="sectionSearch" type="search" placeholder="Отчёт, состав, задачи…" /></div>' +
+      '<div class="more-list">' + actions.map(action => '<button type="button" class="more-list__item" hidden data-action="' + action.id +
+        '" data-search="' + esc(action.label + ' ' + action.terms) + '">' + tabIcon('plus') + '<span class="more-list__label">' + esc(action.label) + '</span>' + tabIcon('chevron') + '</button>').join('') + items.map(item =>
+        '<button class="more-list__item' + (item.id === state.tab ? ' more-list__item--active' : '') + '"' + (item.id === state.tab ? ' aria-current="page"' : '') + (additional.has(item.id) ? '' : ' hidden') + ' data-more="' + item.id + '">' + tabIcon(item.id) +
+        '<span class="more-list__label" data-search="' + esc(item.label + ' ' + (sectionHelp[item.id] || '')) + '">' + esc(item.label) + (item.id === 'finance' ? '<small class="section-description">Доходы и расходы</small>' : item.id === 'funding' ? '<small class="section-description">План и выдачи</small>' : '') + '</span>' + tabIcon('chevron') +
         (item.badge ? '<span class="more-list__badge">' + item.badge + '</span>' : '') + '</button>').join('') +
-      '</div><p id="sectionSearchEmpty" hidden>Ничего не найдено. Попробуйте другое слово.</p>', () => {
+      '</div><p id="sectionSearchEmpty" hidden>Ничего не найдено. Попробуйте другое слово.</p>', (root) => {
         document.getElementById('sectionSearch').oninput = event => {
-          const q = event.target.value.trim().toLocaleLowerCase('ru'); let found = 0;
-          document.querySelectorAll('[data-more]').forEach(button => { button.hidden = !button.textContent.toLocaleLowerCase('ru').includes(q); if (!button.hidden) found++; });
+          const words = event.target.value.toLocaleLowerCase('ru').replace(/ё/g, 'е').match(/[а-яa-z0-9]+/g) || []; let found = 0;
+          root.querySelectorAll('[data-more],[data-action]').forEach(button => {
+            const source = button.matches('[data-action]') ? button : button.querySelector('[data-search]');
+            const text = source.dataset.search.toLocaleLowerCase('ru').replace(/ё/g, 'е');
+            const matches = words.every(word => text.includes(word) || word.length > 4 && text.includes(word.slice(0, -2)));
+            button.hidden = words.length ? !matches : !additional.has(button.dataset.more);
+            if (!button.hidden) found++;
+          });
           document.getElementById('sectionSearchEmpty').hidden = Boolean(found);
         };
-        on('[data-more]', 'click', event => { const id = event.currentTarget.dataset.more; closeModal(); goSection(id); });
+        on('[data-more]', 'click', event => { const id = event.currentTarget.dataset.more; closeModal(); goSection(id); }, root);
+        on('[data-action]', 'click', event => {
+          const action = actions.find(item => item.id === event.currentTarget.dataset.action);
+          if (!action) return;
+          closeModal(true);
+          pendingSectionAction = {...action, scope:screenScopeKey()};
+          requestNavigation(() => { state.tab = action.section; renderTabs(); renderTab(); });
+        }, root);
       });
   }
   function managementGuide() {
     if (!state.me || state.cabinetMode === 'personal') return '';
     const own = state.cabinetMode === 'own';
-    const name = own ? ownCabinetLabel() : ((state.me.regions || []).find(r => r.id === state.regionId) || {}).name;
     const home = own ? 'analytics' : 'dashboard';
     const isHome = state.tab === home;
-    const shortcuts = tabsConfig().filter(t => ['applications','reports',own ? 'regions' : 'members',own ? 'funding' : 'events'].includes(t.id));
-    return '<nav class="management-guide" aria-label="Кабинет и быстрые действия"><div class="management-guide__context"><span>' + esc(name || 'Кабинет региона') + '</span>' +
-      (!isHome ? '<button class="btn btn--small btn--ghost" data-section-go="' + home + '">К сводке</button>' : '') +
-      (!own && hasOwnCabinet() ? '<button class="btn btn--small btn--ghost" id="backToManagement">Все мои регионы</button>' : '') + '</div>' +
-      (isHome ? '<div class="management-shortcuts">' + shortcuts.map(t => '<button class="management-shortcut" data-section-go="' + t.id + '">' + tabIcon(t.id) + '<span>' + esc(t.label) + (t.badge ? ' · ' + t.badge : '') + '</span></button>').join('') + '</div>' : '') + '</nav>';
+    if (state.tab === 'reports') return '';
+    const shortcuts = isHome ? tabsConfig().filter(t => t.id === 'reports' || t.id === 'funding' || (t.id === 'applications' && t.badge > 0)) : [];
+    const parent = !own && state.tab === 'funding' ? 'finance' : home;
+    const parentLabel = parent === 'finance' ? 'К операциям' : own ? 'К аналитике' : 'К сводке';
+    const back = !isHome ? '<button class="btn btn--small btn--ghost guide-back" data-section-go="' + parent + '">' + tabIcon('arrowLeft') + parentLabel + '</button>' : '';
+    const regions = !own && hasOwnCabinet() ? '<button class="btn btn--small btn--ghost" id="backToManagement">' + tabIcon('arrowLeft') +
+      (regionOrigin?.user === state.me.id && regionOrigin.tab === 'analytics' ? 'К аналитике' : 'Все регионы') + '</button>' : '';
+    if (!back && !regions && !shortcuts.length) return '';
+    return '<nav class="management-guide" aria-label="Быстрые действия">' +
+      (back || regions ? '<div class="management-guide__context">' + back + regions + '</div>' : '') +
+      (shortcuts.length ? '<div class="management-shortcuts">' + shortcuts.map(t => '<button class="management-shortcut" data-section-go="' + t.id + '">' + tabIcon(t.id) + '<span>' + esc(t.label) + (t.badge ? ' · ' + t.badge : '') + '</span></button>').join('') + '</div>' : '') + '</nav>';
   }
 
   function ownCabinetLabel() {
@@ -1109,8 +1840,9 @@
         label: 'Личный кабинет',
         // На кнопке в шапке — коротко: рядом с именем человека места мало, а
         // какого рода кабинет, уже сказал значок.
-        short: 'Личный',
+        short: 'Личный кабинет',
         badge: (counters.new_tasks || 0) + (counters.personal_academy || 0) + (counters.personal_events || 0) + (counters.news || 0),
+        sharedNews: counters.news || 0,
         active: state.cabinetMode === 'personal',
       });
     }
@@ -1123,6 +1855,7 @@
         short: 'Управление',
         // У federal/coordinator/superuser «Задачи» живут именно здесь.
         badge: (counters.management_tasks || 0) + (counters.pending_applications || 0) + (counters.news || 0),
+        sharedNews: counters.news || 0,
         active: state.cabinetMode === 'own',
       });
     }
@@ -1140,7 +1873,7 @@
         short: cell ? cell.name : region.name,
         // У руководителя отделения своего «верхнего» кабинета нет, и задачи
         // лежат прямо здесь — значит и считать их надо здесь.
-        badge: (counters.new_purchases || 0) + (((counters.regions || {})[region.id] || {}).academy || 0) + (((counters.regions || {})[region.id] || {}).events || 0) + (hasOwnCabinet() ? 0 : counters.management_tasks || 0),
+        badge: (((counters.regions || {})[region.id] || {}).new_purchases || 0) + (((counters.regions || {})[region.id] || {}).academy || 0) + (((counters.regions || {})[region.id] || {}).events || 0) + (hasOwnCabinet() ? 0 : counters.management_tasks || 0),
         active: state.cabinetMode === 'region' && region.id === state.regionId,
       });
     });
@@ -1154,7 +1887,7 @@
       own: 'M12 3l2.4 5 5.6.8-4 3.9.9 5.5-4.9-2.6L7.1 18.2l.9-5.5-4-3.9L9.6 8z',
       region: 'M12 21s7-5.6 7-11a7 7 0 1 0-14 0c0 5.4 7 11 7 11zM12 12.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z',
     };
-    return '<svg class="cabinet__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
+    return '<svg class="cabinet__icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
       'stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="' +
       (paths[kind] || paths.region) + '"></path></svg>';
   }
@@ -1162,23 +1895,31 @@
   function renderCabinetSwitch() {
     const button = document.getElementById('cabinetSwitch');
     const items = cabinetItems();
-    // Один кабинет — переключать не на что, кнопке в шапке делать нечего.
-    if (items.length <= 1 && !(state.authOptions && (state.authOptions.vk || state.authOptions.vk_mini))) {
-      button.hidden = true;
-      return;
-    }
-    button.hidden = false;
-
     const current = items.find((item) => item.active) || items[0] || {kind:'personal',short:'Кабинет'};
+    button.hidden = items.length <= 1;
+    const context = document.getElementById('cabinetContext');
+    context.hidden = !button.hidden || state.cabinetMode === 'personal';
+    context.textContent = context.hidden ? '' : current.label;
+    const row = button.closest('.topbar__row');
+    row.hidden = button.hidden && context.hidden && !document.getElementById('browserLogout');
+    row.closest('.topbar').classList.toggle('topbar--empty', row.hidden && !state.me.impersonated_by);
+    if (button.hidden) return;
     // На кнопке — то, что ждёт в ДРУГИХ кабинетах: про текущий человек и так
     // всё видит по значкам на вкладках.
-    const elsewhere = items.reduce((sum, item) => sum + (item.active ? 0 : item.badge), 0);
+    const others = items.filter(item => !item.active);
+    const elsewhere = others.reduce((sum, item) => sum + item.badge - (item.sharedNews || 0), 0) +
+      Math.max(0, ...others.map(item => item.sharedNews || 0));
+    button.setAttribute('aria-haspopup', 'dialog');
+    button.setAttribute('aria-labelledby', elsewhere ? 'cabinetCurrentName cabinetAlertCount' : 'cabinetCurrentName');
+    button.setAttribute('aria-describedby', 'cabinetSwitchHelp');
 
     button.innerHTML =
       cabinetIcon(current.kind) +
-      '<span class="cabinet__label">' + esc(current.short || current.label) + '</span>' +
-      (elsewhere ? '<span class="cabinet__badge">' + elsewhere + '</span>' : '') +
-      '<svg class="cabinet__chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
+      '<span class="cabinet__label" id="cabinetCurrentName">' + esc(current.short || current.label) + '</span>' +
+      (elsewhere ? ' <span class="cabinet__badge" id="cabinetAlertCount" title="' + esc(String(elsewhere)) + '">' + (elsewhere > 99 ? '99+' : esc(String(elsewhere))) + '</span>' : '') +
+      '<span hidden id="cabinetSwitchHelp">Сменить кабинет. ' + esc(current.label || current.short) +
+      (elsewhere ? '. Новых уведомлений в других кабинетах — ' + esc(String(elsewhere)) : '') + '</span>' +
+      '<svg class="cabinet__chev" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
       'stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10l5 5 5-5"></path></svg>';
 
     button.onclick = cabinetSheet;
@@ -1346,35 +2087,46 @@
     if (button) button.onclick = () => startRender(renderMiniPair);
   }
 
-  function switchCabinet(value) {
+  let regionOrigin = null;
+  const regionQueries = new Map();
+  function returnFromRegion() {
+    const source = regionOrigin?.user === state.me.id ? regionOrigin.tab : 'regions';
+    switchCabinet('own', source, true);
+  }
+  function switchCabinet(value, ownTab = 'analytics', explicitTab = false) {
+    requestNavigation(() => {
+    cabinetSections.set(screenScopeKey(), state.tab);
+    const drilldown = explicitTab && value.startsWith('region:') && state.cabinetMode === 'own' && ['analytics','regions'].includes(state.tab);
+    regionOrigin = drilldown ? {user:state.me.id,tab:state.tab} : null;
     if (value === 'personal') {
       state.cabinetMode = 'personal';
       state.tab = 'home';
-      // Личный кабинет — подпись под именем сразу статус (корпорант/член
-      // Братства/выпускник), а не орг-роль, с самого первого экрана
-      // («Академия»), не только после «Личной информации» (см. renderProfile).
-      document.getElementById('userRole').textContent = '';
     } else if (value === 'own') {
       state.cabinetMode = 'own';
-      state.tab = 'analytics';
-      // В личном кабинете подпись под именем — статус; вернулись сюда — снова роль.
-      document.getElementById('userRole').textContent = state.me.role_label || '';
+      state.tab = ownTab;
     } else {
       state.cabinetMode = 'region';
       state.regionId = Number(value.split(':')[1]);
       state.tab = 'dashboard';
-      document.getElementById('userRole').textContent = state.me.role_label || '';
     }
+    const remembered = cabinetSections.get(screenScopeKey());
+    if (!drilldown && !explicitTab && remembered && tabsConfig().some(item => item.id === remembered) && !(value === 'own' && ownTab !== 'analytics')) state.tab = remembered;
     renderCabinetSwitch();
     renderTabs();
     renderTab();
+    });
   }
 
   function renderTab() {
+    if (pageTransition) finishPageTransition();
     if (state.tab === 'academyManage') state.tab = 'character';
+    if (pendingSectionAction && (pendingSectionAction.scope !== screenScopeKey() || pendingSectionAction.section !== state.tab)) {
+      pendingSectionAction = null;
+    }
     document.body.dataset.cabinetMode = state.cabinetMode || 'personal';
     document.body.dataset.screen = state.tab || 'home';
     const renderers = {
+      ballManage: renderBallManagement,
       dashboard: renderDashboard,
       members: renderMembers,
       finance: renderFinance,
@@ -1400,12 +2152,9 @@
     };
     const renderer = renderers[state.tab] || renderDashboard;
     startRender((gen) => {
-      // Loading must not consume the content's entrance animation. Reserve
-      // space so a fast response does not collapse the page into a tiny label.
-      view().setAttribute('aria-busy', 'true');
-      view().innerHTML = '<div class="screen-loading" role="status"><span class="screen-loading__spinner" aria-hidden="true"></span><span>Загрузка…</span></div>';
+      showPageLoading();
       return renderer(gen);
-    });
+    }, true);
   }
 
   function needRegion(gen) {
@@ -1424,44 +2173,37 @@
       '<div class="row"><div class="row__main"><div class="row__title">' + esc(row.label) + '</div></div>' +
       '<div class="row__side">' + row.count + '</div></div>').join('');
 
-    const events = data.upcoming_events.length
-      ? data.upcoming_events.map((event) =>
-        '<div class="row"><div class="row__main"><div class="row__title">' + esc(event.title) + '</div>' +
-        '<div class="row__sub">' + dateRu(event.date) + (event.time ? ', ' + event.time : '') + '</div></div>' +
-        '</div>').join('')
-      : '<div class="empty">Ближайших мероприятий нет</div>';
+    const events = data.upcoming_events.map(event =>
+      '<button type="button" class="row dashboard-event" data-upcoming="' + event.id + '">' +
+      '<span class="row__main"><span class="row__title">' + esc(event.title) + '</span>' +
+      '<span class="row__sub">' + dateRu(event.date) + (event.time ? ', ' + esc(event.time) : '') +
+      (event.location ? ' · ' + esc(event.location) : '') + '</span></span>' + tabIcon('chevron') + '</button>').join('');
 
     const birthdays = data.birthdays.length
       ? data.birthdays.map((person) =>
         '<div class="row"><div class="row__main"><div class="row__title">' + esc(person.full_name) + '</div>' +
         '<div class="row__sub">' + dateRu(person.date) + ' · ' + person.turns + ' лет</div></div></div>').join('')
-      : '<div class="empty">В ближайшие две недели дней рождения нет</div>';
+      : '';
 
     setView(
+      (events ? '<div class="card"><div class="card__title">Ближайшие события</div>' + events + '</div>' : '') +
       '<div class="grid">' +
-      '<div class="stat"><div class="stat__label">Баланс региона</div>' +
+      '<div class="stat"><div class="stat__label">' + (state.me.cell ? 'Баланс ячейки' : 'Баланс региона') + '</div>' +
       '<div class="stat__value">' + money(data.finance.balance) + '</div></div>' +
       '<div class="stat"><div class="stat__label">Состав</div>' +
       '<div class="stat__value">' + data.members.total + '</div></div>' +
-      '<div class="stat"><div class="stat__label">Доходы · ' + esc(data.finance.period_label) + '</div>' +
-      '<div class="stat__value stat__value--income">' + money(data.finance.period_income) + '</div></div>' +
-      '<div class="stat"><div class="stat__label">Расходы · ' + esc(data.finance.period_label) + '</div>' +
-      '<div class="stat__value stat__value--expense">' + money(data.finance.period_expense) + '</div></div>' +
+      '<div class="stat"><div class="stat__label">Доходы' + (data.finance.period_label ? ' · ' + esc(data.finance.period_label) : '') + '</div>' +
+      '<div class="stat__value' + (data.finance.period_income == null ? '' : ' stat__value--income') + '">' + money(data.finance.period_income) + '</div></div>' +
+      '<div class="stat"><div class="stat__label">Расходы' + (data.finance.period_label ? ' · ' + esc(data.finance.period_label) : '') + '</div>' +
+      '<div class="stat__value' + (data.finance.period_expense == null ? '' : ' stat__value--expense') + '">' + money(data.finance.period_expense) + '</div></div>' +
       '<div class="stat"><div class="stat__label">Новых в этом месяце</div>' +
       '<div class="stat__value stat__value--income">' + (data.members.new_this_month || 0) + '</div></div>' +
       '</div>' +
 
-      (data.counters.new_tasks
-        ? '<div class="card"><div class="card__title">Требует внимания</div>' +
-          '<div class="row"><div class="row__main">Новых задач</div><div class="row__side">' + data.counters.new_tasks + '</div></div>' +
-          '</div>'
-        : '') +
-
       '<div class="card"><div class="card__title">Состав по статусам</div>' + statuses + '</div>' +
-      '<div class="card"><div class="card__title">Ближайшие мероприятия</div>' + events + '</div>' +
-      '<div class="card"><div class="card__title">Дни рождения</div>' + birthdays + '</div>'
+      (birthdays ? '<div class="card"><div class="card__title">Дни рождения</div>' + birthdays + '</div>' : '')
     , gen);
-
+    if (gen === viewGen) on('[data-upcoming]', 'click', e => eventCard(Number(e.currentTarget.dataset.upcoming)).catch(fail), view());
   }
 
   // --- Каталог вузов --------------------------------------------------------
@@ -1542,16 +2284,29 @@
 
   async function renderMembers(gen) {
     if (needRegion(gen)) return;
+    const scope = [state.me.id, state.cabinetMode, state.regionId].join(':');
+    const filter = state.membersFilters[scope] || (state.membersFilters[scope] = {q:'', status:''});
+    const previousSearch = view().querySelector('#memberSearch[data-scope="' + scope + '"]');
+    const requestedQuery = filter.q;
     const params = new URLSearchParams({ region_id: state.regionId });
-    if (state.membersFilter.q) params.set('q', state.membersFilter.q);
-    if (state.membersFilter.status) params.set('status', state.membersFilter.status);
+    if (filter.q) params.set('q', filter.q);
+    if (filter.status) params.set('status', filter.status);
     const data = await api('/members?' + params.toString());
+    if (gen !== viewGen) throw STALE_RENDER;
+    const searchValue = previousSearch && previousSearch.isConnected ? previousSearch.value : requestedQuery;
+    const restoreSearchFocus = previousSearch && document.activeElement === previousSearch;
+    const activeControl = previousSearch && view().contains(document.activeElement) ? document.activeElement : null;
+    const focusedMember = activeControl?.dataset.member;
+    const restoreAddFocus = activeControl?.id === 'addMember';
+    const selection = restoreSearchFocus
+      ? [previousSearch.selectionStart, previousSearch.selectionEnd, previousSearch.selectionDirection] : null;
+    clearTimeout(state.membersSearchTimer);
 
     const chips = '<div class="chips">' +
-      '<button class="chip' + (state.membersFilter.status === '' ? ' chip--active' : '') + '" data-status="">Все · ' + data.total + '</button>' +
+      '<button class="chip' + (filter.status === '' ? ' chip--active' : '') + '" aria-pressed="' + !filter.status + '" data-status="">Все · ' + data.total + '</button>' +
       data.counts.map((row) =>
-        '<button class="chip' + (state.membersFilter.status === row.status ? ' chip--active' : '') +
-        '" data-status="' + row.status + '">' + esc(row.label) + ' · ' + row.count + '</button>').join('') +
+        '<button class="chip' + (filter.status === row.status ? ' chip--active' : '') +
+        '" aria-pressed="' + (filter.status === row.status) + '" data-status="' + esc(row.status) + '">' + esc(row.label) + ' · ' + row.count + '</button>').join('') +
       '</div>';
 
     const rows = data.items.length ? data.items.map((member) =>
@@ -1563,31 +2318,61 @@
       (member.birth_date ? ' · ' + dateRu(member.birth_date) : '') + '</div>' +
       (memberEducationLine(member) ? '<div class="row__sub">' + memberEducationLine(member) + '</div>' : '') +
       '</div>' +
-      '</div>').join('') : '<div class="empty">Никого не найдено</div>';
+      '</div>').join('') : (requestedQuery || filter.status
+        ? '<div class="empty" role="status">Никого не найдено</div><button type="button" class="btn btn--ghost btn--block" id="membersReset">Показать весь состав</button>'
+        : '<div class="empty">В составе пока нет участников</div>');
 
     setView(
-      '<div class="field"><input id="memberSearch" placeholder="Поиск по ФИО" value="' + esc(state.membersFilter.q) + '" /></div>' +
+      '<div class="field"><input id="memberSearch" data-scope="' + esc(scope) + '" type="search" aria-label="Поиск по ФИО" placeholder="Поиск по ФИО" value="' + esc(searchValue) + '" /></div>' +
+      (data.new_purchases ? '<button type="button" class="btn btn--ghost btn--block" id="membersNewPurchases">Новые покупки · ' + data.new_purchases + '</button>' : '') +
       (canEdit() ? '<button class="btn btn--block" id="addMember">Добавить участника</button>' : '') +
       chips +
       '<div class="card">' + rows + '</div>'
     , gen);
 
     if (canEdit()) document.getElementById('addMember').onclick = () => memberForm(null).catch(fail);
+    const purchases = document.getElementById('membersNewPurchases');
+    if (purchases) purchases.onclick = () => newMemberPurchases().catch(fail);
 
     const search = document.getElementById('memberSearch');
-    let timer = null;
-    search.addEventListener('input', () => {
-      clearTimeout(timer);
-      timer = setTimeout(() => { state.membersFilter.q = search.value.trim(); startRender(renderMembers); }, 350);
-    });
-    on('.chip', 'click', (event) => {
-      state.membersFilter.status = event.currentTarget.dataset.status;
+    const queueSearch = () => {
+      clearTimeout(state.membersSearchTimer);
+      state.membersSearchTimer = setTimeout(() => {
+        if (!search.isConnected || gen !== viewGen || state.tab !== 'members' || search.closest('.page-ghost')) return;
+        filter.q = search.value.trim();
+        startRender(renderMembers);
+      }, 350);
+    };
+    search.addEventListener('input', queueSearch);
+    if (restoreSearchFocus) {
+      search.focus({preventScroll:true});
+      search.setSelectionRange(selection[0], selection[1], selection[2] || 'none');
+    }
+    // Characters typed while an earlier request was pending belong to the
+    // current input, not to the older result. Search them without losing text.
+    if (search.value.trim() !== requestedQuery) queueSearch();
+    on('[data-status]', 'click', (event) => {
+      clearTimeout(state.membersSearchTimer);
+      filter.q = search.value.trim();
+      filter.status = event.currentTarget.dataset.status;
       startRender(renderMembers);
-    });
+    }, view());
+    const reset = view().querySelector('#membersReset');
+    if (reset) reset.onclick = () => {
+      clearTimeout(state.membersSearchTimer);
+      filter.q = search.value = '';
+      filter.status = '';
+      startRender(renderMembers);
+    };
     on('[data-member]', 'click', (event) => {
       const member = data.items.find((m) => m.id === Number(event.currentTarget.dataset.member));
       if (member) memberForm(member).catch(fail);
     });
+    if (focusedMember) {
+      const target = view().querySelector('[data-member="' + focusedMember + '"]') ||
+        view().querySelector('[data-member], #membersReset');
+      target?.focus({preventScroll:true});
+    } else if (restoreAddFocus) document.getElementById('addMember')?.focus({preventScroll:true});
   }
 
   function memberEducationLine(member) {
@@ -1604,10 +2389,12 @@
   }
 
   async function memberForm(member) {
+    const checkpoint = pendingUiCheckpoint();
     const statuses = state.me.dictionaries.member_statuses;
     const editable = canEdit();
     const cellData = await api('/register/cells?region_id=' + state.regionId);
-    modal(member ? 'Карточка человека' : 'Новый человек',
+    if (!isUiCheckpointCurrent(checkpoint)) return;
+    modal(member ? member.full_name : 'Новый человек',
       '<div class="field"><label>ФИО</label><input id="mName" value="' + esc(member ? member.full_name : '') + '" ' + (editable ? '' : 'disabled') + ' /></div>' +
       '<div class="field"><label>Статус</label><select id="mStatus" ' + (editable ? '' : 'disabled') + '>' +
       statuses.map((s) => '<option value="' + s.value + '"' + (member && member.status === s.value ? ' selected' : '') + '>' + esc(s.label) + '</option>').join('') +
@@ -1673,24 +2460,26 @@
         updateMilestoneFields();
 
         document.getElementById('mClose').onclick = closeModal;
+        let leaveCard = action => Promise.resolve().then(() => action()).catch(fail);
         const prepButton = document.getElementById('mPreparation');
-        if (prepButton) prepButton.onclick = () => prepInvite(member.id).catch(fail);
+        if (prepButton) prepButton.onclick = () => leaveCard(() => prepInvite(member.id));
         if (member) {
           const taskButton = document.getElementById('mTask');
           api('/tasks/assignees?personal=false').then((people) => {
             const person = people.items.find((p) => p.member_id === member.id);
             if (person && taskButton && taskButton.isConnected && state.cabinetMode !== 'personal') {
               taskButton.hidden = false;
-              taskButton.onclick = () => taskForm(person.id).catch(fail);
+              taskButton.onclick = () => leaveCard(signal => taskForm(person.id, signal));
             }
           }).catch(() => {});
         }
-        if (member) document.getElementById('mPurchases').onclick = () => memberPurchasesModal(member, editable);
+        if (member) document.getElementById('mPurchases').onclick = () => leaveCard(signal => memberPurchasesModal(member, editable, signal));
         if (!editable) return;
 
         statusSelect.addEventListener('change', updateMilestoneFields);
 
-        let selectedUniversityId = member ? member.university_id : null;
+        const initialUniversityId = member?.university_id ?? null;
+        let selectedUniversityId = initialUniversityId;
         const uniInput = document.getElementById('mUniversityInput');
         const uniSuggestions = document.getElementById('mUniversitySuggestions');
         let uniTimer;
@@ -1722,7 +2511,60 @@
           if (graduated) document.getElementById('mEducationLevel').value = '';
         });
 
-        document.getElementById('mSave').onclick = async () => {
+        const saveMember = document.getElementById('mSave');
+        const memberDialog = saveMember.closest('.modal');
+        const originalFields = Array.from(memberDialog.querySelectorAll('input, select'), field => [field, field.value]);
+        const hasChanges = () => selectedUniversityId !== initialUniversityId ||
+          originalFields.some(([field, value]) => field.value !== value);
+        const dismissMember = protectDraft(memberDialog, document.getElementById('mClose'), hasChanges, 'Закрыть карточку без сохранения?');
+        const closeCard = memberDialog.querySelector('#mClose');
+        let pendingMove = null;
+        leaveCard = action => {
+          if (pendingMove) {
+            if (!action) pendingMove.abort();
+            return;
+          }
+          if (saveMember.disabled) { toast('Сохраняем карточку…'); return; }
+          dismissMember(action && (() => openFromCard(action)));
+        };
+        const backdrop = memberDialog.closest('.modal-backdrop');
+        backdrop.requestDismiss = () => leaveCard();
+        closeCard.onclick = backdrop.requestDismiss;
+        const editableFields = memberDialog.querySelectorAll('.field :is(input,select):enabled');
+        function saving(busy) {
+          if (busy) memberDialog.querySelector('.action-error')?.remove();
+          saveMember.disabled = busy;
+          saveMember.textContent = busy ? 'Сохраняем…' : 'Сохранить';
+          memberDialog.setAttribute('aria-busy', String(busy));
+          uniSuggestions.inert = busy;
+          editableFields.forEach(field => { field.disabled = busy; });
+        }
+        async function openFromCard(action) {
+          const move = new AbortController();
+          pendingMove = move;
+          const actions = memberDialog.querySelectorAll('.btn-row button:enabled:not(#mClose)');
+          const opener = memberDialog.contains(document.activeElement) ? document.activeElement : null;
+          saving(true);
+          actions.forEach(button => { button.disabled = true; });
+          saveMember.textContent = 'Открываем…';
+          closeCard.textContent = 'Отменить переход';
+          closeCard.focus({preventScroll:true});
+          try { await action(move.signal); }
+          catch (error) {
+            if (!move.signal.aborted && isCurrentDialog(memberDialog)) fail(error, saveMember);
+          } finally {
+            pendingMove = null;
+            if (isCurrentDialog(memberDialog)) {
+              actions.forEach(button => { button.disabled = false; });
+              saving(false);
+              closeCard.textContent = 'Закрыть';
+              opener?.focus({preventScroll:true});
+            }
+          }
+        }
+        saveMember.onclick = async () => {
+          if (saveMember.disabled) return;
+          if (member && !hasChanges()) { closeModal(); return; }
           const status = document.getElementById('mStatus').value;
 
           const dateInputs = [
@@ -1733,7 +2575,7 @@
           ];
           for (const [id, label] of dateInputs) {
             const raw = document.getElementById(id).value.trim();
-            if (raw && !ruDateToIso(raw)) { toast('Проверьте дату «' + label + '» — формат ДД.ММ.ГГГГ'); return; }
+            if (raw && !ruDateToIso(raw)) { fieldError(id, 'Проверьте дату «' + label + '» — формат ДД.ММ.ГГГГ'); return; }
           }
           const birthDate = ruDateToIso(document.getElementById('mBirth').value);
           const activistJoinedAt = ruDateToIso(document.getElementById('mActivistJoined').value);
@@ -1741,27 +2583,29 @@
           const alumniGraduatedAt = ruDateToIso(document.getElementById('mAlumniGraduated').value);
           // Веха обязательна для статуса, который ей соответствует — руководитель
           // присваивает статус члена/выпускника осознанно, вместе с датой события.
-          if (status === 'member' && !memberInductedAt) { toast('Укажите дату посвящения в Братство'); return; }
-          if (status === 'alumni' && !alumniGraduatedAt) { toast('Укажите дату выпуска из студенческого Братства'); return; }
+          if (status === 'member' && !memberInductedAt) { fieldError('mMemberInducted', 'Укажите дату посвящения в Братство'); return; }
+          if (status === 'alumni' && !alumniGraduatedAt) { fieldError('mAlumniGraduated', 'Укажите дату выпуска из студенческого Братства'); return; }
 
           const courseRaw = document.getElementById('mCourse').value;
           const graduatedUniversity = courseRaw === 'graduated';
           const workplace = document.getElementById('mWorkplace').value.trim() || null;
-          if (graduatedUniversity && !workplace) { toast('Укажите место работы'); return; }
+          if (graduatedUniversity && !workplace) { fieldError('mWorkplace', 'Укажите место работы'); return; }
 
           const uniName = uniInput.value.trim();
           const uniProblem = universityNameProblem(uniName);
-          if (uniProblem) { toast(uniProblem); return; }
+          if (uniProblem) { fieldError('mUniversityInput', uniProblem); return; }
           let universityId = selectedUniversityId;
           if (!uniName) {
             universityId = null;
           } else if (!universityId) {
+            saving(true);
             try {
               const created = await api('/universities', {
                 method: 'POST', body: { name: uniName, region_id: state.regionId },
               });
               universityId = created.id;
-            } catch (error) { fail(error); return; }
+            } catch (error) { saving(false); fail(error, saveMember); return; }
+            if (!isCurrentDialog(memberDialog)) return;
           }
           const payload = {
             full_name: document.getElementById('mName').value.trim(),
@@ -1781,24 +2625,42 @@
             education_level: graduatedUniversity ? null : (document.getElementById('mEducationLevel').value || null),
             workplace: workplace,
           };
+          if (member) {
+            // Compare the rendered controls, so phone masks and formatted dates
+            // do not turn an untouched field into an edit.
+            const changed = new Set(originalFields.filter(([field,value]) => field.value !== value).map(([field]) => field.id));
+            const controls = {
+              full_name:'mName', status:'mStatus', phone:'mPhone', telegram_username:'mTelegram', birth_date:'mBirth',
+              activist_joined_at:'mActivistJoined', member_inducted_at:'mMemberInducted', alumni_graduated_at:'mAlumniGraduated',
+              comment:'mComment', university_id:'mUniversityInput', cell_id:'mCell', faculty:'mFaculty', course:'mCourse',
+              graduated_university:'mCourse', education_level:'mEducationLevel', workplace:'mWorkplace',
+            };
+            if (universityId !== initialUniversityId) changed.add('mUniversityInput');
+            for (const [key,control] of Object.entries(controls)) {
+              if (!changed.has(control)) delete payload[key];
+            }
+          }
           try {
+            saving(true);
             if (member) await api('/members/' + member.id, { method: 'PATCH', body: payload });
             else await api('/members', { method: 'POST', body: Object.assign({ region_id: state.regionId }, payload) });
+            if (!isCurrentDialog(memberDialog)) return;
             closeModal();
             toast('Сохранено');
             startRender(renderMembers);
-          } catch (error) { fail(error); }
+          } catch (error) { fail(error, saveMember); }
+          finally { saving(false); }
         };
         if (member) {
-          document.getElementById('mDelete').onclick = () => confirmAction(
-            'Исключить безвозвратно? Человек и его личный кабинет (если есть) будут удалены полностью — это необратимо.',
+          document.getElementById('mDelete').onclick = () => leaveCard(() => confirmAction(
+            {title:'Исключить участника?', body:member.full_name, note:'Его карточка и личный кабинет будут удалены без возможности восстановления.', confirmLabel:'Исключить участника'},
             async () => {
               try {
                 await api('/members/' + member.id, { method: 'DELETE' });
                 closeModal();
                 startRender(renderMembers);
               } catch (error) { fail(error); }
-            });
+            }));
         }
       });
   }
@@ -2007,8 +2869,35 @@
     });
   }
 
-  async function memberPurchasesModal(member, editable) {
-    const data = await api('/members/' + member.id + '/shop-purchases');
+  async function newMemberPurchases() {
+    const checkpoint = pendingUiCheckpoint();
+    const data = await api('/members?region_id=' + state.regionId + '&new_purchases=true');
+    if (!isUiCheckpointCurrent(checkpoint)) return;
+    const returnToMembers = () => { closeModal(); startRender(renderMembers); };
+    if (!data.items.length) { returnToMembers(); return; }
+    modal('Новые покупки · ' + data.new_purchases,
+      '<div class="card card--rows">' + data.items.map(member =>
+        '<button type="button" class="row row--clickable" data-purchases-member="' + member.id + '"><span class="row__main">' +
+        esc(member.full_name) + '</span>' + tabIcon('chevron') + '</button>').join('') + '</div>',
+      root => on('[data-purchases-member]', 'click', e => {
+        const member = data.items.find(item => item.id === Number(e.currentTarget.dataset.purchasesMember));
+        memberPurchasesModal(member, canEdit()).catch(fail);
+      }, root), returnToMembers);
+  }
+
+  async function memberPurchasesModal(member, editable, signal) {
+    const checkpoint = pendingUiCheckpoint();
+    const data = await api('/members/' + member.id + '/shop-purchases?preview=true', {signal});
+    if (signal?.aborted || !isUiCheckpointCurrent(checkpoint)) return;
+    let receipt = Promise.resolve();
+    const dismiss = () => {
+      closeModal();
+      const current = pendingUiCheckpoint();
+      receipt.then(() => {
+        if (isUiCheckpointCurrent(current) && state.tab === 'members') startRender(renderMembers);
+      });
+    };
+    editable = editable && !state.me.impersonated_by;
     const rows = data.items.map((p) =>
       '<div class="row"><div class="row__main"><div class="row__title">' + esc(p.label) + '</div>' +
       '<div class="row__sub">' + p.price_stars + ' ⭐' + (p.kind === 'physical' ? ' · материальная награда' : '') + '</div></div>' +
@@ -2022,20 +2911,33 @@
 
     modal('Покупки — ' + member.full_name,
       '<div class="card">' + (rows || '<div class="empty">Пока ничего не куплено</div>') + '</div>' +
-      '<div class="btn-row"><button class="btn btn--ghost" id="mpClose">Закрыть</button></div>',
+      '<div class="btn-row"><button class="btn btn--ghost" id="mpClose">К составу</button></div>',
       () => {
-        document.getElementById('mpClose').onclick = closeModal;
+        const originDialog = document.getElementById('modal');
+        document.getElementById('mpClose').onclick = dismiss;
         on('[data-fulfill-purchase]', 'click', async (event) => {
+          const actionCheckpoint = pendingUiCheckpoint();
           const purchaseId = Number(event.currentTarget.dataset.fulfillPurchase);
           try {
             await api('/members/' + member.id + '/shop-purchases/' + purchaseId + '/fulfill', { method: 'POST' });
+            if (!isCurrentDialog(originDialog) || !isUiCheckpointCurrent(actionCheckpoint)) return;
             memberPurchasesModal(member, editable).catch(fail);
           } catch (error) { fail(error); }
         });
-      });
+      }, dismiss);
+    if (member.has_unseen_purchases && data.items.length && !state.me.impersonated_by) {
+      receipt = api('/members/' + member.id + '/shop-purchases/seen', {
+        method:'POST', body:{ids:data.items.map(item => item.id)},
+      }).then(refreshMe).catch(fail);
+    }
   }
 
   // --- Финансы --------------------------------------------------------------
+
+  function ensureWorkspace(name, ready) {
+    if (ready()) return Promise.resolve();
+    return window.CabinetModules ? window.CabinetModules.ensure(name) : Promise.reject(new Error('Workspace unavailable'));
+  }
 
   function periodControls(period, prefix) {
     const kinds = [['month', 'Месяц'], ['semester', 'Семестр'], ['year', 'Год'], ['all', 'Всё время']];
@@ -2061,97 +2963,144 @@
   }
 
   async function renderFunding(gen) {
-    if (!window.CabinetFunding) throw new Error('Обновите кабинет для загрузки финансирования');
+    try { await ensureWorkspace('funding', () => Boolean(window.CabinetFunding)); }
+    catch (error) {
+      if (gen !== viewGen) return;
+      setView('<div class="screen-heading"><h1>Финансирование</h1></div><section class="card" role="status">' +
+        '<p>Не удалось открыть планы и выдачи. Проверьте соединение и повторите попытку.</p>' +
+        '<button class="btn" id="fundingModuleRetry" type="button">Повторить</button></section>', gen);
+      document.getElementById('fundingModuleRetry').onclick = () => startRender(renderFunding);
+      return;
+    }
+    if (gen !== viewGen) return;
     return window.CabinetFunding.render({api, state, gen, setView, esc, money, modal, closeModal,
       submitOnce, on, fail, toast, dateRu, todayIsoLocal, wireDownloadLink,
-      regionId: state.regionId, refresh: () => { if (state.tab === 'funding') startRender(renderFunding); }});
+      isCurrentDialog, pendingUiCheckpoint, isUiCheckpointCurrent,
+      openReport: (month, region) => openContextReport({kind:'funding', month, region}),
+      isCurrentView: () => gen === viewGen,
+      refreshAffected: (month, region) => {
+        const selected = state.cabinetMode === 'own' ? state.fundingFilter || 'all' : String(state.regionId);
+        if (state.tab === 'funding' && state.fundingMonth === month && (selected === 'all' || selected === String(region))) {
+          state.fundingSkip = 0;
+          startRender(renderFunding);
+        }
+      },
+      refreshFromControl: control => { if (control && control.isConnected && state.tab === 'funding') startRender(renderFunding); },
+      regionId: state.regionId, refresh: () => { if (gen === viewGen && state.tab === 'funding') startRender(renderFunding); }});
   }
 
   async function renderFinance(gen) {
     if (needRegion(gen)) return;
-    const period = state.financePeriod;
-    const query = 'region_id=' + state.regionId + '&period=' + period.kind + '&offset=' + period.offset;
-    const [overview, transactions] = await Promise.all([
-      api('/finance/overview?' + query),
-      api('/finance/transactions?' + query + '&limit=60'),
-    ]);
-
-    let fundingCard = '';
-    if (state.me.funding_enabled && !state.me.cell) {
-      const month = period.kind === 'month' ? overview.period.start.slice(0, 7) : '';
-      let row = null;
-      if (month) {
-        const allocation = await api('/funding?month=' + month + '&region_id=' + state.regionId);
-        row = allocation.items[0] || null;
-      }
-      fundingCard = '<section class="card funding-region-summary"><div class="card__title">Финансирование' + (month ? ' · ' + esc(month) : '') + '</div>' +
-        (row && window.CabinetFunding ? window.CabinetFunding.summary(row, {esc, money}) : '<p class="row__sub">Месячные планы и выдачи от координатора.</p>') +
-        '<p class="row__sub">Выдачи учитываются отдельно от доходов и расходов региона.</p><button class="btn btn--ghost" id="openRegionFunding">Открыть финансирование</button></section>';
+    const regionId = state.regionId, period = {...state.financePeriod};
+    const query = 'region_id=' + regionId + '&period=' + period.kind + '&offset=' + period.offset;
+    const editable = canEdit(), withFunding = state.me.funding_enabled && !state.me.cell;
+    const current = () => gen === viewGen && state.tab === 'finance';
+    setView('<div class="btn-row finance-actions">' + (editable ? '<button class="btn" id="addTx">' + tabIcon('plus') + 'Записать операцию</button>' +
+        (!state.me.cell ? '<button class="btn btn--ghost" id="manageCats">Категории</button>' : '') : '') +
+      '<button class="btn btn--ghost" id="exportCsv">' + tabIcon('download') + 'Скачать отчёт</button></div>' +
+      periodControls(period, 'fin') + '<div id="financeOverview" aria-live="polite"></div>' +
+      '<section class="card"><h2 class="card__title" id="journalTitle">Операции</h2><div id="financeRows"></div><div id="financeMore" aria-live="polite"></div></section>' +
+      (withFunding ? '<section class="card funding-region-summary"><h2 class="card__title" id="financePlanTitle">Планы и выдачи</h2><div id="financePlan" aria-live="polite"></div>' +
+        '<button class="btn btn--ghost" id="openRegionFunding">Открыть финансирование</button></section>' : '') +
+      '<div id="financeBreakdown"></div>', gen);
+    const summary = document.getElementById('financeOverview'), breakdown = document.getElementById('financeBreakdown');
+    const rows = document.getElementById('financeRows'), more = document.getElementById('financeMore');
+    const plan = document.getElementById('financePlan'), entries = new Map();
+    let skip = 0, loadingRows = false, month = '', periodLabel = '';
+    const restoreJournal = returnToJournal?.scope === screenScopeKey() ? returnToJournal : null;
+    returnToJournal = null;
+    function retry(box, message, action) {
+      box.innerHTML = '<p class="row__sub">' + message + '</p><button class="btn btn--ghost" type="button">Повторить</button>';
+      box.querySelector('button').onclick = action;
     }
-
-    const breakdown = overview.expense_by_category.length
-      ? overview.expense_by_category.map((row) => {
-        const share = overview.expense ? Math.round((row.amount / overview.expense) * 100) : 0;
-        return '<div class="row"><div class="row__main"><div class="row__title">' +
-          esc((row.emoji ? row.emoji + ' ' : '') + row.name) + '</div>' +
-          '<div class="progress"><div class="progress__bar" style="width:' + share + '%"></div></div></div>' +
-          '<div class="row__side">' + money(row.amount) + '<div class="row__sub">' + share + '%</div></div></div>';
-      }).join('')
-      : '<div class="empty">Расходов за период нет</div>';
-
-    const list = transactions.items.length ? transactions.items.map((tx) =>
-      '<div class="row row--clickable" data-tx="' + tx.id + '">' +
-      '<div class="row__main"><div class="row__title">' + esc(tx.category_name || 'Без категории') + '</div>' +
-      '<div class="row__sub">' + dateRu(tx.date) +
-      (tx.event_title ? ' · 🎪 ' + esc(tx.event_title) : '') +
-      (tx.comment ? ' · ' + esc(tx.comment) : '') +
-      (tx.author_name ? ' · ' + esc(tx.author_name) : '') + '</div></div>' +
-      '<div class="row__side amount amount--' + tx.type + '">' +
-      (tx.type === 'income' ? '+' : '−') + money(tx.amount) + '</div></div>').join('')
-      : '<div class="empty">Операций за период нет</div>';
-
-    setView(
-      periodControls(period, 'fin') +
-      fundingCard +
-      '<div class="grid">' +
-      '<div class="stat"><div class="stat__label">Баланс (всего)</div><div class="stat__value">' + money(overview.balance) + '</div></div>' +
-      '<div class="stat"><div class="stat__label">Доходы · ' + esc(overview.period.label) + '</div>' +
-      '<div class="stat__value stat__value--income">' + money(overview.income) + '</div></div>' +
-      '<div class="stat"><div class="stat__label">Расходы · ' + esc(overview.period.label) + '</div>' +
-      '<div class="stat__value stat__value--expense">' + money(overview.expense) + '</div></div>' +
-      '<div class="stat"><div class="stat__label">Итог периода</div><div class="stat__value">' + money(overview.net) + '</div></div>' +
-      '</div>' +
-      (canEdit()
-        ? '<div class="btn-row"><button class="btn" id="addTx"><svg class="btn__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Записать доход или расход</button>' +
-          (!state.me.cell ? '<button class="btn btn--ghost" id="manageCats">📁 Категории</button>' : '') +
-          '<button class="btn btn--ghost" id="exportCsv"><svg class="btn__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M5 16v4h14v-4"/></svg> Скачать операции (CSV)</button></div>'
-        : '<div class="btn-row"><button class="btn btn--ghost" id="exportCsv"><svg class="btn__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M5 16v4h14v-4"/></svg> Скачать операции (CSV)</button></div>') +
-      '<div class="card"><div class="card__title">Расходы по категориям</div>' + breakdown + '</div>' +
-      '<div class="card"><div class="card__title">Операции · ' + esc(transactions.period_label) + '</div>' + list + '</div>'
-    , gen);
-
-    bindPeriod(period, 'fin', () => startRender(renderFinance));
-    const openFunding = document.getElementById('openRegionFunding');
-    if (openFunding) openFunding.onclick = () => {
-      if (period.kind === 'month') state.fundingMonth = overview.period.start.slice(0, 7);
+    async function loadPlan() {
+      if (!plan || !current()) return;
+      if (!month) { plan.textContent = 'Планы и выдачи учитываются по месяцам.'; return; }
+      plan.textContent = 'Загрузка плана…';
+      try {
+        await ensureWorkspace('funding', () => Boolean(window.CabinetFunding));
+        if (!current()) return;
+        const allocation = await api('/funding?month=' + month + '&region_id=' + regionId);
+        if (!current()) return;
+        const row = allocation.items[0];
+        plan.innerHTML = row ? window.CabinetFunding.summary(row, {esc, money}) : '<p class="row__sub">План на месяц ещё не задан.</p>';
+      } catch (error) { if (current()) retry(plan, 'Не удалось загрузить план на месяц.', loadPlan); }
+    }
+    async function loadOverview() {
+      summary.textContent = 'Загрузка итогов…';
+      try {
+        const overview = await api('/finance/overview?' + query);
+        if (!current()) return;
+        periodLabel = overview.period.label;
+        month = period.kind === 'month' ? overview.period.start.slice(0, 7) : '';
+        if (plan && month) document.getElementById('financePlanTitle').textContent = 'Планы и выдачи · ' + periodLabel;
+        summary.innerHTML = '<div class="grid">' + [
+          ['Баланс за всё время', overview.balance, ''], ['Доходы · ' + periodLabel, overview.income, ' stat__value--income'],
+          ['Расходы · ' + periodLabel, overview.expense, ' stat__value--expense'], ['Итог периода', overview.net, '']
+        ].map(([label, value, color]) => '<div class="stat"><div class="stat__label">' + esc(label) +
+          '</div><div class="stat__value' + color + '">' + money(value) + '</div></div>').join('') + '</div>';
+        breakdown.innerHTML = '<section class="card"><h2 class="card__title">Расходы по категориям</h2>' +
+          (overview.expense_by_category.map(row => {
+            const share = overview.expense ? Math.round(row.amount / overview.expense * 100) : 0;
+            return '<div class="row"><div class="row__main"><div class="row__title">' + esc((row.emoji ? row.emoji + ' ' : '') + row.name) +
+              '</div><div class="progress"><div class="progress__bar" style="width:' + share + '%"></div></div></div>' +
+              '<div class="row__side row__side--tight">' + money(row.amount) + '<div class="row__sub">' + share + '%</div></div></div>';
+          }).join('') || '<div class="empty">Расходов за период нет</div>') + '</section>';
+        void loadPlan();
+      } catch (error) { if (current()) retry(summary, 'Не удалось загрузить итоги периода.', loadOverview); }
+    }
+    async function loadRows() {
+      if (loadingRows || !current()) return;
+      loadingRows = true;
+      more.textContent = 'Загрузка операций…';
+      try {
+        const page = await api('/finance/transactions?' + query + '&limit=60&skip=' + skip);
+        if (!current()) return;
+        periodLabel = page.period_label || periodLabel;
+        document.getElementById('journalTitle').textContent = 'Операции' + (periodLabel ? ' · ' + periodLabel : '');
+        skip += page.items.length;
+        let html = '';
+        for (const tx of page.items) {
+          if (entries.has(tx.id)) continue;
+          entries.set(tx.id, tx);
+          html += '<div class="row"><div class="row__main"><div class="row__title">' + esc(tx.category_name || 'Без категории') + '</div>' +
+            '<div class="row__sub">' + dateRu(tx.date) + [tx.event_title, tx.comment, tx.author_name].filter(Boolean).map(v => ' · ' + esc(v)).join('') + '</div></div>' +
+            '<div class="row__side amount amount--' + (tx.type === 'income' ? 'income' : 'expense') + '">' + (tx.type === 'income' ? '+' : '−') + money(tx.amount) + '</div>' +
+            (editable ? '<button class="btn-icon" data-tx="' + tx.id + '" aria-label="Исправить операцию на ' + esc(money(tx.amount)) + '">' + tabIcon('edit') + '</button>' : '') + '</div>';
+        }
+        rows.insertAdjacentHTML('beforeend', html);
+        if (!entries.size) rows.innerHTML = '<div class="empty">Операций за период нет</div>';
+        more.replaceChildren();
+        if (page.has_more && page.items.length) {
+          more.innerHTML = '<button type="button" class="btn btn--ghost" id="financeNext">Показать ещё</button>';
+          more.firstChild.onclick = loadRows;
+        }
+      } catch (error) { if (current()) retry(more, 'Не удалось загрузить операции.', loadRows); }
+      finally { loadingRows = false; }
+    }
+    bindPeriod(state.financePeriod, 'fin', () => startRender(renderFinance));
+    if (plan) document.getElementById('openRegionFunding').onclick = () => requestNavigation(() => {
+      if (month) state.fundingMonth = month;
       state.fundingSkip = 0; state.tab = 'funding'; renderTabs(); renderTab();
-    };
-
-    document.getElementById('exportCsv').onclick = () =>
-      download('/finance/export.csv?' + query, 'finance.csv').catch(fail);
-    if (canEdit()) {
-      document.getElementById('addTx').onclick = () => transactionForm();
+    });
+    document.getElementById('exportCsv').onclick = () => openContextReport(
+      {kind:'finance', region:String(regionId), period:period.kind, offset:period.offset, periodLabel},
+      null, {count:skip, top:window.scrollY});
+    if (editable) {
+      document.getElementById('addTx').onclick = () => transactionForm().catch(fail);
       const manageCats = document.getElementById('manageCats');
       if (manageCats) manageCats.onclick = () => categoriesModal().catch(fail);
-      on('[data-tx]', 'click', (event) => {
-        const id = Number(event.currentTarget.dataset.tx);
-        confirmAction('Удалить операцию?', async () => {
-          try {
-            await api('/finance/transactions/' + id, { method: 'DELETE' });
-            startRender(renderFinance);
-          } catch (error) { fail(error); }
-        });
-      });
+      rows.onclick = event => {
+        const button = event.target.closest('[data-tx]');
+        const tx = button && entries.get(Number(button.dataset.tx));
+        if (!tx) return;
+        transactionForm(tx.type,tx).catch(fail);
+      };
+    }
+    await Promise.all([loadOverview(), loadRows()]);
+    if (restoreJournal && current()) {
+      while (skip < restoreJournal.count && current() && more.querySelector('#financeNext')) await loadRows();
+      if (current()) window.scrollTo({top:restoreJournal.top, behavior:'instant'});
     }
   }
 
@@ -2165,79 +3114,189 @@
       ).join('');
   }
 
-  async function transactionForm() {
+  async function transactionForm(initialType = 'expense', tx = null) {
+    const checkpoint = pendingUiCheckpoint();
     const [categories, events] = await Promise.all([
       api('/finance/categories?region_id=' + state.regionId),
       api('/events?region_id=' + state.regionId + '&scope=all'),
     ]);
+    if (!isUiCheckpointCurrent(checkpoint)) return;
 
-    modal('Новая операция',
-      '<div class="field"><label>Тип</label><select id="txType">' +
+    modal(tx ? 'Исправить операцию' : 'Новая операция',
+      '<div class="field"><label for="txType">Тип</label><select id="txType">' +
       '<option value="expense">Расход</option><option value="income">Доход</option></select></div>' +
-      '<div class="field"><label>Сумма, ₽</label><input id="txAmount" inputmode="decimal" placeholder="2500" /></div>' +
-      '<div class="field"><label>Категория</label><select id="txCategory">' + categoryOptionsHtml(categories.items, 'expense') + '</select></div>' +
-      '<div class="field"><label>Мероприятие (необязательно)</label><select id="txEvent"><option value="">—</option>' +
+      '<div class="field"><label for="txAmount">Сумма, ₽</label><input id="txAmount" inputmode="decimal" placeholder="2500" maxlength="32" aria-describedby="txAmountError" /><p id="txAmountError" class="field-error" role="alert" hidden></p></div>' +
+      '<div class="field"><label for="txCategory">Категория</label><select id="txCategory">' + categoryOptionsHtml(categories.items, 'expense') + '</select></div>' +
+      '<div class="field"><label for="txEvent">Мероприятие (необязательно)</label><select id="txEvent"><option value="">—</option>' +
       events.items.map((e) => '<option value="' + e.id + '">' + esc(e.title) + ' · ' + dateShort(e.date) + '</option>').join('') +
       '</select></div>' +
-      '<div class="field"><label>Дата</label><input id="txDate" type="date" value="' + todayIsoLocal() + '" /></div>' +
-      '<div class="field"><label>Комментарий</label><input id="txComment" /></div>' +
-      '<div class="btn-row"><button class="btn" id="txSave">Записать</button>' +
-      '<button class="btn btn--ghost" id="txClose">Отмена</button></div>',
+      '<div class="field"><label for="txDate">Дата</label><input id="txDate" type="date" value="' + todayIsoLocal() + '" /></div>' +
+      '<div class="field"><label for="txComment">Комментарий</label><input id="txComment" maxlength="255" /></div>' +
+      '<div class="btn-row"><button class="btn" id="txSave">Записать расход</button>' +
+      '<button class="btn btn--ghost" id="txClose">Отмена</button></div>' +
+      (tx?.revision ? '<details class="inline-help" id="txHistory"><summary>История исправлений · ' + tx.revision + '</summary><div data-tx-history-list></div><div role="status" data-tx-history-status></div></details>' : '') +
+      (tx ? '<details class="inline-help"><summary>Другие действия</summary><button class="btn btn--danger" id="txDelete">Удалить операцию</button></details>' : ''),
       () => {
         const typeSelect = document.getElementById('txType');
+        const formDialog = document.getElementById('modal'), formGeneration = viewGen;
         const categorySelect = document.getElementById('txCategory');
+        const amountField = document.getElementById('txAmount');
+        const amountError = document.getElementById('txAmountError');
+        const saveButton = document.getElementById('txSave');
+        typeSelect.value = initialType === 'income' ? 'income' : 'expense';
+        categorySelect.innerHTML = categoryOptionsHtml(categories.items, typeSelect.value);
+        const label = () => tx ? 'Сохранить исправление' : typeSelect.value === 'income' ? 'Записать доход' : 'Записать расход';
+        saveButton.textContent = label();
+        if (tx) {
+          amountField.value = (tx.amount / 100).toFixed(2).replace('.',',');
+          const eventSelect = formDialog.querySelector('#txEvent');
+          if (tx.event_id && !Array.from(eventSelect.options).some(o => o.value === String(tx.event_id))) eventSelect.add(new Option(tx.event_title || 'Прежнее мероприятие',tx.event_id));
+          if (tx.category_id && !Array.from(categorySelect.options).some(o => o.value === String(tx.category_id))) categorySelect.add(new Option(tx.category_name || 'Прежняя категория',tx.category_id));
+          categorySelect.value = tx.category_id || '';
+          eventSelect.value = tx.event_id || '';
+          formDialog.querySelector('#txDate').value = tx.date;
+          formDialog.querySelector('#txComment').value = tx.comment || '';
+          const history = formDialog.querySelector('#txHistory');
+          if (history) {
+            const labels = {amount:'Сумма', type:'Тип', date:'Дата', category_id:'Категория', event_id:'Мероприятие', cell_id:'Ячейка', comment:'Комментарий'};
+            const value = (field, v) => {
+              if (v == null || v === '') return '—';
+              if (field === 'amount') return money(v);
+              if (field === 'date') return dateRu(v);
+              if (field === 'type') return v === 'income' ? 'Доход' : 'Расход';
+              if (field === 'category_id') return categories.items.find(c => c.id === v)?.name || '№ ' + v;
+              if (field === 'event_id') return events.items.find(e => e.id === v)?.title || '№ ' + v;
+              return String(v);
+            };
+            const list = history.querySelector('[data-tx-history-list]'), status = history.querySelector('[data-tx-history-status]');
+            async function load(before) {
+              status.textContent = 'Загрузка исправлений…';
+              try {
+                const page = await api('/finance/transactions/' + tx.id + '/changes' + (before ? '?before=' + before : ''));
+                if (!isCurrentDialog(formDialog)) return;
+                for (const record of page.items) {
+                  const changes = Object.entries(record.changes).map(([field, diff]) => '<div>' + esc(labels[field] || field) + ': ' +
+                    esc(value(field,diff.before)) + ' → ' + esc(value(field,diff.after)) + '</div>').join('');
+                  list.insertAdjacentHTML('beforeend','<section class="row__main"><strong>' + esc(record.actor) + '</strong> · ' + timeRu(record.at) + changes + '</section>');
+                }
+                status.replaceChildren();
+                if (page.next_before) {
+                  status.innerHTML = '<button class="btn btn--ghost" type="button">Показать ещё</button>';
+                  status.querySelector('button').onclick = () => load(page.next_before);
+                }
+              } catch (error) {
+                if (!isCurrentDialog(formDialog)) return;
+                status.innerHTML = '<p>Не удалось загрузить историю.</p><button class="btn btn--ghost" type="button">Повторить</button>';
+                status.querySelector('button').onclick = () => load(before);
+              }
+            }
+            history.ontoggle = () => {
+              if (history.open) { history.ontoggle = null; void load(); }
+            };
+          }
+          formDialog.querySelector('#txDelete').onclick = () => confirmAction({title:'Удалить операцию?',
+            body:[money(tx.amount),dateRu(tx.date),tx.category_name || 'Без категории'].join(' · '),confirmLabel:'Удалить операцию'}, async () => {
+            try {
+              await api('/finance/transactions/' + tx.id + '?revision=' + (tx.revision || 0),{method:'DELETE'});
+              if (formGeneration === viewGen && state.tab === 'finance') startRender(renderFinance);
+            } catch (error) {
+              if (error.status === 409 && formGeneration === viewGen && state.tab === 'finance') {
+                startRender(renderFinance);
+                toast('Операция изменилась. Проверьте обновлённую запись перед удалением.');
+              } else { fail(error); }
+            }
+          });
+        }
+        const fields = Array.from(formDialog.querySelectorAll('input,select'));
+        const initialValues = fields.map(field => field.value);
+        protectDraft(formDialog, document.getElementById('txClose'),
+          () => fields.some((field, index) => field.value !== initialValues[index]), 'Закрыть без сохранения?');
+        const sheet = formDialog.closest('.modal-backdrop'), dismiss = sheet.requestDismiss;
+        sheet.requestDismiss = () => { if (!saveButton.disabled) dismiss(); };
+        document.getElementById('txClose').onclick = sheet.requestDismiss;
+        let submittedBody = '', submissionKey = null;
+        amountField.oninput = () => { amountField.removeAttribute('aria-invalid'); amountError.hidden = true; };
         typeSelect.onchange = () => {
           categorySelect.innerHTML = categoryOptionsHtml(categories.items, typeSelect.value);
+          saveButton.textContent = label();
         };
-        document.getElementById('txClose').onclick = closeModal;
-        document.getElementById('txSave').onclick = async () => {
-          const rubles = document.getElementById('txAmount').value.replace(',', '.').trim();
-          const amount = Math.round(parseFloat(rubles) * 100);
-          if (!amount || amount <= 0 || Number.isNaN(amount)) { toast('Введите сумму'); return; }
+        submitOnce(saveButton, 'Сохраняю…', async () => {
+          let amount;
+          try { amount = parseRubles(amountField.value, false); }
+          catch (error) { amountError.textContent = error.message; amountError.hidden = false; amountField.setAttribute('aria-invalid', 'true'); amountField.focus(); return; }
           try {
-            await api('/finance/transactions', {
+            const payload = {
+              region_id: state.regionId, amount, type: typeSelect.value,
+              category_id: categorySelect.value ? Number(categorySelect.value) : null,
+              event_id: document.getElementById('txEvent').value ? Number(document.getElementById('txEvent').value) : null,
+              date: document.getElementById('txDate').value || null,
+              comment: document.getElementById('txComment').value.trim() || null,
+            };
+            const fingerprint = JSON.stringify(payload);
+            // An explicit retry after a lost response represents the same
+            // financial operation until the user changes its fields.
+            if (fingerprint !== submittedBody) { submittedBody = fingerprint; submissionKey = idempotencyKey(); }
+            fields.forEach(field => { field.disabled = true; });
+            if (tx) {
+              delete payload.region_id;
+              if (!payload.date) throw new Error('Укажите дату операции');
+              await api('/finance/transactions/' + tx.id,{method:'PATCH', body:{...payload,revision:tx.revision || 0}});
+            } else await api('/finance/transactions', {
               method: 'POST',
-              body: {
-                region_id: state.regionId,
-                amount: amount,
-                type: typeSelect.value,
-                category_id: categorySelect.value ? Number(categorySelect.value) : null,
-                event_id: document.getElementById('txEvent').value ? Number(document.getElementById('txEvent').value) : null,
-                date: document.getElementById('txDate').value || null,
-                comment: document.getElementById('txComment').value.trim() || null,
-              },
+              headers: {'Idempotency-Key': submissionKey}, body: payload,
             });
+            if (!isCurrentDialog(formDialog)) { toast('Записано'); return; }
             closeModal();
-            toast('Записано');
-            startRender(renderFinance);
-          } catch (error) { fail(error); }
-        };
+            toast(tx ? 'Операция исправлена' : 'Записано');
+            if (formGeneration === viewGen && state.tab === 'finance') startRender(renderFinance);
+          } catch (error) {
+            if (tx && error.status === 409 && isCurrentDialog(formDialog)) {
+              let conflict = formDialog.querySelector('[data-tx-conflict]');
+              if (!conflict) {
+                conflict = document.createElement('div');
+                conflict.dataset.txConflict = '';
+                conflict.innerHTML = '<p role="alert">Операцию уже исправили. Ваши изменения не записаны.</p><button class="btn btn--ghost" type="button">Вернуться к актуальному журналу</button>';
+                formDialog.append(conflict);
+                conflict.querySelector('button').onclick = () => {
+                  closeModal();
+                  if (formGeneration === viewGen && state.tab === 'finance') startRender(renderFinance);
+                };
+              }
+              conflict.querySelector('button').focus();
+            } else fail(error);
+          }
+          finally { fields.forEach(field => { field.disabled = false; }); }
+        });
       });
   }
 
   async function categoriesModal() {
+    const checkpoint = pendingUiCheckpoint();
     const data = await api('/finance/categories?region_id=' + state.regionId);
+    if (!isUiCheckpointCurrent(checkpoint)) return;
     const rows = data.items.map((c) =>
       '<div class="row"><div class="row__main"><div class="row__title">' +
       esc((c.emoji ? c.emoji + ' ' : '') + c.name) + '</div>' +
       '<div class="row__sub">' + (c.type === 'income' ? 'Доход' : 'Расход') +
       (c.keywords.length ? ' · ' + esc(c.keywords.join(', ')) : '') + '</div></div>' +
-      '<div class="row__side"><button class="btn btn--ghost btn--small" data-del-cat="' + c.id + '">✕</button></div></div>').join('');
+      '<div class="row__side"><button class="btn-icon" aria-label="Удалить категорию «' + esc(c.name) + '»" data-del-cat="' + c.id + '">' + tabIcon('trash') + '</button></div></div>').join('');
 
     modal('Категории',
       '<div class="card">' + (rows || '<div class="empty">Категорий нет</div>') + '</div>' +
       '<div class="section-title">Новая категория</div>' +
-      '<div class="field"><input id="catName" placeholder="Название" /></div>' +
-      '<div class="field"><select id="catType"><option value="expense">Расход</option><option value="income">Доход</option></select></div>' +
-      '<div class="field"><input id="catEmoji" placeholder="Эмодзи (необязательно)" /></div>' +
-      '<div class="field"><input id="catWords" placeholder="Ключевые слова через запятую" /></div>' +
+      '<div class="field"><label for="catName">Название</label><input id="catName" maxlength="64" /></div>' +
+      '<div class="field"><label for="catType">Тип</label><select id="catType"><option value="expense">Расход</option><option value="income">Доход</option></select></div>' +
+      '<div class="field"><label for="catEmoji">Эмодзи (необязательно)</label><input id="catEmoji" maxlength="8" /></div>' +
+      '<div class="field"><label for="catWords">Ключевые слова через запятую (необязательно)</label><input id="catWords" /></div>' +
       '<div class="btn-row"><button class="btn" id="catAdd">Добавить</button>' +
       '<button class="btn btn--ghost" id="catClose">Закрыть</button></div>',
       () => {
+        const formDialog = document.getElementById('modal');
+        const formGeneration = viewGen;
         document.getElementById('catClose').onclick = closeModal;
-        document.getElementById('catAdd').onclick = async () => {
+        submitOnce(document.getElementById('catAdd'), 'Добавляю…', async () => {
           const name = document.getElementById('catName').value.trim();
-          if (!name) { toast('Введите название'); return; }
+          if (!name) { fieldError('catName','Введите название'); return; }
           try {
             await api('/finance/categories', {
               method: 'POST',
@@ -2249,16 +3308,18 @@
                 keywords: document.getElementById('catWords').value.split(',').map((w) => w.trim()).filter(Boolean),
               },
             });
-            closeModal();
-            categoriesModal().catch(fail);
+            if (isCurrentDialog(formDialog) && formGeneration === viewGen) {
+              closeModal(); categoriesModal().catch(fail);
+            }
           } catch (error) { fail(error); }
-        };
+        });
         on('[data-del-cat]', 'click', (event) => {
           const id = Number(event.currentTarget.dataset.delCat);
-          confirmAction('Удалить категорию? Операции останутся без категории.', async () => {
+          confirmAction({title:'Удалить категорию?', body:'Операции сохранятся без категории.', confirmLabel:'Удалить категорию'}, async () => {
+            const deletionCheckpoint = pendingUiCheckpoint();
             try {
               await api('/finance/categories/' + id, { method: 'DELETE' });
-              categoriesModal().catch(fail);
+              if (isUiCheckpointCurrent(deletionCheckpoint)) categoriesModal().catch(fail);
             } catch (error) { fail(error); }
           });
         });
@@ -2302,6 +3363,8 @@
     while (cells.length % 7 !== 0) cells.push({ day: nextDay++, m: month + 1, outside: true });
 
     const todayIso = todayIsoLocal();
+    const initialDay = cells.some(cell => !cell.outside && isoFromYMD(year, cell.m, cell.day) === todayIso)
+      ? todayIso : isoFromYMD(year, month, 1);
     const weekdays = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
     const monthLabel = monthDate.toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' });
 
@@ -2312,18 +3375,49 @@
       if (cell.outside) classes.push('calendar__day--outside');
       if (iso === todayIso) classes.push('calendar__day--today');
       const dots = dayEvents.length
-        ? '<div class="calendar__day-dots">' + dayEvents.slice(0, 4).map((item) =>
+        ? '<span class="calendar__day-dots" aria-hidden="true">' + dayEvents.slice(0, 4).map((item) =>
             '<span class="calendar__dot' + (item.kind === 'task' ? ' calendar__dot--task' : '') + '"></span>').join('') +
-          '</div>'
+          '</span>'
         : '';
-      return '<div class="' + classes.join(' ') + '" data-cal-day="' + iso + '">' +
-        '<div class="calendar__day-num">' + cell.day + '</div>' + dots + '</div>';
+      const fullDate = new Date(year, cell.m, cell.day).toLocaleDateString('ru-RU', {
+        weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
+      });
+      const taskCount = dayEvents.filter(item => item.kind === 'task').length;
+      const label = fullDate.replace(/\.$/, '') + (iso === todayIso ? ', сегодня' : '') +
+        '. Мероприятий: ' + (dayEvents.length - taskCount) + '. Сроков задач: ' + taskCount + '.';
+      return '<button type="button" class="' + classes.join(' ') + '" data-cal-day="' + iso + '"' +
+        ' aria-label="' + esc(label) + '" tabindex="' + (iso === initialDay ? '0' : '-1') + '"' +
+        (iso === todayIso ? ' aria-current="date"' : '') + '>' +
+        '<span class="calendar__day-num" aria-hidden="true">' + cell.day + '</span>' + dots + '</button>';
     }).join('');
 
-    return '<div class="calendar__nav"><button type="button" data-cal-nav="-1">‹</button>' +
+    return '<div class="calendar__nav"><button type="button" data-cal-nav="-1" aria-label="Предыдущий месяц">‹</button>' +
       '<div class="calendar__nav-title">' + esc(monthLabel.charAt(0).toUpperCase() + monthLabel.slice(1)) + '</div>' +
-      '<button type="button" data-cal-nav="1">›</button></div>' +
-      '<div class="calendar__grid">' + weekdays.map((w) => '<div class="calendar__weekday">' + w + '</div>').join('') + dayCells + '</div>';
+      '<button type="button" data-cal-nav="1" aria-label="Следующий месяц">›</button></div>' +
+      '<div class="calendar__grid" role="group" aria-label="' + esc(monthLabel) + '. Выбор даты стрелками, Home и End.">' +
+      weekdays.map((w) => '<div class="calendar__weekday" aria-hidden="true">' + w + '</div>').join('') + dayCells + '</div>';
+  }
+
+  function bindCalendarKeyboard(container) {
+    const dates = Array.from(container.querySelectorAll('button[data-cal-day]'));
+    const select = button => dates.forEach(item => { item.tabIndex = item === button ? 0 : -1; });
+    dates.forEach((button, index) => {
+      button.addEventListener('focus', () => select(button));
+      button.addEventListener('click', () => select(button));
+      button.addEventListener('keydown', event => {
+        if (event.altKey || event.ctrlKey || event.metaKey) return;
+        const next = {
+          ArrowLeft: index - 1, ArrowRight: index + 1,
+          ArrowUp: index - 7, ArrowDown: index + 7,
+          Home: index - index % 7, End: index - index % 7 + 6,
+        }[event.key];
+        if (next === undefined) return;
+        event.preventDefault();
+        const target = dates[Math.max(0, Math.min(dates.length - 1, next))];
+        select(target);
+        target.focus({preventScroll:true});
+      });
+    });
   }
 
   // Сроки задач для календаря. Выполненные и отменённые не показываем —
@@ -2351,6 +3445,7 @@
           items.push({
             id: t.id,
             kind: 'task',
+            task: t,
             date: t.deadline,
             title: t.title,
             // У поставленной задачи важно, с кого спрос, — иначе в списке дня
@@ -2368,10 +3463,13 @@
   // handlers: { onDayClick(iso, dayEvents), onMonthChange(monthDate) }
   function renderCalendarGrid(container, events, monthDate, handlers) {
     container.innerHTML = calendarGridHtml(events, monthDate);
+    bindCalendarKeyboard(container);
     on('[data-cal-nav]', 'click', (event) => {
       const next = new Date(monthDate.getFullYear(), monthDate.getMonth() + Number(event.currentTarget.dataset.calNav), 1);
       if (handlers.onMonthChange) handlers.onMonthChange(next);
       renderCalendarGrid(container, events, next, handlers);
+      // The month redraw replaces the pressed button; preserve keyboard focus.
+      container.querySelector('[data-cal-nav="' + event.currentTarget.dataset.calNav + '"]').focus({preventScroll:true});
     }, container);
     on('[data-cal-day]', 'click', (event) => {
       const iso = event.currentTarget.dataset.calDay;
@@ -2382,11 +3480,12 @@
 
   // options: { canCreate, onOpen(eventId), onCreate(iso) }
   function dayAgendaModal(iso, dayEvents, options) {
+    const returnToDay = () => dayAgendaModal(iso, dayEvents, options);
     const rows = dayEvents.length ? dayEvents.map((item) =>
       item.kind === 'task'
-        ? '<div class="row"><div class="row__main">' +
+        ? '<button type="button" class="row row--clickable" data-agenda-task="' + esc(item.id) + '"><span class="row__main">' +
           '<div class="row__title">' + esc(item.title) + '</div>' +
-          '<div class="row__sub">Срок задачи · ' + esc(item.status_label) + '</div></div></div>'
+          '<span class="row__sub">Срок задачи · ' + esc(item.status_label) + '</span></span></button>'
         : '<div class="row row--clickable" data-agenda-event="' + item.id + '">' +
           '<div class="row__main"><div class="row__title">' + esc(item.title) + (item.is_recurring ? ' 🔁' : '') + '</div>' +
           '<div class="row__sub">' + esc(item.status_label) + '</div></div></div>'
@@ -2398,12 +3497,16 @@
       '<div class="btn-row"><button class="btn btn--ghost" id="agendaClose">Закрыть</button></div>',
       () => {
         document.getElementById('agendaClose').onclick = closeModal;
+        on('[data-agenda-task]', 'click', event => {
+          const item = dayEvents.find(e => e.kind === 'task' && String(e.id) === event.currentTarget.dataset.agendaTask);
+          if (item) taskCard(item.task, returnToDay);
+        });
         on('[data-agenda-event]', 'click', (event) => {
           closeModal();
-          options.onOpen(Number(event.currentTarget.dataset.agendaEvent));
+          options.onOpen(Number(event.currentTarget.dataset.agendaEvent), returnToDay);
         });
         if (options.canCreate) {
-          document.getElementById('agendaAdd').onclick = () => { closeModal(); options.onCreate(iso); };
+          document.getElementById('agendaAdd').onclick = () => options.onCreate(iso, returnToDay);
         }
       });
   }
@@ -2439,21 +3542,21 @@
     setView(
       (canEdit() ? '<button class="btn btn--block" id="addEvent"><svg class="btn__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Создать мероприятие</button>' : '') +
       '<div class="card" id="calRoot"></div>' +
-      '<div class="chips">' +
+      '<div class="chips" role="group" aria-label="Период мероприятий">' +
       [['upcoming', 'Предстоящие'], ['past', 'Прошедшие'], ['all', 'Все']].map((s2) =>
         '<button class="chip' + (state.eventsScope === s2[0] ? ' chip--active' : '') +
-        '" data-scope="' + s2[0] + '">' + s2[1] + '</button>').join('') +
+        '" aria-pressed="' + (state.eventsScope === s2[0]) + '" data-scope="' + s2[0] + '">' + s2[1] + '</button>').join('') +
       '</div>' +
       '<div class="card">' + renderEventRows(listData.items) + '</div>'
     , gen);
 
-    if (canEdit()) document.getElementById('addEvent').onclick = () => eventForm(null);
+    if (canEdit()) document.getElementById('addEvent').onclick = () => eventForm(null).catch(fail);
     renderCalendarGrid(document.getElementById('calRoot'), calendarItems, state.calendarMonth, {
       onMonthChange: (next) => { state.calendarMonth = next; },
       onDayClick: (iso, dayEvents) => dayAgendaModal(iso, dayEvents, {
         canCreate: canEdit(),
-        onOpen: (id) => eventCard(id).catch(fail),
-        onCreate: (day) => eventForm(null, day),
+        onOpen: (id, returnToDay) => eventCard(id, returnToDay).catch(fail),
+        onCreate: (day, back) => eventForm(null, day, back).catch(fail),
       }),
     });
     acknowledgeSection('events', calendarData.seen_cursor, state.regionId);
@@ -2472,15 +3575,17 @@
   // дату, время и текущий статус мероприятия. Если мероприятие перенесли или
   // отменили, здесь это видно сразу — в отличие от новости о нём, которая
   // остаётся написанной по-старому.
-  function participantEventRows(items) {
-    if (!items.length) return '<div class="empty">Мероприятий нет</div>';
+  function participantEventRows(items, scope) {
+    if (!items.length) return '<div class="empty" role="status">' + ({
+      upcoming:'Пока нет предстоящих мероприятий', past:'Прошедших мероприятий пока нет', all:'Мероприятий пока нет',
+    })[scope] + '</div>';
     return items.map((event) => {
       const mark = event.going === true ? 'иду' : event.going === false ? 'не иду' : 'нет отметки';
-      return '<div class="row row--clickable" data-my-event="' + event.id + '">' +
-        '<div class="row__main"><div class="row__title">' + esc(event.title) + '</div>' +
-        '<div class="row__sub">' + dateRu(event.date) + (event.time ? ', ' + event.time : '') +
-        ' · ' + esc(event.status_label || '') + ' · ' + mark + '</div>' +
-        '<div class="row__sub">' + esc(eventOrganizerLabel(event)) + '</div></div></div>';
+      return '<button type="button" class="row row--clickable participant-event" data-my-event="' + event.id + '">' +
+        '<span class="row__main"><span class="row__title">' + esc(event.title) + '</span>' +
+        '<span class="row__sub">' + dateRu(event.date) + (event.time ? ', ' + esc(event.time) : '') +
+        ' · ' + esc(event.status_label || '') + ' · ' + mark + '</span>' +
+        '<span class="row__sub">' + esc(eventOrganizerLabel(event)) + '</span></span></button>';
     }).join('');
   }
 
@@ -2501,34 +3606,56 @@
     };
 
     setView(
-      '<div class="card" id="calRootMine"></div>' +
-      '<div class="chips">' +
+      '<div class="chips" role="group" aria-label="Период мероприятий">' +
       [['upcoming', 'Предстоящие'], ['past', 'Прошедшие'], ['all', 'Все']].map((v) =>
         '<button class="chip' + (state.myEventsScope === v[0] ? ' chip--active' : '') +
-        '" data-my-scope="' + v[0] + '">' + v[1] + '</button>').join('') +
+        '" aria-pressed="' + (state.myEventsScope === v[0]) + '" data-my-scope="' + v[0] + '">' + v[1] + '</button>').join('') +
       '</div>' +
-      '<div class="card">' + participantEventRows(byScope[state.myEventsScope] || []) + '</div>'
+      '<div class="card card--rows" id="myEventList">' + participantEventRows(byScope[state.myEventsScope].slice(0,3), state.myEventsScope) + '</div>' +
+      '<button class="btn btn--ghost" id="myEventsMore"' + (byScope[state.myEventsScope].length > 3 ? '' : ' hidden') + '>Показать ещё</button>' +
+      '<div class="card" id="calRootMine"></div>'
     , gen);
 
     renderCalendarGrid(document.getElementById('calRootMine'), data.items.concat(deadlines), state.myEventsCalendarMonth, {
       onMonthChange: (next) => { state.myEventsCalendarMonth = next; },
       onDayClick: (iso, dayEvents) => dayAgendaModal(iso, dayEvents, {
         canCreate: false,
-        onOpen: (id) => {
+        onOpen: (id, returnToDay) => {
           const event = dayEvents.find((e) => e.kind !== 'task' && e.id === id);
-          if (event) participantEventCard(event);
+          if (event) participantEventCard(event, returnToDay);
         },
       }),
     });
     acknowledgeSection('events', data.seen_cursor);
-    on('[data-my-scope]', 'click', (event) => {
-      state.myEventsScope = event.currentTarget.dataset.myScope;
-      startRender(renderParticipantEvents);
+    const list = document.getElementById('myEventList');
+    let visibleCount = 3;
+    const more = document.getElementById('myEventsMore');
+    function showEvents() {
+      const items = byScope[state.myEventsScope];
+      list.innerHTML = participantEventRows(items.slice(0,visibleCount), state.myEventsScope);
+      more.hidden = items.length <= visibleCount;
+    }
+    more.onclick = () => { visibleCount += 20; showEvents(); };
+    const scopeButtons = view().querySelectorAll('[data-my-scope]');
+    scopeButtons.forEach(button => {
+      button.onclick = () => {
+        const scope = button.dataset.myScope;
+        if (state.myEventsScope === scope) return;
+        state.myEventsScope = scope;
+        scopeButtons.forEach(option => {
+          const selected = option === button;
+          option.classList.toggle('chip--active', selected);
+          option.setAttribute('aria-pressed', String(selected));
+        });
+        visibleCount = 3; showEvents();
+      };
     });
-    on('[data-my-event]', 'click', (event) => {
-      const found = data.items.find((e) => e.id === Number(event.currentTarget.dataset.myEvent));
+    list.onclick = event => {
+      const target = event.target.closest('[data-my-event]');
+      if (!target) return;
+      const found = data.items.find((e) => e.id === Number(target.dataset.myEvent));
       if (found) participantEventCard(found);
-    });
+    };
   }
 
   // Организатор — вузовская ячейка, если мероприятие её, иначе региональное
@@ -2538,53 +3665,90 @@
     return event.cell_name || event.region_name || '—';
   }
 
-  // Телефон/telegram куратора — оба вместе, если оба указаны.
-  function eventContactLabel(event) {
-    return [event.responsible_phone, event.responsible_telegram].filter(Boolean).join(' · ');
+  function eventContactRow(event) {
+    const phone = String(event.responsible_phone || '').trim();
+    const number = phone.replace(/[\s()-]/g, '');
+    const telegram = String(event.responsible_telegram || '').trim();
+    const handle = telegram.replace(/^@/, '');
+    const contacts = [];
+    if (phone) contacts.push(/^\+?\d{7,15}$/.test(number)
+      ? '<a href="tel:' + number + '">' + esc(phone) + '</a>' : '<span>' + esc(phone) + '</span>');
+    if (telegram) contacts.push(/^[a-zA-Z0-9_]{1,32}$/.test(handle)
+      ? '<a href="https://t.me/' + handle + '" target="_blank" rel="noopener noreferrer">@' + esc(handle) + '</a>'
+      : '<span>' + esc(telegram) + '</span>');
+    return contacts.length ? '<div class="row"><div class="row__main">Контакты</div><div class="row__side event-contacts">' + contacts.join('') + '</div></div>' : '';
   }
 
-  function participantEventCard(event) {
-    const rsvpLabel = event.going === true ? 'Иду ✅' : event.going === false ? 'Не иду ❌' : 'Ещё не отвечал(а)';
-    const contact = eventContactLabel(event);
+  function participantEventCard(event, back = closeModal) {
+    const origin = screenKey();
+    const rsvpLabel = event.going === true ? 'Иду' : event.going === false ? 'Не иду' : 'Ответа пока нет';
     modal(event.title,
-      '<div class="card">' +
-      '<div class="row"><div class="row__main">Дата</div><div class="row__side">' + dateRu(event.date) + (event.time ? ', ' + event.time : '') + '</div></div>' +
+      eventWhenWhere(event) +
+      (event.status === 'planned'
+        ? '<p class="event-answer">' + (event.going == null ? 'Вы пойдёте?' : 'Ваш ответ · ' + rsvpLabel) + '</p><div class="btn-row">' +
+          (event.going !== true ? '<button class="btn" id="rsvpYes">Иду</button>' : '') +
+          (event.going !== false ? '<button class="btn btn--ghost" id="rsvpNo">Не иду</button>' : '') +
+          (event.going != null ? '<button class="btn btn--ghost" id="rsvpCancel">Снять отметку</button>' : '') + '</div>'
+        : '') +
+      '<div class="card event-details">' +
       '<div class="row"><div class="row__main">Организатор</div><div class="row__side">' + esc(eventOrganizerLabel(event)) + '</div></div>' +
       (event.responsible_name ? '<div class="row"><div class="row__main">Ответственный</div><div class="row__side">' + esc(event.responsible_name) + '</div></div>' : '') +
-      (contact ? '<div class="row"><div class="row__main">Контакты</div><div class="row__side">' + esc(contact) + '</div></div>' : '') +
-      '<div class="row"><div class="row__main">Моя отметка</div><div class="row__side">' + esc(rsvpLabel) + '</div></div>' +
+      eventContactRow(event) +
+      (event.status !== 'planned' ? '<div class="row"><div class="row__main">Моя отметка</div><div class="row__side">' + esc(rsvpLabel) + '</div></div>' : '') +
       '</div>' +
       (event.description ? '<div class="card">' + esc(event.description) + '</div>' : '') +
-      (event.status === 'planned'
-        ? (event.going === null || event.going === undefined
-          ? '<div class="btn-row"><button class="btn" id="rsvpYes"><svg class="btn__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>Иду</button><button class="btn btn--ghost" id="rsvpNo"><svg class="btn__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>Не иду</button></div>'
-          : '<div class="btn-row"><button class="btn btn--ghost" id="rsvpCancel">Отменить выбор</button></div>')
-        : '') +
       '<div class="btn-row"><button class="btn btn--ghost" id="evClose">Закрыть</button></div>',
       () => {
-        document.getElementById('evClose').onclick = closeModal;
+        document.getElementById('evClose').onclick = back;
         if (event.status !== 'planned') return;
+        const dialog = document.getElementById('modal');
+        const choices = Array.from(dialog.querySelectorAll('#rsvpYes,#rsvpNo,#rsvpCancel'));
+        let saving = false;
         const rsvp = async (going) => {
+          if (saving) return;
+          saving = true;
+          choices.forEach(button => { button.disabled = true; });
           try {
             await api('/events/' + event.id + '/rsvp', { method: 'PUT', body: { going: going } });
-            closeModal();
-            toast(going === true ? 'Отмечено: иду' : going === false ? 'Отмечено: не иду' : 'Отметка снята');
-            startRender(renderParticipantEvents);
-          } catch (error) { fail(error); }
+            if (isCurrentDialog(dialog)) {
+              closeModal();
+              toast(going === true ? 'Отмечено: иду' : going === false ? 'Отмечено: не иду' : 'Отметка снята');
+            }
+            if (screenKey() === origin) startRender(renderParticipantEvents);
+          } catch (error) {
+            if (isCurrentDialog(dialog)) {
+              saving = false;
+              choices.forEach(button => { button.disabled = false; });
+              fail(error, choices[0]);
+            }
+          }
         };
-        // После выбора ответ снимается отдельной кнопкой.
         const yes = document.getElementById('rsvpYes');
         if (yes) yes.onclick = () => rsvp(true);
         const cancel = document.getElementById('rsvpCancel');
         if (cancel) cancel.onclick = () => rsvp(null);
         const no = document.getElementById('rsvpNo');
         if (no) no.onclick = () => rsvp(false);
-      });
+      }, back);
   }
 
-  async function eventCard(eventId) {
-    const event = await api('/events/' + eventId);
+  function eventWhenWhere(event) {
+    return '<div class="event-when-where"><div>' + dateRu(event.date) +
+      (event.time ? ' · ' + esc(event.time) : '') + '</div>' +
+      (event.location ? '<div>' + esc(event.location) + '</div>' : '') + '</div>';
+  }
+
+  async function eventCard(eventId, onBack = closeModal) {
+    const checkpoint = pendingUiCheckpoint();
+    let event;
+    try { event = await api('/events/' + eventId); }
+    catch (error) { if (isUiCheckpointCurrent(checkpoint)) fail(error); return; }
+    if (!isUiCheckpointCurrent(checkpoint)) return;
+    showEventCard(event,onBack);
+  }
+  function showEventCard(event, onBack) {
     const editable = canEdit();
+    const returnToEvent = () => showEventCard(event,onBack);
 
     const budgetBlock = event.planned_budget
       ? '<div class="row"><div class="row__main">План / факт</div><div class="row__side">' +
@@ -2592,16 +3756,18 @@
         '<div class="row__sub">' + (event.budget_diff >= 0 ? 'остаток ' : 'перерасход ') + money(Math.abs(event.budget_diff)) + '</div>' +
         '</div></div>'
       : '';
-    const tasksDone = event.tasks.filter((t) => t.status !== 'planned').length;
-    const contact = eventContactLabel(event);
+    const tasksDone = event.tasks.filter(t => t.status === 'done' || t.status === 'cancelled').length;
 
     modal(event.title,
-      '<div class="card">' +
-      '<div class="row"><div class="row__main">Дата</div><div class="row__side">' + dateRu(event.date) + (event.time ? ', ' + event.time : '') + '</div></div>' +
+      eventWhenWhere(event) +
+      '<div class="stack">' +
+      (editable ? '<button class="btn btn--block" id="evAttendance">Отметить посещение</button>' : '') +
+      '<button class="btn btn--ghost btn--block" id="evTasks">' + tabIcon('tasks') + '<span>Задачи' + (event.tasks.length ? ' (' + tasksDone + '/' + event.tasks.length + ')' : '') + '</span></button></div>' +
+      '<div class="card event-details">' +
       '<div class="row"><div class="row__main">Статус</div><div class="row__side">' + esc(event.status_label) + '</div></div>' +
       '<div class="row"><div class="row__main">Организатор</div><div class="row__side">' + esc(eventOrganizerLabel(event)) + '</div></div>' +
       (event.responsible_name ? '<div class="row"><div class="row__main">Ответственный</div><div class="row__side">' + esc(event.responsible_name) + '</div></div>' : '') +
-      (contact ? '<div class="row"><div class="row__main">Контакты</div><div class="row__side">' + esc(contact) + '</div></div>' : '') +
+      eventContactRow(event) +
       (event.is_recurring ? '<div class="row"><div class="row__main">Повтор</div><div class="row__side">' + esc(event.recurrence_rule) + '</div></div>' : '') +
       budgetBlock +
       '<div class="row"><div class="row__main">Всего посетителей</div><div class="row__side">' + (event.total_attendees == null ? 'Не указано' : event.total_attendees) + '</div></div>' +
@@ -2610,38 +3776,53 @@
       '</div>' +
       (event.description ? '<div class="card">' + esc(event.description) + '</div>' : '') +
       '<div class="btn-row">' +
-      '<button class="btn" id="evTasks">📋 Задачи' + (event.tasks.length ? ' (' + tasksDone + '/' + event.tasks.length + ')' : '') + '</button>' +
-      (editable ? '<button class="btn" id="evAttendance"><svg class="btn__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>Участники</button>' : '') +
-      (editable ? '<button class="btn btn--ghost" id="evEdit">✏️ Изменить</button>' : '') +
+      (editable ? '<button class="btn btn--ghost" id="evEdit">' + tabIcon('edit') + '<span>Изменить</span></button>' : '') +
       (editable ? '<button class="btn btn--danger" id="evDelete">Удалить</button>' : '') +
       '<button class="btn btn--ghost" id="evClose">Закрыть</button></div>',
       () => {
-        document.getElementById('evClose').onclick = closeModal;
-        document.getElementById('evTasks').onclick = () => eventTasksModal(event, editable).catch(fail);
+        document.getElementById('evClose').onclick = onBack;
+        document.getElementById('evTasks').onclick = () => eventTasksModal(event, editable,returnToEvent).catch(fail);
         if (!editable) return;
-        document.getElementById('evEdit').onclick = () => eventForm(event);
-        document.getElementById('evAttendance').onclick = () => attendanceModal(event);
-        document.getElementById('evDelete').onclick = () => confirmAction('Удалить мероприятие?', async () => {
+        document.getElementById('evEdit').onclick = () => eventForm(event, null, returnToEvent).catch(fail);
+        document.getElementById('evAttendance').onclick = () => attendanceModal(event,returnToEvent);
+        document.getElementById('evDelete').onclick = () => confirmAction({
+          title: event.is_recurring ? 'Удалить серию событий?' : 'Удалить событие?',
+          body: event.title, confirmLabel: event.is_recurring ? 'Удалить серию' : 'Удалить событие',
+        }, async () => {
+          const checkpoint = pendingUiCheckpoint();
           try {
             await api('/events/' + event.id + (event.is_recurring ? '?with_series=true' : ''), { method: 'DELETE' });
-            closeModal();
-            startRender(renderEvents);
+            if (isUiCheckpointCurrent(checkpoint)) renderTab();
           } catch (error) { fail(error); }
         });
-      });
+      }, onBack);
+    // If Back was pressed during a save, refresh only this still-open card.
+    const pending = eventWrites.get(eventWriteKey(event));
+    if (pending) {
+      const dialog = document.getElementById('modal');
+      const checkpoint = pendingUiCheckpoint();
+      pending.then(() => {
+        if (isCurrentDialog(dialog) && isUiCheckpointCurrent(checkpoint)) eventCard(event.id, onBack).catch(fail);
+      }, () => {});
+    }
   }
 
   // Подзадачи цели-мероприятия — своя дата и статус, несколько исполнителей
   // на каждую. Мероприятие само закрывается, когда закрыта последняя
   // подзадача (services/сервер — см. api/routers/event_tasks.py); руками
   // закрыть мероприятие с открытыми подзадачами нельзя (api/routers/events.py).
-  async function eventTasksModal(event, editable) {
+  async function eventTasksModal(event, editable, back) {
+    const checkpoint = pendingUiCheckpoint();
     const data = await api('/events/' + event.id + '/tasks');
-    const statuses = [['planned', 'Новая'], ['in_progress', 'В работе'], ['done', 'Выполнена']];
+    if (!isUiCheckpointCurrent(checkpoint)) return;
+    event.tasks = data.items;
+    const reopen = () => eventTasksModal(event,editable,back).catch(fail);
+    const statuses = [['planned', 'Новая'], ['in_progress', 'В работе'], ['done', 'Выполнена'], ['cancelled', 'Отменена']];
 
     // Выполненные и отменённые — в конец списка, чтобы наверху всегда было
     // видно, что ещё в работе (порядок внутри каждой группы не трогаем).
-    const sorted = [...data.items].sort((a, b) => (a.status === 'planned') === (b.status === 'planned') ? 0 : a.status === 'planned' ? -1 : 1);
+    const closed = t => t.status === 'done' || t.status === 'cancelled';
+    const sorted = [...data.items].sort((a, b) => Number(closed(a)) - Number(closed(b)));
 
     const rows = sorted.length ? sorted.map((t, i) =>
       '<div class="task-row"><div class="row">' +
@@ -2651,12 +3832,12 @@
       ' · ' + esc(t.assignee_name || 'без исполнителя') + '</div>' +
       '</div>' +
       (editable
-        ? '<div class="row__side"><button class="btn-icon" data-task-edit="' + t.id + '" aria-label="Изменить">✏️</button>' +
+        ? '<div class="row__side"><button class="btn-icon" data-task-edit="' + t.id + '" aria-label="Изменить">' + tabIcon('edit') + '</button>' +
           '<button class="btn-icon btn-icon--danger" data-task-delete="' + t.id + '" aria-label="Удалить">✕</button></div>'
         : '<span class="badge">' + esc(t.status_label) + '</span>') +
       '</div>' +
       (editable
-        ? '<select class="task-row__status" data-task-status="' + t.id + '">' +
+        ? '<select class="task-row__status" aria-label="Статус задачи «' + esc(t.title) + '»" data-task-status="' + t.id + '">' +
           statuses.map((s) => '<option value="' + s[0] + '"' + (t.status === s[0] ? ' selected' : '') + '>' + s[1] + '</option>').join('') +
           '</select>'
         : '') +
@@ -2668,35 +3849,45 @@
       (editable ? '<button class="btn btn--block" id="etAdd">+ Добавить задачу</button>' : '') +
       '<div class="btn-row"><button class="btn btn--ghost" id="etsClose">Закрыть</button></div>',
       () => {
-        document.getElementById('etsClose').onclick = closeModal;
+        const originDialog = document.getElementById('modal');
+        document.getElementById('etsClose').onclick = back;
         if (!editable) return;
-        document.getElementById('etAdd').onclick = () => eventTaskForm(event, null, editable);
+        document.getElementById('etAdd').onclick = () => eventTaskForm(event, null, reopen);
         on('[data-task-status]', 'change', async (ev) => {
-          const taskId = Number(ev.currentTarget.dataset.taskStatus);
+          const actionCheckpoint = pendingUiCheckpoint();
+          const control = ev.currentTarget, taskId = Number(control.dataset.taskStatus);
+          const previous = data.items.find(t => t.id === taskId).status;
+          control.disabled = true;
           try {
-            await api('/events/' + event.id + '/tasks/' + taskId, { method: 'PATCH', body: { status: ev.currentTarget.value } });
+            await api('/events/' + event.id + '/tasks/' + taskId, { method: 'PATCH', body: { status: control.value } });
+            data.items.find(task => task.id === taskId).status = control.value;
             toast('Сохранено');
-            eventTasksModal(event, editable).catch(fail);
-          } catch (error) { fail(error); }
+            if (!isCurrentDialog(originDialog) || !isUiCheckpointCurrent(actionCheckpoint)) return;
+            await reopen();
+          } catch (error) {
+            if (isCurrentDialog(originDialog)) { control.value = previous; fail(error); }
+          } finally { control.disabled = false; }
         });
         on('[data-task-edit]', 'click', (ev) => {
           const taskId = Number(ev.currentTarget.dataset.taskEdit);
           const task = data.items.find((t) => t.id === taskId);
-          eventTaskForm(event, task, editable);
+          eventTaskForm(event, task, reopen);
         });
         on('[data-task-delete]', 'click', (ev) => {
           const taskId = Number(ev.currentTarget.dataset.taskDelete);
-          confirmAction('Удалить задачу?', async () => {
+          confirmAction({title:'Удалить задачу?', body:'Задача будет удалена из события.', confirmLabel:'Удалить задачу'}, async () => {
+            const actionCheckpoint = pendingUiCheckpoint();
             try {
               await api('/events/' + event.id + '/tasks/' + taskId, { method: 'DELETE' });
-              eventTasksModal(event, editable).catch(fail);
+              if (!isUiCheckpointCurrent(actionCheckpoint)) return;
+              await reopen();
             } catch (error) { fail(error); }
           });
         });
-      });
+      }, back);
   }
 
-  function eventTaskForm(event, task, editable) {
+  function eventTaskForm(event, task, back) {
     // Один исполнитель, он же ответственный: список с галочками заменён на
     // выбор одного человека — спрашивать иначе не с кого.
     const current = task ? task.assignee_member_id : null;
@@ -2715,10 +3906,12 @@
       '<div class="btn-row"><button class="btn" id="etSave">Сохранить</button>' +
       '<button class="btn btn--ghost" id="etCancel">Отмена</button></div>',
       () => {
+        const originDialog = document.getElementById('modal');
         applyDateMask(document.getElementById('etDate'));
         syncDateInputs('etDate', 'etDateCalendar');
-        document.getElementById('etCancel').onclick = closeModal;
-        document.getElementById('etSave').onclick = async () => {
+        document.getElementById('etCancel').onclick = back;
+        submitOnce(document.getElementById('etSave'), 'Сохраняю…', async () => {
+          const actionCheckpoint = pendingUiCheckpoint();
           const title = document.getElementById('etTitle').value.trim();
           if (title.length < 2) { toast('Введите название'); return; }
           const dueRaw = document.getElementById('etDate').value.trim();
@@ -2734,10 +3927,11 @@
             if (task) await api('/events/' + event.id + '/tasks/' + task.id, { method: 'PATCH', body: payload });
             else await api('/events/' + event.id + '/tasks', { method: 'POST', body: payload });
             toast('Сохранено');
-            eventTasksModal(event, editable).catch(fail);
+            if (!isCurrentDialog(originDialog) || !isUiCheckpointCurrent(actionCheckpoint)) return;
+            await back();
           } catch (error) { fail(error); }
-        };
-      });
+        });
+      }, back);
   }
 
   function parseHeadcount(value) {
@@ -2750,87 +3944,182 @@
     return Number(raw);
   }
 
-  function attendanceModal(event) {
-    const checked = new Set(event.attended_member_ids);
+  const eventWrites = new Map();
+  function eventWriteKey(event, day) {
+    return [screenScopeKey(), event ? event.id : 'new-' + (day || '')].join(':');
+  }
+  function eventWritePending(key) {
+    if (!eventWrites.has(key)) return false;
+    toast('Сохранение ещё идёт. Дождитесь ответа.');
+    return true;
+  }
+  async function saveEventChange(key, path, options, fields) {
+    const request = api(path, options);
+    eventWrites.set(key, request);
+    fields.forEach(field => { field.disabled = true; });
+    try { return await request; }
+    finally {
+      fields.forEach(field => { field.disabled = false; });
+      eventWrites.delete(key);
+    }
+  }
+
+  const attendanceDrafts = new Map();
+  function attendanceModal(event,back) {
+    const key = eventWriteKey(event);
+    if (eventWritePending(key)) return;
+    const draft = attendanceDrafts.get(key);
+    const checked = new Set(draft?.ids || event.attended_member_ids);
     modal('Участники · ' + event.title,
+      (draft ? '<p class="row__sub" role="status">Черновик восстановлен</p>' : '') +
       '<div class="field"><label for="attTotal">Всего посетителей, включая гостей</label>' +
       '<input id="attTotal" type="text" inputmode="numeric" maxlength="7" placeholder="Например, 60" value="' +
-      esc(event.total_attendees == null ? '' : event.total_attendees) + '" />' +
+      esc(draft?.total ?? event.total_attendees ?? '') + '" />' +
       '<p class="row__sub">Общее число людей на мероприятии. Членов отделения отметьте отдельно ниже.</p></div>' +
-      '<div class="field"><input id="attSearch" placeholder="Поиск по ФИО" /></div>' +
+      '<div class="field"><input id="attSearch" aria-label="Поиск по ФИО" placeholder="Поиск по ФИО" /></div>' +
       '<div class="checklist" id="attList">' +
       event.members.map((member) =>
-        '<label data-name="' + esc(member.full_name.toLowerCase()) + '">' +
+        '<label data-name="' + esc(member.full_name.toLocaleLowerCase('ru').replace(/ё/g,'е')) + '">' +
         '<input type="checkbox" value="' + member.id + '"' + (checked.has(member.id) ? ' checked' : '') + ' />' +
         '<span>' + esc(member.full_name) + ' <span class="badge">' + esc(member.status_label) + '</span></span></label>').join('') +
       '</div>' +
       '<div class="btn-row"><button class="btn" id="attSave">Сохранить</button>' +
-      '<button class="btn btn--ghost" id="attClose">Отмена</button></div>',
+      '<button class="btn btn--ghost" id="attClose">К событию</button></div>',
       () => {
+        const originDialog = document.getElementById('modal');
         const search = document.getElementById('attSearch');
         search.addEventListener('input', () => {
-          const needle = search.value.trim().toLowerCase();
+          const needle = search.value.trim().toLocaleLowerCase('ru').replace(/ё/g,'е');
           document.querySelectorAll('#attList label').forEach((label) => {
             label.style.display = !needle || label.dataset.name.indexOf(needle) !== -1 ? 'flex' : 'none';
           });
         });
-        document.getElementById('attClose').onclick = closeModal;
-        document.getElementById('attSave').onclick = async () => {
-          const ids = Array.from(document.querySelectorAll('#attList input:checked')).map((input) => Number(input.value));
+        const idsNow = () => Array.from(originDialog.querySelectorAll('#attList input:checked'), el => Number(el.value));
+        const count = originDialog.querySelector('#attTotal');
+        const remember = () => attendanceDrafts.set(key, {ids:idsNow(),total:count.value});
+        count.oninput = remember;
+        originDialog.querySelector('#attList').onchange = remember;
+        document.getElementById('attClose').onclick = back;
+        submitOnce(document.getElementById('attSave'), 'Сохраняю…', async () => {
+          const actionCheckpoint = pendingUiCheckpoint();
+          const ids = idsNow();
+          const submittedDraft = attendanceDrafts.get(key);
           const total = parseHeadcount(document.getElementById('attTotal').value);
           if (total === undefined) return;
           try {
-            await api('/events/' + event.id + '/attendance', { method: 'PUT', body: { member_ids: ids, total_attendees: total } });
-            closeModal();
-            toast('Отмечено: ' + ids.length);
-            startRender(renderEvents);
-          } catch (error) { fail(error); }
-        };
-      });
+            const result = await saveEventChange(key, '/events/' + event.id + '/attendance',
+              {method:'PUT', body:{member_ids:ids, total_attendees:total}}, [count, ...originDialog.querySelectorAll('#attList input')]);
+            if (attendanceDrafts.get(key) === submittedDraft) attendanceDrafts.delete(key);
+            event.attended_member_ids = result.attended;
+            event.total_attendees = total;
+            if (!isCurrentDialog(originDialog) || !isUiCheckpointCurrent(actionCheckpoint)) return;
+            toast('Отмечено: ' + result.attended.length);
+            await back();
+          } catch (error) {
+            if (isCurrentDialog(originDialog) && isUiCheckpointCurrent(actionCheckpoint)) fail(error, originDialog.querySelector('#attSave'));
+          }
+        });
+      }, back);
   }
 
-  async function eventForm(event, prefillDate) {
-    const members = await api('/members?region_id=' + state.regionId);
-    const cellsData = state.me.role !== 'cell_leader' ? await api('/cells?region_id=' + state.regionId) : { items: [] };
+  // Keep interrupted forms within this session and their original authority scope.
+  const eventDrafts = new Map();
+  function refreshEventListAfterClose(generation) {
+    if (generation !== viewGen || !['events','dashboard'].includes(state.tab)) return;
+    if (document.querySelector('.modal-backdrop:not(.modal-backdrop--closing)')) {
+      onModalClose(() => queueMicrotask(() => refreshEventListAfterClose(generation)));
+    } else renderTab();
+  }
+
+  async function eventForm(event, prefillDate, back = closeModal) {
+    const draftKey = eventWriteKey(event, prefillDate);
+    if (eventWritePending(draftKey)) return;
+    const checkpoint = pendingUiCheckpoint();
+    let members, cellsData;
+    try {
+      [members,cellsData] = await Promise.all([api('/members?region_id=' + state.regionId),
+        state.me.role !== 'cell_leader' ? api('/cells?region_id=' + state.regionId) : {items:[]}]);
+    } catch (error) { if (isUiCheckpointCurrent(checkpoint)) fail(error); return; }
+    if (!isUiCheckpointCurrent(checkpoint)) return;
     const statuses = [['planned', 'Запланировано'], ['done', 'Проведено'], ['cancelled', 'Отменено']];
     const rules = [['', 'Без повтора'], ['weekly', 'Еженедельно'], ['biweekly', 'Раз в две недели'], ['monthly', 'Ежемесячно']];
+    const restored = eventDrafts.get(draftKey);
 
     modal(event ? 'Изменить мероприятие' : 'Новое мероприятие',
-      '<div class="field"><label>Название</label><input id="evTitle" value="' + esc(event ? event.title : '') + '" /></div>' +
+      (restored ? '<div class="event-draft" role="status">Черновик восстановлен <button type="button" class="btn btn--ghost btn--small" id="evDiscardDraft">Удалить черновик</button></div>' : '') +
+      '<div class="field"><label>Название</label><input id="evTitle" maxlength="128" value="' + esc(event ? event.title : '') + '" /></div>' +
       '<div class="field"><label>Дата</label><input id="evDate" type="date" value="' + esc(event ? event.date : (prefillDate || todayIsoLocal())) + '" /></div>' +
       '<div class="field"><label>Время</label><input id="evTime" type="time" value="' + esc(event && event.time ? event.time : '') + '" /></div>' +
-      '<div class="field"><label for="evTotal">Всего посетителей, включая гостей</label>' +
+      '<div class="field"><label for="evLocation">Место</label><input id="evLocation" maxlength="256" value="' + esc(event && event.location || '') + '" /></div>' +
+      '<div class="field"><label for="evDescription">Описание</label><textarea id="evDescription" maxlength="4000">' + esc(event ? event.description || '' : '') + '</textarea></div>' +
+      '<details class="event-options"><summary>Дополнительные параметры</summary>' +
+      '<div class="field"' + (event ? '' : ' hidden') + '><label for="evTotal">Всего посетителей, включая гостей</label>' +
       '<input id="evTotal" inputmode="numeric" maxlength="7" placeholder="Заполните после мероприятия" value="' +
       esc(event && event.total_attendees != null ? event.total_attendees : '') + '" /></div>' +
       (cellsData.items.length ? '<div class="field"><label>Вузовская ячейка</label><select id="evCell"><option value="">— Регионально-городское —</option>' +
         cellsData.items.map((c) => '<option value="' + c.id + '"' + (event && event.cell_id === c.id ? ' selected' : '') + '>' + esc(c.name) + '</option>').join('') +
         '</select></div>' : '') +
-      '<div class="field"><label>Статус</label><select id="evStatus">' +
+      '<div class="field"' + (event ? '' : ' hidden') + '><label>Статус</label><select id="evStatus">' +
       statuses.map((s) => '<option value="' + s[0] + '"' + (event && event.status === s[0] ? ' selected' : '') + '>' + s[1] + '</option>').join('') + '</select></div>' +
       '<div class="field"><label>Ответственный</label><select id="evResponsible"><option value="">—</option>' +
       members.items.map((m) => '<option value="' + m.id + '"' + (event && event.responsible_member_id === m.id ? ' selected' : '') + '>' + esc(m.full_name) + '</option>').join('') +
       '</select></div>' +
       '<div class="field"><label>Планируемый бюджет, ₽</label><input id="evBudget" inputmode="decimal" value="' +
-      (event && event.planned_budget ? (event.planned_budget / 100) : '') + '" /></div>' +
+      (event && event.planned_budget != null ? (event.planned_budget / 100) : '') + '" /></div>' +
       '<div class="field"><label>Повтор</label><select id="evRule">' +
       rules.map((r) => '<option value="' + r[0] + '"' + (event && event.recurrence_rule === r[0] ? ' selected' : '') + '>' + r[1] + '</option>').join('') + '</select></div>' +
       '<div class="field" id="evUntilField"><label>Повторять до</label><input id="evUntil" type="date" value="' + esc(event ? event.recurrence_until || '' : '') + '" /></div>' +
-      '<div class="field"><label>Описание</label><textarea id="evDescription">' + esc(event ? event.description || '' : '') + '</textarea></div>' +
+      '</details>' +
       '<div class="btn-row"><button class="btn" id="evSave">Сохранить</button>' +
       '<button class="btn btn--ghost" id="evCancel">Отмена</button></div>',
       () => {
         const ruleSelect = document.getElementById('evRule');
+        const formDialog = document.getElementById('modal'), formGeneration = viewGen;
+        const fields = Array.from(formDialog.querySelectorAll('input,select,textarea'));
+        const initial = Object.fromEntries(fields.map(field => [field.id,field.value]));
+        const draft = restored || {values:initial, fingerprint:'', submissionKey:null};
+        const controls = formDialog.querySelector('.event-options');
+        let saved = false;
+        fields.forEach(field => {
+          if (Object.prototype.hasOwnProperty.call(draft.values,field.id)) field.value = draft.values[field.id];
+        });
+        controls.open = Boolean(draft.expanded);
+        const preserveDraft = () => {
+          if (saved) return;
+          draft.values = Object.fromEntries(fields.map(field => [field.id,field.value]));
+          draft.expanded = controls.open;
+          if (JSON.stringify(draft.values) === JSON.stringify(initial)) {
+            if (eventDrafts.get(draftKey) === draft) eventDrafts.delete(draftKey);
+          } else {
+            eventDrafts.set(draftKey,draft);
+          }
+        };
+        fields.forEach(field => { field.addEventListener('input',preserveDraft); field.addEventListener('change',preserveDraft); });
+        controls.addEventListener('toggle',preserveDraft);
+        modalCleanups.push(preserveDraft);
+        const discardDraft = document.getElementById('evDiscardDraft');
+        if (discardDraft) discardDraft.onclick = () => {
+          saved = true;
+          eventDrafts.delete(draftKey);
+          closeModal(true);
+          eventForm(event,prefillDate,back).catch(fail);
+        };
         const untilField = document.getElementById('evUntilField');
         const syncUntilVisibility = () => { untilField.style.display = ruleSelect.value ? '' : 'none'; };
         syncUntilVisibility();
         ruleSelect.addEventListener('change', syncUntilVisibility);
-        document.getElementById('evCancel').onclick = closeModal;
-        document.getElementById('evSave').onclick = async () => {
+        document.getElementById('evCancel').onclick = back;
+        submitOnce(document.getElementById('evSave'), 'Сохраняю…', async () => {
           const title = document.getElementById('evTitle').value.trim();
-          if (title.length < 2) { toast('Введите название'); return; }
+          if (title.length < 2) { fieldError('evTitle','Введите название'); return; }
           const description = document.getElementById('evDescription').value.trim();
-          if (!description) { toast('Введите описание'); return; }
-          const budgetRaw = document.getElementById('evBudget').value.replace(',', '.').trim();
+          if (!description) { fieldError('evDescription','Введите описание'); return; }
+          const budgetField = document.getElementById('evBudget');
+          const budgetRaw = budgetField.value.trim();
+          let plannedBudget = null;
+          try { if (budgetRaw) plannedBudget = parseRubles(budgetRaw, true); }
+          catch (error) { controls.open = true; fieldError('evBudget',error.message); return; }
+          budgetField.removeAttribute('aria-invalid');
           const total = parseHeadcount(document.getElementById('evTotal').value);
           if (total === undefined) return;
           const rule = document.getElementById('evRule').value;
@@ -2840,25 +4129,39 @@
             title: title,
             date: document.getElementById('evDate').value,
             time: document.getElementById('evTime').value || null,
+            location: document.getElementById('evLocation').value.trim() || null,
             description: description,
             responsible_member_id: responsible ? Number(responsible) : null,
             cell_id: evCellEl ? (evCellEl.value ? Number(evCellEl.value) : null) : undefined,
             status: document.getElementById('evStatus').value,
-            planned_budget: budgetRaw ? Math.round(parseFloat(budgetRaw) * 100) : null,
+            planned_budget: plannedBudget,
             total_attendees: total,
             is_recurring: Boolean(rule),
             recurrence_rule: rule || null,
-            recurrence_until: document.getElementById('evUntil').value || null,
+            recurrence_until: rule ? document.getElementById('evUntil').value || null : null,
           };
           try {
-            if (event) await api('/events/' + event.id, { method: 'PATCH', body: payload });
-            else await api('/events', { method: 'POST', body: Object.assign({ region_id: state.regionId }, payload) });
+            const body = event ? payload : Object.assign({region_id:state.regionId},payload);
+            const fingerprint = JSON.stringify(body);
+            if (fingerprint !== draft.fingerprint) { draft.fingerprint = fingerprint; draft.submissionKey = idempotencyKey(); }
+            const headers = {'Idempotency-Key':draft.submissionKey};
+            preserveDraft();
+            await saveEventChange(draftKey, event ? '/events/' + event.id : '/events',
+              {method:event ? 'PATCH' : 'POST', headers, body}, discardDraft ? [...fields,discardDraft] : fields);
+            saved = true;
+            if (eventDrafts.get(draftKey) === draft) eventDrafts.delete(draftKey);
+            if (!isCurrentDialog(formDialog) || formGeneration !== viewGen) {
+              refreshEventListAfterClose(formGeneration);
+              return;
+            }
             closeModal();
             toast('Сохранено');
-            startRender(renderEvents);
-          } catch (error) { fail(error); }
-        };
-      });
+            if (['events','dashboard'].includes(state.tab)) renderTab();
+          } catch (error) {
+            if (isCurrentDialog(formDialog) && formGeneration === viewGen) fail(error, formDialog.querySelector('#evSave'));
+          }
+        });
+      }, back);
   }
 
   // --- Документы ------------------------------------------------------------
@@ -2870,14 +4173,14 @@
     const rows = data.items.length ? data.items.map((doc) =>
       '<div class="row"><div class="row__main"><div class="row__title">' + esc(doc.title) + '</div>' +
       '<div class="row__sub">' + esc(doc.doc_type || 'Без типа') + ' · ' + Math.max(1, Math.round(doc.size_bytes / 1024)) + ' КБ' +
-      (doc.event_title ? ' · 🎪 ' + esc(doc.event_title) : '') +
+      (doc.event_title ? ' · ' + esc(doc.event_title) : '') +
       (doc.author_name ? ' · ' + esc(doc.author_name) : '') + '</div></div>' +
-      '<div class="row__side"><button class="btn btn--ghost btn--small" aria-label="Скачать документ" data-doc-download="' + doc.id + '" data-name="' + esc(doc.original_name) + '"><svg class="btn__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M5 16v4h14v-4"/></svg></button>' +
-      (canEdit() ? '<button class="btn btn--ghost btn--small" data-doc-delete="' + doc.id + '">✕</button>' : '') +
+      '<div class="row__side"><button class="btn-icon" aria-label="Скачать документ" data-doc-download="' + doc.id + '" data-name="' + esc(doc.original_name) + '"><svg class="btn__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M5 16v4h14v-4"/></svg></button>' +
+      (canEdit() ? '<button class="btn-icon" aria-label="Удалить документ «' + esc(doc.title) + '»" data-doc-delete="' + doc.id + '">' + tabIcon('trash') + '</button>' : '') +
       '</div></div>').join('') : '<div class="empty">Документов нет</div>';
 
     setView(
-      (canEdit() ? '<button class="btn btn--block" id="uploadDoc">⬆️ Загрузить документ</button>' : '') +
+      (canEdit() ? '<button class="btn btn--block" id="uploadDoc">' + tabIcon('upload') + '<span>Загрузить документ</span></button>' : '') +
       '<div class="card">' + rows + '</div>'
     , gen);
 
@@ -2889,10 +4192,11 @@
       document.getElementById('uploadDoc').onclick = () => uploadModal().catch(fail);
       on('[data-doc-delete]', 'click', (event) => {
         const id = event.currentTarget.dataset.docDelete;
-        confirmAction('Удалить документ?', async () => {
+        confirmAction({title:'Удалить документ?', body:'Документ будет удалён из раздела.', confirmLabel:'Удалить документ'}, async () => {
+          const checkpoint = pendingUiCheckpoint();
           try {
             await api('/documents/' + id, { method: 'DELETE' });
-            startRender(renderDocuments);
+            if (isUiCheckpointCurrent(checkpoint)) startRender(renderDocuments);
           } catch (error) { fail(error); }
         });
       });
@@ -2900,7 +4204,9 @@
   }
 
   async function uploadModal() {
+    const checkpoint = pendingUiCheckpoint();
     const events = await api('/events?region_id=' + state.regionId + '&scope=all');
+    if (!isUiCheckpointCurrent(checkpoint)) return;
     modal('Загрузка документа',
       '<div class="field"><label>Название</label><input id="docTitle" /></div>' +
       '<div class="field"><label>Тип</label><select id="docType">' +
@@ -2912,10 +4218,11 @@
       '<div class="btn-row"><button class="btn" id="docSave">Загрузить</button>' +
       '<button class="btn btn--ghost" id="docClose">Отмена</button></div>',
       () => {
+        const formDialog = document.getElementById('modal'), formGeneration = viewGen;
         document.getElementById('docClose').onclick = closeModal;
-        document.getElementById('docSave').onclick = async () => {
+        submitOnce(document.getElementById('docSave'), 'Загружаю…', async () => {
           const fileInput = document.getElementById('docFile');
-          if (!fileInput.files.length) { toast('Выберите файл'); return; }
+          if (!fileInput.files.length) { fieldError('docFile','Выберите файл'); return; }
           const form = new FormData();
           form.append('region_id', state.regionId);
           form.append('title', document.getElementById('docTitle').value.trim() || fileInput.files[0].name);
@@ -2925,11 +4232,12 @@
           form.append('file', fileInput.files[0]);
           try {
             await api('/documents', { method: 'POST', body: form });
-            closeModal();
             toast('Загружено');
-            startRender(renderDocuments);
+            if (!isCurrentDialog(formDialog)) return;
+            closeModal();
+            if (formGeneration === viewGen && state.tab === 'documents') startRender(renderDocuments);
           } catch (error) { fail(error); }
-        };
+        });
       });
   }
 
@@ -2962,36 +4270,17 @@
         : '') +
       '</button>').join('') : '<div class="empty">Вузовских ячеек в этом отделении нет</div>';
 
-    const exports = '<div class="card"><div class="card__title">Выгрузка ячеек</div>' +
-      '<div class="field"><label for="cellExportScope">Регионы</label><select id="cellExportScope"><option value="current">Текущий регион</option><option value="all">Все доступные регионы</option></select></div>' +
-      '<div class="field"><label for="cellExportCell">Ячейка</label><select id="cellExportCell"><option value="">Все ячейки</option>' + data.items.map(c => '<option value="' + c.id + '">' + esc(c.name) + '</option>').join('') + '</select></div>' +
-      '<div class="btn-row">' + [['list','Список ячеек'],['members','Численность и состав'],['finance','Финансы'],['all','Всё вместе']].map(([id,label]) => '<button class="btn btn--ghost" data-cell-export="' + id + '">' + label + '</button>').join('') + '</div><div id="cellExportResult" aria-live="polite"></div></div>';
-    setView(rows + exports, gen);
-    const cellScope = document.getElementById('cellExportScope');
-    const cellChoice = document.getElementById('cellExportCell');
-    cellScope.onchange = () => { cellChoice.value = ''; cellChoice.disabled = cellScope.value === 'all'; };
-    let exportBusy = false;
-    on('[data-cell-export]', 'click', async (event) => {
-      const buttons = [...document.querySelectorAll('[data-cell-export]')];
-      if (exportBusy) return;
-      exportBusy = true;
-      const mode = event.currentTarget.dataset.cellExport;
-      const scope = document.getElementById('cellExportScope');
-      const result = document.getElementById('cellExportResult');
-      buttons.forEach(b => b.disabled = true); scope.disabled = true; cellChoice.disabled = true;
-      result.textContent = 'Формирую Excel…';
-      try {
-        const file = await api('/downloads/prepare', {method:'POST', body:{kind:'cells',mode:mode,cell_id:Number(document.getElementById('cellExportCell').value) || null,region_id:scope.value === 'all' ? null : state.regionId}});
-        if (!result.isConnected) return;
-        result.innerHTML = '<p>Файл готов. Ссылка действует 10 минут.</p><a class="btn" id="cellExportDownload" href="' + esc(new URL(file.url, location.origin).href) + '" download="' + esc(file.filename) + '">Скачать Excel</a>';
-        wireDownloadLink(document.getElementById('cellExportDownload'), file);
-      } catch(error) { if (result.isConnected) result.textContent = error.message; fail(error); }
-      finally { exportBusy = false; buttons.forEach(b => b.disabled = false); scope.disabled = false; cellChoice.disabled = scope.value === 'all'; }
-    });
+    setView('<div class="btn-row"><button class="btn btn--ghost" id="cellsReport">' + tabIcon('download') + 'Скачать отчёт</button></div>' + rows, gen);
+    document.getElementById('cellsReport').onclick = () => openContextReport({kind:'cells', region:String(state.regionId), cell:'', mode:'list'});
 
     on('[data-cell]', 'click', (event) => {
       cellDetail(Number(event.currentTarget.dataset.cell)).catch(fail);
     });
+    if (returnToCell && returnToCell.scope === screenScopeKey()) {
+      const target = returnToCell;
+      returnToCell = null;
+      if (data.items.some(item => item.id === target.id)) await cellDetail(target.id, target.tab);
+    }
   }
 
   const cellStatuses = {registered:'Зарегистрированная ячейка', administration_support:'Поддержка администрации', forming:'В процессе формирования'};
@@ -3016,14 +4305,16 @@
   // телефоне это бесконечная прокрутка внутри шторки, где не найти нужное.
   // Теперь вкладки, а правка спрятана за кнопку: её открывают редко, а места
   // она занимала больше всего.
-  async function cellDetail(cellId) {
+  async function cellDetail(cellId, initialTab = 'members') {
+    const checkpoint = pendingUiCheckpoint();
     const cell = await api('/cells/' + cellId);
+    if (!isUiCheckpointCurrent(checkpoint)) return;
     const editable = canEdit();
     // Назначение руководителя ячейки — только настоящему руководителю
     // отделения (и superuser), не руководителю самой ячейки, даже если тому
     // формально можно править название (см. api/routers/cells.py).
     const canAssignCellLeader = state.me.role === 'leader' || state.me.role === 'superuser';
-    let tab = 'members';
+    let tab = initialTab;
     let editing = false;
 
     const head = () =>
@@ -3065,7 +4356,7 @@
       '<div class="row__sub">' + (cell.vk_url ? esc(cell.vk_url) : 'страница не указана') + '</div></div>' +
       '<div class="row__side link-acts">' +
       (cell.vk_url
-        ? '<a href="' + esc(cell.vk_url) + '" target="_blank" rel="noopener">открыть</a>'
+        ? '<a class="btn btn--ghost" href="' + esc(cell.vk_url) + '" target="_blank" rel="noopener">Открыть</a>'
         : '') +
       (editable
         ? '<button type="button" class="duty__act" id="cellVkEdit">' +
@@ -3105,6 +4396,11 @@
     };
 
     const wire = () => {
+      const exportButton = document.getElementById('cellReport');
+      if (exportButton) exportButton.onclick = () => {
+        closeModal(true);
+        openContextReport({kind:'cells', region:String(state.regionId), cell:String(cellId), mode:'all'}, {id:cellId, tab});
+      };
       on('[data-ctab]', 'click', (event) => { tab = event.currentTarget.dataset.ctab; editing = false; draw(); });
 
       const statusInput = document.getElementById('cellFormationStatus');
@@ -3158,7 +4454,8 @@
       });
     };
 
-    modal(cell.name, '<div id="cellBody" class="stack"></div>', draw);
+    modal(cell.name, '<div id="cellBody" class="stack"></div><div class="btn-row"><button class="btn btn--ghost" id="cellReport">' +
+      tabIcon('download') + 'Скачать отчёт</button></div>', draw);
   }
 
   // Состав ячейки — готовый и короткий список: выбирать не из кого, кроме
@@ -3211,60 +4508,156 @@
   }
 
   async function renderTasks(gen) {
-    // В личном кабинете исходящих нет — и переключателя тоже. Если человек
-    // ушёл сюда из управления, оставив «Поставленные мной», он оказался бы в
-    // пустом ящике без кнопки вернуться.
-    if (state.cabinetMode === 'personal') state.tasksBox = 'inbox';
-    else if (state.me.has_personal_cabinet) state.tasksBox = 'outbox';
-    const data = await api('/tasks?box=' + state.tasksBox + '&' + tasksScope());
-
-    // Задача мероприятия и обычная лежат в одном ящике: для человека это
-    // одинаково работа. Отличаются подписью — у первой вместо «от кого»
-    // стоит название мероприятия.
-    const rows = data.items.length ? data.items.map((task) =>
-      '<div class="row row--clickable" data-task="' + task.id + '">' +
-      '<div class="row__main"><div class="row__title">' + (task.is_unread ? '<span class="task-unread" role="img" aria-label="Новая задача"></span>' : '') + esc(task.title) + '</div>' +
-      '<div class="row__sub">' +
-      esc(task.kind === 'event'
-        ? task.from_name || 'мероприятие'
-        : (state.tasksBox === 'inbox' ? 'от ' + (task.from_name || '') : 'кому: ' + (task.to_name || ''))) +
-      (task.deadline ? ' · <span class="nowrap">до ' + dateNum(task.deadline) + '</span>' : '') + '</div></div>' +
-      '<div class="row__side row__side--tight"><span class="badge badge--' + task.effective_status + '">' + esc(task.status_label) + '</span></div>' +
-      '</div>').join('') : '<div class="empty">Задач нет</div>';
-
-    setView(
-      // «Поставленные мной» — только там, где их можно поставить. В личном
-      // кабинете этот ящик всегда пуст, и у корпоранта он выглядел загадкой.
-      (data.can_assign
-        ? '<div class="chips">' +
-          (data.has_inbox ? '<button class="chip' + (state.tasksBox === 'inbox' ? ' chip--active' : '') + '" data-box="inbox">Мои задачи</button>' : '') +
-          '<button class="chip' + (state.tasksBox === 'outbox' ? ' chip--active' : '') + '" data-box="outbox">Поставленные мной</button>' +
-          '</div>'
-        : '') +
-      (data.can_assign ? '<button class="btn btn--block" id="addTask"><svg class="btn__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Поставить задачу</button>' : '') +
-      '<div class="card">' + rows + '</div>'
-    , gen);
-
-    on('[data-box]', 'click', (event) => {
-      state.tasksBox = event.currentTarget.dataset.box;
-      startRender(renderTasks);
+    const personal = state.cabinetMode === 'personal';
+    const context = [state.me.id, state.cabinetMode, state.cabinetMode === 'region' ? state.regionId : 'all'].join(':');
+    const preferences = state.tasksViews[context] || (state.tasksViews[context] = {
+      box: personal || !state.me.has_personal_cabinet ? 'inbox' : 'outbox', status: 'active', query: '',
     });
+    // Restore a box only when entering another account/cabinet/region. A local
+    // rerender must retain the user's choice and taskForm's explicit outbox.
+    if (state.tasksContext !== context) {
+      state.tasksContext = context;
+      state.tasksBox = preferences.box;
+    }
+    if (state.tasksRequestedBox) {
+      state.tasksBox = state.tasksRequestedBox;
+      state.tasksRequestedBox = null;
+    }
+    if (personal) state.tasksBox = 'inbox';
+    let box = state.tasksBox;
+    let data = await api('/tasks?box=' + box + '&' + tasksScope());
+    if (gen !== viewGen) throw STALE_RENDER;
+    if (!personal && !data.has_inbox && box === 'inbox') {
+      state.tasksBox = box = 'outbox';
+      data = await api('/tasks?box=outbox&' + tasksScope());
+      if (gen !== viewGen) throw STALE_RENDER;
+    }
+    preferences.box = box;
+    const linkedRecord = state.pendingTaskLink;
+    if (linkedRecord && linkedRecord.box === box && !linkedRecord.displayOnly &&
+        !data.items.some(task => String(task.id) === String(linkedRecord.item.id))) data.items.unshift(linkedRecord.item);
+    const isActive = task => task.status !== 'done' && task.status !== 'cancelled';
+    const activeCount = data.items.filter(isActive).length;
+    const shownItems = (status = preferences.status) => {
+      const query = preferences.query.trim().toLocaleLowerCase('ru').replace(/ё/g,'е');
+      return data.items.filter(task => (status === 'all' || isActive(task)) &&
+        (!query || [task.title, task.text, task.from_name, task.to_name].filter(Boolean).join(' ').toLocaleLowerCase('ru').replace(/ё/g,'е').includes(query)));
+    };
+    async function acknowledgeList() {
+      if (state.me.impersonated_by) return;
+      const unseen = data.items.filter(task => task.is_new_arrival)
+        .map(task => ({id:String(task.id), submitted_at:task.submitted_at || null})).concat(data.older_arrivals || []);
+      if (!unseen.length) return;
+      try {
+        for (let index = 0; index < unseen.length; index += 400) {
+          await api('/tasks/visit', {method:'POST', body:{box, items:unseen.slice(index, index + 400)}});
+        }
+        await refreshMe();
+      } catch (error) {
+        if (gen === viewGen) fail(error);
+      }
+    }
+
+    setView('<div class="tasks-layout">' +
+      '<div class="tasks-toolbar">' +
+      (data.can_assign && data.has_inbox ? '<div class="chips tasks-boxes" aria-label="Ящик задач">' +
+        '<button class="chip' + (box === 'inbox' ? ' chip--active' : '') + '" data-box="inbox" aria-pressed="' + (box === 'inbox') + '">Мне</button>' +
+        '<button class="chip' + (box === 'outbox' ? ' chip--active' : '') + '" data-box="outbox" aria-pressed="' + (box === 'outbox') + '">Я поручил</button></div>' :
+        (!personal && box === 'outbox' ? '<span class="tasks-context">Поручения</span>' : '')) +
+      (data.can_assign ? '<button type="button" class="btn tasks-create" id="addTask" aria-label="Поставить задачу">' + tabIcon('plus') + '<span>Создать</span></button>' : '') + '</div>' +
+      '<div class="field tasks-search"><label class="sr-only" for="taskSearch">Поиск задач</label><input id="taskSearch" type="search" maxlength="128" placeholder="Поиск задач" value="' + esc(preferences.query) + '" autocomplete="off"></div>' +
+      '<div class="chips tasks-filters" aria-label="Статус задач"><button class="chip' + (preferences.status === 'active' ? ' chip--active' : '') + '" data-task-filter="active" aria-pressed="' + (preferences.status === 'active') + '">Активные <span class="tasks-segment-count">' + activeCount + '</span></button>' +
+      '<button class="chip' + (preferences.status === 'all' ? ' chip--active' : '') + '" data-task-filter="all" aria-pressed="' + (preferences.status === 'all') + '">Все <span class="tasks-segment-count">' + data.items.length + '</span></button></div>' +
+      '<div class="card card--rows task-list" id="taskList" aria-label="Список задач"></div>' +
+      '<button type="button" id="taskOlder" class="btn btn--ghost btn--block" hidden>Показать ещё</button></div>', gen);
+    const olderButton = document.getElementById('taskOlder');
+    olderButton.onclick = async () => {
+      olderButton.disabled = true;
+      const query = preferences.query;
+      try {
+        do {
+          const page = await api('/tasks?box=' + box + '&' + tasksScope() + '&' + new URLSearchParams(data.next_page));
+          if (gen !== viewGen) return;
+          data.items.push(...page.items);
+          data.next_page = page.next_page;
+        } while (data.next_page && query.trim() && preferences.query === query && !shownItems('all').length);
+        if (query.trim() && preferences.query === query && !shownItems().length && shownItems('all').length) selectStatus('all');
+        else paintList();
+      } catch (error) { if (gen === viewGen) fail(error); }
+      finally { olderButton.disabled = false; }
+    };
+
+    function paintList() {
+      if (gen !== viewGen) return;
+      const items = shownItems();
+      olderButton.hidden = !data.next_page;
+      olderButton.textContent = preferences.query.trim() ? 'Искать в предыдущих задачах' : 'Показать ещё';
+      const counts = view().querySelectorAll('.tasks-segment-count');
+      counts[0].textContent = data.next_page ? '' : data.items.filter(isActive).length;
+      counts[1].textContent = data.items.length + (data.next_page ? '+' : '');
+      const list = document.getElementById('taskList');
+      const rows = items.map(task => '<button type="button" class="row row--clickable" data-task="' + esc(String(task.id)) + '">' +
+        '<div class="row__main"><div class="row__title">' + (task.is_unread ? '<span class="task-unread" role="img" aria-label="Новая задача"></span>' : '') + esc(task.title) + '</div>' +
+        '<div class="row__sub">' + esc(task.kind === 'event' ? task.from_name || 'Мероприятие' :
+          (box === 'inbox' ? 'от ' + (task.from_name || '') : 'кому: ' + (task.to_name || ''))) +
+        (task.deadline ? ' · <span class="nowrap">до ' + dateNum(task.deadline) + '</span>' : '') + '</div></div>' +
+        '<div class="row__side row__side--tight"><span class="badge badge--' + esc(task.effective_status) + '">' + esc(task.status_label) + '</span></div></button>').join('');
+      list.innerHTML = rows || '<div class="empty task-empty"><h2>' +
+        (preferences.query.trim() ? 'Ничего не найдено' : data.items.length && preferences.status === 'active' ? 'Нет активных задач' : 'Задач пока нет') + '</h2>' +
+        (preferences.query.trim() && preferences.status === 'active' && shownItems('all').length
+          ? '<button class="btn btn--ghost btn--small" id="taskShowAll">Искать во всех задачах</button>'
+          : preferences.query.trim() ? '<button class="btn btn--ghost btn--small" id="taskResetSearch">Сбросить поиск</button>' :
+          data.items.length && preferences.status === 'active' ? '<button class="btn btn--ghost btn--small" id="taskShowAll">Показать все</button>' : '') + '</div>';
+      on('[data-task]', 'click', async event => {
+        const task = data.items.find(item => String(item.id) === event.currentTarget.dataset.task);
+        if (!task) return;
+        taskCard(task);
+        if (!task.is_unread || state.me.impersonated_by) return;
+        try {
+          await api('/tasks/seen', {method:'POST', body:{box, items:[{id:String(task.id), submitted_at:task.submitted_at || null}]}});
+          task.is_unread = false;
+          if (gen === viewGen) paintList();
+        } catch (error) { if (gen === viewGen) fail(error); }
+      }, list);
+      const reset = document.getElementById('taskResetSearch');
+      if (reset) reset.onclick = () => { preferences.query = ''; document.getElementById('taskSearch').value = ''; paintList(); document.getElementById('taskSearch').focus(); };
+      const all = document.getElementById('taskShowAll');
+      if (all) all.onclick = () => selectStatus('all');
+      return items;
+    }
+    function selectStatus(status) {
+      preferences.status = status;
+      document.querySelectorAll('[data-task-filter]').forEach(button => {
+        const selected = button.dataset.taskFilter === status;
+        button.classList.toggle('chip--active', selected); button.setAttribute('aria-pressed', String(selected));
+      });
+      paintList();
+    }
+    on('[data-box]', 'click', event => { state.tasksBox = event.currentTarget.dataset.box; preferences.box = state.tasksBox; startRender(renderTasks); });
+    on('[data-task-filter]', 'click', event => selectStatus(event.currentTarget.dataset.taskFilter));
+    // Filtering a loaded list never issues a request or replaces the input.
+    document.getElementById('taskSearch').oninput = event => { preferences.query = event.target.value; paintList(); };
     const add = document.getElementById('addTask');
     if (add) add.onclick = () => taskForm().catch(fail);
-    on('[data-task]', 'click', (event) => {
-      const task = data.items.find((t) => String(t.id) === event.currentTarget.dataset.task);
-      const dot = event.currentTarget.querySelector('.task-unread');
-      if (dot) dot.remove();
-      if (task) taskCard(task);
-    });
-    const unseen = data.items.filter((task) => task.is_unread);
-    if (unseen.length) {
-      await api('/tasks/seen', {method: 'POST', body: {items: unseen.map((task) => ({id: String(task.id), submitted_at: task.submitted_at || null}))}});
-      await refreshMe();
+    const linked = state.pendingTaskLink;
+    if (linked && linked.box === box) {
+      state.pendingTaskLink = null;
+      preferences.status = 'all'; preferences.query = '';
+      document.getElementById('taskSearch').value = '';
+      selectStatus('all');
+      taskCard(linked.item);
+      if (linked.item.is_unread && !state.me.impersonated_by) {
+        try {
+          await api('/tasks/seen', {method:'POST', body:{box:linked.originalBox || box, items:[{id:String(linked.item.id), submitted_at:linked.item.submitted_at || null}]}});
+          linked.item.is_unread = false;
+        } catch (error) { if (gen === viewGen) fail(error); }
+      }
     }
+    paintList();
+    await acknowledgeList();
   }
 
-  function taskCard(task) {
+  function taskCard(task, back = closeModal) {
     const isEvent = task.kind === 'event';
     const isAssignee = isEvent || task.to_user_id === state.me.id;
     const isAuthor = !isEvent && task.from_user_id === state.me.id;
@@ -3304,9 +4697,11 @@
       actions.map((a) => '<button class="' + a[2] + '" data-status="' + a[0] + '">' + a[1] + '</button>').join('') +
       '<button class="btn btn--ghost" id="taskClose">Закрыть</button></div>',
       () => {
-        document.getElementById('taskClose').onclick = closeModal;
+        document.getElementById('taskClose').onclick = back;
         on('[data-status]', 'click', async (event) => {
           const action = event.currentTarget.dataset.status;
+          const originDialog = event.currentTarget.closest('.modal');
+          const actionGeneration = viewGen;
           // Снятие — не статус, а удаление: спрашиваем, потому что вернуть
           // задачу будет нечем, её больше нет.
           if (action === 'delete') {
@@ -3318,10 +4713,9 @@
             }, async () => {
               try {
                 await api('/tasks/' + task.id, { method: 'DELETE' });
-                closeModal();
                 toast('Задача снята');
                 await refreshMe();
-                startRender(renderTasks);
+                if (actionGeneration === viewGen && state.tab === 'tasks') startRender(renderTasks);
               } catch (error) { fail(error); }
             });
             return;
@@ -3331,66 +4725,176 @@
               ? '/tasks/event/' + String(task.id).replace('event-', '') + '/status'
               : '/tasks/' + task.id + '/status';
             await api(path, { method: 'POST', body: { status: action } });
-            closeModal();
+            if (actionGeneration !== viewGen) return;
+            if (isCurrentDialog(originDialog)) closeModal();
             await refreshMe();
-            startRender(renderTasks);
-          } catch (error) { fail(error); }
+            const refreshList = () => {
+              if (actionGeneration === viewGen && state.tab === 'tasks') startRender(renderTasks);
+            };
+            const currentDialog = document.getElementById('modal');
+            if (isCurrentDialog(currentDialog)) onModalClose(refreshList);
+            else refreshList();
+          } catch (error) { if (isCurrentDialog(originDialog)) fail(error); }
         });
-      });
-    // Открыли — кружок гаснет. У задачи мероприятия свой адрес: отметка о
-    // прочтении лежит рядом с назначением, а не в самой задаче.
-    const readPath = isEvent
-      ? '/tasks/event/' + String(task.id).replace('event-', '') + '/read'
-      : '/tasks/' + task.id + '/read';
-    api(readPath, { method: 'POST' }).then(refreshMe).catch(() => {});
+      }, back);
   }
 
-  async function taskForm(assigneeId) {
-    const people = await api('/tasks/assignees?' + tasksScope());
+  // Keep an unconfirmed submission in this cabinet until the server confirms
+  // it or its author discards it. Closing the sheet doesn't cancel a request.
+  const taskSubmissions = new Map();
+  async function taskForm(assigneeId, signal) {
+    const checkpoint = pendingUiCheckpoint();
+    const scope = screenScopeKey(), draftKey = [scope, assigneeId || 'new'].join(':');
+    const people = await api('/tasks/assignees?' + tasksScope(), {signal});
+    if (signal?.aborted || !isUiCheckpointCurrent(checkpoint)) return;
+    const previous = taskSubmissions.get(draftKey);
+    if (previous?.sending) { toast('Задача ещё отправляется'); return; }
     if (!people.items.length) { toast('Нет доступных исполнителей'); return; }
     if (assigneeId && !people.items.some((p) => p.id === assigneeId)) {
       toast('Этому участнику сейчас нельзя назначить задачу'); return;
     }
 
+    const initialRecipient = previous
+      ? people.items.find(person => person.id === previous.payload.to_user_id)
+      : people.items.find(person => person.id === assigneeId) || (people.items.length === 1 ? people.items[0] : null);
+    const chooseRecipient = people.items.length > 1 || !initialRecipient;
+    const recipientLabel = person => [person.full_name, person.role_label].filter(Boolean).join(' · ');
+    const recipientValue = person => person ? esc(recipientLabel(person)) : 'Выберите исполнителя';
     modal('Новая задача',
-      '<div class="field"><label>Исполнитель</label><select id="tAssignee">' +
-      people.items.map((p) => '<option value="' + p.id + '"' + (p.id === assigneeId ? ' selected' : '') + '>' + esc(p.full_name) + (p.role_label ? ' · ' + esc(p.role_label) : '') + '</option>').join('') +
-      '</select></div>' +
-      '<div class="field"><label>Название</label><input id="tTitle" /></div>' +
-      '<div class="field"><label>Описание</label><textarea id="tText"></textarea></div>' +
-      '<div class="field"><label>Срок</label><div class="date-choice">' +
-      '<input id="tDeadline" placeholder="20.02.2026" inputmode="numeric" />' +
+      '<div id="taskRecovery"' + (previous ? '' : ' hidden') + '><p class="row__sub" role="status">Отправка не подтверждена. Проверьте, появилась ли задача.</p>' +
+      '<button class="btn btn--ghost" type="button" id="taskCheckOutbox">Проверить поставленные</button></div>' +
+      '<div class="field"><label id="tAssigneeLabel" for="tAssignee">Исполнитель</label>' +
+      '<button type="button" class="recipient-choice" id="tAssignee" aria-labelledby="tAssigneeLabel recipientValue" value="' + (initialRecipient?.id || '') + '"' +
+      (chooseRecipient ? ' aria-controls="recipientPicker" aria-expanded="false"' : ' disabled') + '>' +
+      '<span id="recipientValue">' + recipientValue(initialRecipient) + '</span>' + (chooseRecipient ? tabIcon('chevron') : '') + '</button>' +
+      '<div id="recipientPicker" hidden>' + (people.items.length > 8
+        ? '<input type="search" id="tAssigneeSearch" aria-label="Поиск по имени или роли" placeholder="Поиск по имени или роли" autocomplete="off">' : '') +
+      '<div id="recipientList" class="recipient-list"></div></div></div>' +
+      '<div class="field"><label>Название</label><input id="tTitle" maxlength="255" /></div>' +
+      '<div class="field"><label>Описание</label><textarea id="tText" maxlength="3000"></textarea></div>' +
+      '<div class="field"><label for="tDeadline">Срок (необязательно)</label><div class="date-choice">' +
+      '<input id="tDeadline" placeholder="ДД.ММ.ГГГГ" inputmode="numeric" />' +
       '<input id="tDeadlineCalendar" type="date" aria-label="Выбрать дату в календаре" /></div>' +
-      '<div class="row__sub">Можно написать дату или выбрать её в календаре.</div></div>' +
+      '</div>' +
       '<div class="btn-row"><button class="btn" id="tSave">Поставить</button>' +
       '<button class="btn btn--ghost" id="tCancel">Отмена</button></div>',
       () => {
+        const formDialog = document.getElementById('modal'), formGeneration = viewGen;
+        const titleInput = formDialog.querySelector('#tTitle'), textInput = formDialog.querySelector('#tText');
+        const dueInput = formDialog.querySelector('#tDeadline'), cancel = formDialog.querySelector('#tCancel');
+        const recovery = formDialog.querySelector('#taskRecovery'), checkOutbox = recovery.querySelector('button');
+        checkOutbox.onclick = async () => {
+          const attempt = taskSubmissions.get(draftKey);
+          if (!attempt || attempt.sending || checkOutbox.disabled) return;
+          checkOutbox.disabled = true;
+          try {
+            const list = await api('/tasks?box=outbox&' + tasksScope());
+            if (!isCurrentDialog(formDialog) || attempt !== taskSubmissions.get(draftKey)) return;
+            const match = list.items.find(item => item.kind !== 'event' && item.to_user_id === attempt.payload.to_user_id &&
+              item.title === attempt.payload.title && (item.text || '') === (attempt.payload.text || '') &&
+              (item.deadline || '') === (attempt.payload.deadline || ''));
+            recovery.querySelector('[role="status"]').textContent = match
+              ? 'Такая задача уже есть среди поставленных. Проверьте её перед повторной отправкой.'
+              : 'Среди последних поставленных задач совпадений не найдено.';
+          } catch (error) { if (isCurrentDialog(formDialog)) fail(error, checkOutbox); }
+          finally { checkOutbox.disabled = false; }
+        };
         applyDateMask(document.getElementById('tDeadline'));
         syncDateInputs('tDeadline', 'tDeadlineCalendar');
-        document.getElementById('tCancel').onclick = closeModal;
-        document.getElementById('tSave').onclick = async () => {
-          const title = document.getElementById('tTitle').value.trim();
-          if (title.length < 2) { toast('Введите название задачи'); return; }
+        if (previous) {
+          titleInput.value = previous.title;
+          textInput.value = previous.text;
+          dueInput.value = previous.due;
+          formDialog.querySelector('#tDeadlineCalendar').value = previous.payload.deadline || '';
+        }
+        const assignee = formDialog.querySelector('#tAssignee'), initialAssignee = assignee.value;
+        protectDraft(formDialog, cancel, () => !taskSubmissions.get(draftKey)?.sending &&
+          (taskSubmissions.has(draftKey) || assignee.value !== initialAssignee || [titleInput,textInput,dueInput].some(input => input.value)),
+          'Закрыть черновик задачи?', () => taskSubmissions.delete(draftKey));
+        if (chooseRecipient) {
+          const picker = formDialog.querySelector('#recipientPicker'), list = formDialog.querySelector('#recipientList');
+          const search = picker.querySelector('input'), backdrop = formDialog.closest('.modal-backdrop');
+          const dismissForm = backdrop.requestDismiss;
+          const normalize = value => value.toLocaleLowerCase('ru').replace(/ё/g, 'е');
+          const names = people.items.map(person => normalize(recipientLabel(person)));
+          function showMatches() {
+            const words = normalize(search?.value || '').trim().split(/\s+/).filter(Boolean);
+            const matches = people.items.filter((person, index) => words.every(word => names[index].includes(word)));
+            list.innerHTML = matches.map(person => '<button type="button" class="recipient-option" data-recipient="' + person.id +
+              '" aria-pressed="' + (String(person.id) === assignee.value) + '"><span>' + esc(person.full_name) + '</span>' +
+              (person.role_label ? '<small>' + esc(person.role_label) + '</small>' : '') + '</button>').join('') ||
+              '<p class="row__sub" role="status">Никого не найдено. Попробуйте другую часть имени.</p>';
+            list.scrollTop = 0;
+          }
+          function togglePicker(open) {
+            picker.hidden = !open;
+            assignee.setAttribute('aria-expanded', String(open));
+            if (!open) { assignee.focus({preventScroll:true}); return; }
+            if (search) search.value = '';
+            showMatches();
+            (search || list.querySelector('[aria-pressed="true"]') || list.firstElementChild).focus();
+          }
+          assignee.onclick = () => togglePicker(picker.hidden);
+          if (search) search.oninput = showMatches;
+          list.onclick = event => {
+            const option = event.target.closest('[data-recipient]');
+            if (!option) return;
+            const person = people.items.find(item => String(item.id) === option.dataset.recipient);
+            assignee.value = String(person.id);
+            formDialog.querySelector('#recipientValue').textContent = recipientLabel(person);
+            assignee.dispatchEvent(new Event('change'));
+            togglePicker(false);
+          };
+          backdrop.requestDismiss = () => picker.hidden ? dismissForm() : togglePicker(false);
+          formDialog.querySelector('#tCancel').onclick = backdrop.requestDismiss;
+        }
+        submitOnce(document.getElementById('tSave'), 'Сохраняю…', async () => {
+          if (!formDialog.querySelector('#recipientPicker').hidden) {
+            fieldError('tAssignee', 'Завершите выбор исполнителя'); return;
+          }
+          if (!assignee.value) { fieldError('tAssignee','Выберите, кому поставить задачу'); return; }
+          const title = titleInput.value.trim();
+          if (title.length < 2) { fieldError('tTitle','Введите название задачи'); return; }
           // Срок необязателен, но если написан — то по-человечески.
-          const deadlineRaw = document.getElementById('tDeadline').value.trim();
+          const deadlineRaw = dueInput.value.trim();
           const deadline = deadlineRaw ? ruDateToIso(deadlineRaw) : null;
-          if (deadlineRaw && !deadline) { toast('Проверьте срок — формат ДД.ММ.ГГГГ'); return; }
+          if (deadlineRaw && !deadline) { fieldError('tDeadline', /^\d{2}\.\d{2}\.\d{4}$/.test(deadlineRaw) ? 'Такой даты нет в календаре' : 'Введите дату полностью — ДД.ММ.ГГГГ'); return; }
+          const payload = {to_user_id:Number(assignee.value), title, text:textInput.value.trim() || null, deadline};
+          const fingerprint = JSON.stringify(payload), last = taskSubmissions.get(draftKey);
+          const submission = {
+            payload, fingerprint, key:last?.fingerprint === fingerprint ? last.key : idempotencyKey(),
+            title:titleInput.value, text:textInput.value, due:dueInput.value, sending:true,
+          };
+          taskSubmissions.set(draftKey, submission);
+          const locked = formDialog.querySelectorAll('.field :is(button,input,textarea):enabled');
+          locked.forEach(input => { input.disabled = true; });
+          cancel.textContent = 'Закрыть';
           try {
             await api('/tasks?' + tasksScope(), {
-              method: 'POST',
-              body: {
-                to_user_id: Number(document.getElementById('tAssignee').value),
-                title: title,
-                text: document.getElementById('tText').value.trim() || null,
-                deadline: deadline,
-              },
+              method: 'POST', headers: {'Idempotency-Key':submission.key}, body: payload,
             });
+            taskSubmissions.delete(draftKey);
+            if (!isCurrentDialog(formDialog) || formGeneration !== viewGen) {
+              if (scope === screenScopeKey() && state.tab === 'tasks' && !document.getElementById('modal')) startRender(renderTasks);
+              return;
+            }
             closeModal();
             toast('Задача поставлена');
-            state.tab = 'tasks'; state.tasksBox = 'outbox'; renderTabs();
-            startRender(renderTasks);
-          } catch (error) { fail(error); }
-        };
+            requestNavigation(() => {
+              state.tab = 'tasks'; state.tasksBox = 'outbox'; state.tasksRequestedBox = 'outbox'; renderTabs();
+              startRender(renderTasks, true);
+            });
+          } catch (error) {
+            if (isCurrentDialog(formDialog)) {
+              recovery.hidden = false;
+              fail(error, formDialog.querySelector('#tSave'));
+            }
+          } finally {
+            submission.sending = false;
+            locked.forEach(input => { input.disabled = false; });
+            cancel.textContent = 'Отмена';
+          }
+        });
       });
   }
 
@@ -3403,8 +4907,8 @@
     const head = '<tr><th>Регион</th><th class="num">Состав</th><th class="num">Новых</th><th class="num">Баланс</th>' +
       '<th class="num">Доходы</th><th class="num">Расходы</th><th class="num">Мероприятия<br><small>проведено / всего</small></th></tr>';
     const body = data.items.map((row) =>
-      '<tr data-region="' + row.region_id + '"><td>' + esc(row.region) +
-      '<div class="row__sub">' + esc(row.leader || '—') + '</div></td>' +
+      '<tr data-region="' + row.region_id + '"><th scope="row"><button type="button" class="analytics-region">' + esc(row.region) + '</button>' +
+      '<div class="row__sub">' + esc(row.leader || '—') + '</div></th>' +
       '<td class="num">' + row.members_total + '</td>' +
       '<td class="num">' + row.new_members + '</td>' +
       '<td class="num">' + money(row.balance) + '</td>' +
@@ -3423,68 +4927,216 @@
       '<div class="stat"><div class="stat__label">Мероприятий · ' + esc(data.period_label) + '</div><div class="stat__value">' + (data.totals.events || 0) + '</div></div>' +
       '</div>' +
       '<div class="card"><div class="card__title">Сравнение регионов · ' + esc(data.period_label) + '</div>' +
-      '<p class="row__sub">Нажмите на строку региона, чтобы открыть его кабинет. На небольшом экране таблицу можно прокручивать вбок.</p>' +
       '<div class="table-scroll" role="region" aria-label="Сравнение регионов: таблица с горизонтальной прокруткой" tabindex="0"><table><thead>' + head + '</thead><tbody>' + body + '</tbody></table></div></div>'
     , gen);
 
     bindPeriod(period, 'an', () => startRender(renderAnalytics));
     on('tr[data-region]', 'click', (event) => {
-      state.cabinetMode = 'region';
-      state.regionId = Number(event.currentTarget.dataset.region);
-      state.tab = 'dashboard';
-      renderCabinetSwitch();
-      renderTabs();
-      renderTab();
+      switchCabinet('region:' + event.currentTarget.dataset.region, 'dashboard', true);
     });
   }
 
   // --- Отчёты ---------------------------------------------------------------
 
+  const reportViews = new Map();
+  let reportOrigin = null, returnToCell = null, returnToJournal = null, reportExpiryTimer = 0;
+
+  function rememberReportOrigin(tab, cell = null, journal = null) {
+    reportOrigin = {scope:screenScopeKey(), tab, cell, journal};
+    returnToCell = null;
+    returnToJournal = null;
+  }
+  function openContextReport(criteria, cell, journal) {
+    requestNavigation(() => {
+      rememberReportOrigin(state.tab, cell, journal);
+      const scope = screenScopeKey();
+      reportViews.set(scope, {...reportViews.get(scope), ...criteria});
+      state.tab = 'reports'; renderTabs(); renderTab();
+    });
+  }
+  function reportDestination() {
+    const home = state.cabinetMode === 'own' ? 'analytics' : 'dashboard';
+    const origin = reportOrigin?.scope === screenScopeKey() ? reportOrigin : null;
+    if (origin?.tab === 'funding' && state.me.funding_enabled && !state.me.cell) return origin;
+    return origin && tabsConfig().some(item => item.id === origin.tab) ? origin : {tab:home};
+  }
+  function backFromReport() {
+    const destination = reportDestination(), scope = screenScopeKey();
+    if (destination.cell) returnToCell = {...destination.cell, scope};
+    if (destination.journal) returnToJournal = {...destination.journal, scope};
+    reportOrigin = null;
+    goSection(destination.tab);
+  }
+
+  // The OS picker handles selection. Mirror the current option on the button
+  // so a long region name can wrap on a narrow screen before exporting.
+  function wrapReportChoice(select, placeholder = 'Нет доступных регионов') {
+    const shell = document.createElement('div');
+    shell.className = 'report-choice';
+    const value = document.createElement('span');
+    value.className = 'report-choice__value';
+    value.setAttribute('aria-hidden', 'true');
+    select.before(shell);
+    shell.append(select, value);
+    return () => { value.textContent = select.selectedOptions[0]?.textContent || placeholder; };
+  }
+
   async function renderReports(gen) {
-    const regions = state.me.regions || [];
-    const own = state.cabinetMode === 'own';
-    const selected = own && regions.some(r => r.id === state.reportRegion) ? state.reportRegion : state.regionId || (regions[0] || {}).id;
-    setView('<p class="row__sub">Выберите нужные сведения. Полный отчёт по региону объединяет состав, финансы и мероприятия в одном файле.</p>' +
-      '<div class="card"><div class="field"><label for="rpKind">Что выгрузить</label><select id="rpKind">' +
-      '<option value="region">Полный отчёт по региону</option><option value="cells">Ячейки: список, состав и финансы вместе</option><option value="finance">Доходы и расходы региона</option>' +
-      (state.me.funding_enabled ? '<option value="funding">Финансирование: планы и выдачи</option>' : '') + '</select></div>' +
-      '<div class="field"><label for="rpRegion">Область отчёта</label><select id="rpRegion">' +
-      regions.map(r => '<option value="' + r.id + '"' + (r.id === selected ? ' selected' : '') + '>' + esc(r.name) + '</option>').join('') +
-      (own ? '<option value="all" disabled>Все доступные регионы</option>' : '') + '</select></div>' +
-      '<p id="rpHelp" class="row__sub"></p><div class="field" id="rpPeriodField"><label for="rpPeriod">Период</label><select id="rpPeriod"><option value="month">Текущий месяц</option><option value="semester">Текущий семестр</option><option value="year" selected>Текущий год</option><option value="all">За всё время</option></select></div>' +
-      '<div class="field" id="rpMonthField" hidden><label for="rpMonth">Месяц плана</label><input type="month" id="rpMonth" min="2000-01" max="2100-12" value="' + todayIsoLocal().slice(0,7) + '" /></div>' +
-      '<div class="btn-row"><button class="btn" id="rpXlsx">Подготовить Excel</button><button class="btn btn--ghost" id="rpPdf">Подготовить PDF</button></div><div id="rpResult" aria-live="polite"></div></div>',gen);
-    const kind = document.getElementById('rpKind'), region = document.getElementById('rpRegion'), period = document.getElementById('rpPeriod'), month = document.getElementById('rpMonth');
-    const buildButton = document.getElementById('rpXlsx'), pdf = document.getElementById('rpPdf'), result = document.getElementById('rpResult');
-    const update = () => {
-      const k = kind.value, all = region.querySelector('[value="all"]');
-      if (all) { all.disabled = !['cells','funding'].includes(k); all.textContent = k === 'funding' ? 'Все доступные регионы и бюджет отдела' : 'Все доступные регионы'; if (all.disabled && region.value === 'all') region.value = String(regions[0]?.id || ''); }
-      document.getElementById('rpPeriodField').hidden = ['cells','funding'].includes(k);
-      document.getElementById('rpMonthField').hidden = k !== 'funding';
-      pdf.hidden = k !== 'region'; buildButton.textContent = k === 'finance' ? 'Подготовить CSV' : 'Подготовить Excel';
-      buildButton.disabled = !region.value; pdf.disabled = !region.value;
-      document.getElementById('rpHelp').textContent = {region:'Состав, доходы, расходы и мероприятия выбранного региона.',cells:'Актуальные сведения по ячейкам: руководители, контакты, численность, состав и финансы. Период не применяется.',finance:'Операции за выбранный период. CSV можно открыть в Excel.',funding:'План, выдачи и остаток за выбранный месяц. Это отдельный реестр финансирования.'}[k];
+    const scope = screenScopeKey(), saved = reportViews.get(scope) || {};
+    const own = state.cabinetMode === 'own', cellOnly = Boolean(state.me.cell || state.me.role === 'cell_leader');
+    const regions = (state.me.regions || []).filter(r => own || !cellOnly || r.id === state.regionId);
+    const kinds = cellOnly ? [['finance','Доходы и расходы ячейки']] : [
+      ['region','Полный отчёт по региону'], ['cells','Вузовские ячейки'], ['finance','Доходы и расходы'],
+      ...(state.me.funding_enabled ? [['funding','Планы и выдачи']] : [])];
+    const option = ([value,label]) => '<option value="' + esc(String(value)) + '">' + esc(label) + '</option>';
+    const destination = reportDestination();
+    const returnLabel = destination.cell ? 'К ячейке' : ({finance:'К операциям', cells:'К ячейкам', funding:'К планам и выдачам',
+      analytics:'К аналитике', dashboard:'К сводке', regions:'К регионам'})[destination.tab] || 'Назад';
+    setView('<header class="screen-heading"><h1>' + (cellOnly ? 'Отчёт по операциям' : 'Отчёты') + '</h1></header>' +
+      '<button class="btn btn--small btn--ghost guide-back" id="reportBack">' + tabIcon('arrowLeft') + esc(returnLabel) + '</button>' +
+      '<section class="card"><div class="field"><label for="rpKind">Что скачать</label><select id="rpKind" aria-describedby="rpHelp">' +
+      kinds.map(option).join('') + '</select></div>' +
+      '<div class="field" id="rpModeField" hidden><label for="rpMode">Содержание отчёта</label><select id="rpMode">' +
+      [['list','Список ячеек'],['members','Численность и состав'],['finance','Финансы'],['all','Всё вместе']].map(option).join('') + '</select></div>' +
+      '<div class="field"><label for="rpRegion">Регион</label><select id="rpRegion">' + regions.map(r => option([r.id,r.name])).join('') +
+      (!cellOnly ? '<option value="all">Все доступные регионы</option>' : '') + '</select></div>' +
+      '<div class="field" id="rpCellField" hidden><label for="rpCell">Ячейка</label><select id="rpCell"></select><div id="rpCellStatus" role="status"></div></div>' +
+      '<div class="field" id="rpPeriodField"><label for="rpPeriod">Период</label><select id="rpPeriod">' +
+      [['month','Текущий месяц'],['semester','Текущий семестр'],['year','Текущий год'],['all','За всё время']].map(option).join('') + '</select></div>' +
+      '<div class="field" id="rpMonthField" hidden><label for="rpMonth">Месяц плана</label><input type="month" id="rpMonth" min="2000-01" max="2100-12" /></div>' +
+      '<p id="rpHelp" class="row__sub"></p><div class="field"><span id="rpFormatLabel">Подготовить отчёт</span><div class="btn-row" role="group" aria-labelledby="rpFormatLabel"><button class="btn" id="rpXlsx">Excel</button>' +
+      '<button class="btn btn--ghost" id="rpPdf">PDF</button></div></div><div id="rpResult" aria-live="polite"></div></section>', gen);
+    document.getElementById('reportBack').onclick = backFromReport;
+    const field = id => document.getElementById(id);
+    const kind = field('rpKind'), mode = field('rpMode'), region = field('rpRegion'), cell = field('rpCell'),
+      period = field('rpPeriod'), month = field('rpMonth'), buildButton = field('rpXlsx'), pdf = field('rpPdf'), result = field('rpResult');
+    const current = () => gen === viewGen && result.isConnected && !result.closest('.page-ghost');
+    function choose(select, value) {
+      if (Array.from(select.options).some(o => o.value === String(value))) select.value = String(value);
+    }
+    choose(kind, saved.kind); choose(mode, saved.mode);
+    choose(region, state.regionId); choose(region, saved.region);
+    choose(period, saved.period || 'year');
+    month.value = saved.month || todayIsoLocal().slice(0,7);
+    let historicalPeriod = null;
+    if (saved.offset && ['month','semester','year'].includes(saved.period)) {
+      historicalPeriod = {kind:saved.period, offset:saved.offset, label:saved.periodLabel || 'Выбранный период (' + saved.offset + ')'};
+      period.add(new Option(historicalPeriod.label, 'selected'), 0);
+      period.value = 'selected';
+    }
+    const displayKind = wrapReportChoice(kind), displayRegion = wrapReportChoice(region), displayCell = wrapReportChoice(cell, 'Выберите ячейку');
+    let desiredCell = saved.cell || '', cellStatus = '', cellRegion = null, cellRequest = 0, busy = false;
+    const cellStatusBox = field('rpCellStatus');
+    const filters = [kind, mode, region, cell, period, month];
+    function criteria() {
+      const historic = period.value === 'selected' && historicalPeriod;
+      return {kind:kind.value, mode:mode.value, region:region.value, cell:desiredCell,
+        period:historic ? historic.kind : period.value, offset:historic ? historic.offset : 0,
+        periodLabel:historic ? historic.label : '', month:month.value};
+    }
+    function availability() {
+      const needsCells = kind.value === 'cells' && region.value !== 'all';
+      const pending = needsCells && cellStatus !== 'ready';
+      filters.forEach(control => { control.disabled = busy; });
+      cell.disabled = busy || cellStatus !== 'ready';
+      buildButton.disabled = pdf.disabled = busy || !region.value || pending;
+    }
+    async function loadCells() {
+      const rid = region.value, request = ++cellRequest;
+      cellRegion = rid; cellStatus = 'loading'; cellStatusBox.textContent = 'Загрузка ячеек…';
+      cell.replaceChildren(); displayCell(); availability();
+      try {
+        const data = await api('/cells?region_id=' + encodeURIComponent(rid));
+        if (!current() || request !== cellRequest) return;
+        cell.innerHTML = option(['','Все ячейки региона']) + data.items.map(item => option([item.id,item.name])).join('');
+        cellStatus = 'ready'; cellStatusBox.replaceChildren();
+        if (desiredCell && !data.items.some(item => String(item.id) === desiredCell)) {
+          cell.add(new Option('Выберите доступную ячейку', '_missing'), 0); cell.value = '_missing';
+          cellStatus = 'missing'; cellStatusBox.textContent = 'Прежняя ячейка больше недоступна.';
+        } else choose(cell, desiredCell);
+      } catch (error) {
+        if (!current() || request !== cellRequest) return;
+        cellStatus = 'error';
+        cellStatusBox.innerHTML = '<p>Не удалось загрузить ячейки.</p><button class="btn btn--ghost" type="button">Повторить</button>';
+        cellStatusBox.querySelector('button').onclick = loadCells;
+      }
+      displayCell(); availability();
+      if (cellStatus === 'missing') cell.disabled = false;
+    }
+    function update(event) {
+      clearTimeout(reportExpiryTimer);
       result.replaceChildren();
-    };
-    kind.onchange = update; region.onchange = () => { if (region.value !== 'all') state.reportRegion = Number(region.value); update(); }; period.onchange = () => result.replaceChildren(); month.onchange = () => result.replaceChildren(); update();
-    let busy = false;
+      const k = kind.value, all = region.querySelector('[value="all"]');
+      if (all) {
+        all.disabled = !(k === 'cells' && regions.length || k === 'funding' && own);
+        all.hidden = all.disabled;
+        all.textContent = k === 'funding' && state.me.funding_department_enabled ? 'Все доступные регионы и бюджет отдела' : 'Все доступные регионы';
+        if (all.disabled && region.value === 'all') region.value = String(state.regionId || regions[0]?.id || '');
+        if (!regions.length && !all.disabled) region.value = 'all';
+      }
+      if (event?.target === region) desiredCell = '';
+      if (event?.target === cell) {
+        desiredCell = cell.value;
+        if (desiredCell !== '_missing') { cellStatus = 'ready'; cell.querySelector('[value="_missing"]')?.remove(); cellStatusBox.replaceChildren(); }
+      }
+      const singleRegionCells = k === 'cells' && region.value && region.value !== 'all';
+      field('rpCellField').hidden = !singleRegionCells;
+      field('rpModeField').hidden = k !== 'cells';
+      field('rpPeriodField').hidden = ['cells','funding'].includes(k);
+      field('rpMonthField').hidden = k !== 'funding';
+      pdf.hidden = k !== 'region';
+      buildButton.textContent = k === 'finance' ? 'CSV' : 'Excel';
+      field('rpHelp').textContent = !region.value ? 'Для отчёта нужен доступ к региону.' : {
+        region:'Состав, операции и посещаемость мероприятий.', cells:'Сведения о ячейках на сегодня.',
+        finance:'Журнал операций за выбранный период.', funding:'План, выданные суммы и остаток за месяц.'}[k];
+      if (!singleRegionCells) { ++cellRequest; cellRegion = null; cellStatus = ''; }
+      else if (region.value !== cellRegion) void loadCells();
+      reportViews.set(scope, criteria());
+      displayKind(); displayRegion(); displayCell(); availability();
+      if (cellStatus === 'missing') cell.disabled = false;
+    }
+    for (const filter of filters) filter.onchange = update;
+    update();
     async function build(format) {
-      if (busy) return;
-      const k = kind.value, rid = region.value === 'all' ? null : Number(region.value);
-      if (k === 'funding' && !/^(20\d{2}|2100)-(0[1-9]|1[0-2])$/.test(month.value)) { toast('Выберите месяц плана'); return; }
-      busy = true; const controls = [kind,region,period,month,buildButton,pdf]; controls.forEach(c => c.disabled = true);
-      result.textContent = 'Готовим файл… После подготовки появится кнопка скачивания.';
+      if (busy || buildButton.disabled) return;
+      const c = criteria(), rid = c.region === 'all' ? null : Number(c.region);
+      if (c.kind === 'funding' && !/^(20\d{2}|2100)-(0[1-9]|1[0-2])$/.test(c.month)) { month.focus(); toast('Выберите месяц плана'); return; }
+      busy = true; availability(); clearTimeout(reportExpiryTimer); result.textContent = 'Готовим файл…';
       try {
         let file;
-        if (k === 'region') file = await api('/reports/region/file?region_id=' + rid + '&format=' + format + '&period=' + period.value,{method:'POST'});
-        else if (k === 'funding') file = await api('/funding/export?month=' + month.value + (rid ? '&region_id=' + rid : ''),{method:'POST'});
-        else file = await api('/downloads/prepare',{method:'POST',body:{kind:k,mode:'all',region_id:rid,period:period.value}});
-        if (!result.isConnected) return;
-        result.innerHTML = '<p>Файл готов. Скачайте его в течение 10 минут.</p><a class="btn" id="rpDownload" href="' + esc(new URL(file.url,location.origin).href) + '" download="' + esc(file.filename) + '">Скачать файл</a>';
-        wireDownloadLink(document.getElementById('rpDownload'),file);
-        result.scrollIntoView({block:'center',behavior:'instant'});
-      } catch(error) { if (result.isConnected) result.textContent = 'Не удалось подготовить файл: ' + error.message + '. Повторите попытку.'; }
-      finally { busy = false; controls.forEach(c => c.disabled = false); }
+        if (c.kind === 'region') file = await api('/reports/region/file?region_id=' + rid + '&format=' + format + '&period=' + c.period + '&offset=' + c.offset, {method:'POST'});
+        else if (c.kind === 'funding') file = await api('/funding/export?month=' + c.month + (rid ? '&region_id=' + rid : ''), {method:'POST'});
+        else if (c.kind === 'finance') file = await api('/downloads/prepare', {method:'POST',body:{kind:c.kind,region_id:rid,period:c.period,offset:c.offset}});
+        else file = await api('/downloads/prepare', {method:'POST',body:{kind:'cells',mode:c.mode,region_id:rid,cell_id:rid && c.cell ? Number(c.cell) : null}});
+        if (!current()) return;
+        const label = format === 'pdf' ? 'PDF' : c.kind === 'finance' ? 'CSV' : 'Excel';
+        const selectedText = control => control.selectedOptions[0]?.textContent || '';
+        const description = [selectedText(kind), selectedText(region), c.kind === 'funding' ? c.month : c.kind === 'cells'
+          ? [selectedText(mode), c.region === 'all' ? '' : selectedText(cell), dateRu(todayIsoLocal())].filter(Boolean).join(' · ')
+          : c.periodLabel || selectedText(period)].filter(Boolean).join(' · ');
+        result.innerHTML = '<p><strong>Файл готов</strong><br>' + esc(description) + '</p><a class="btn" id="rpDownload" href="' + esc(new URL(file.url,location.origin).href) +
+          '" download="' + esc(file.filename) + '">' + tabIcon('download') + 'Скачать ' + label + '</a>';
+        const link = field('rpDownload');
+        const lifetime = Number(file.expires_in ?? 600) * 1000;
+        const expiry = Date.now() + Math.max(0, lifetime - Math.min(5000, lifetime / 10));
+        wireDownloadLink(link, file, expiry);
+        function expire() {
+          if (!current() || !result.contains(link)) return;
+          result.innerHTML = '<p>Срок скачивания истёк.</p><button type="button" class="btn" id="rpRenew">Подготовить заново</button>';
+          result.querySelector('button').onclick = () => build(format);
+        }
+        reportExpiryTimer = setTimeout(expire, Math.max(0, expiry - Date.now()));
+        link.addEventListener('click', event => {
+          if (Date.now() >= expiry) { event.preventDefault(); event.stopImmediatePropagation(); expire(); }
+        }, true);
+        if ([document.body,buildButton,pdf].includes(document.activeElement)) {
+          link.focus({preventScroll:true});
+          const bounds = link.getBoundingClientRect();
+          if (bounds.bottom > field('tabs').getBoundingClientRect().top - 8 || bounds.top < document.querySelector('.topbar').getBoundingClientRect().bottom + 8)
+            link.scrollIntoView({block:'center', behavior:motionPreference.matches ? 'instant' : 'smooth'});
+        }
+      } catch (error) { if (current()) result.textContent = 'Не удалось подготовить файл. ' + error.message; }
+      finally { busy = false; if (current()) availability(); }
     }
     buildButton.onclick = () => build('xlsx'); pdf.onclick = () => build('pdf');
   }
@@ -3693,7 +5345,7 @@
   }
 
   function regionEditForm(region) {
-    modal(region.name,
+    modal('Управление регионом · ' + region.name,
       '<div class="field"><label>Название</label><input id="reName" value="' + esc(region.name) + '" /></div>' +
       '<div class="btn-row"><button class="btn" id="reSave">Сохранить</button>' +
       '<button class="btn btn--ghost" id="reClose">Закрыть</button></div>' +
@@ -3702,7 +5354,7 @@
         document.getElementById('reClose').onclick = closeModal;
         document.getElementById('reSave').onclick = async () => {
           const name = document.getElementById('reName').value.trim();
-          if (name.length < 2) { toast('Введите название'); return; }
+          if (name.length < 2) { fieldError('reName', 'Введите название'); return; }
           try {
             await api('/regions/' + region.id, { method: 'PATCH', body: { name: name } });
             closeModal();
@@ -3711,8 +5363,7 @@
           } catch (error) { fail(error); }
         };
         document.getElementById('reDelete').onclick = () => confirmAction(
-          'Архивировать регион «' + region.name + '»? Он исчезнет из рабочих списков, ' +
-          'ссылка регистрации перестанет работать, а данные сохранятся для восстановления.',
+          {title:'Архивировать регион?', body:region.name, note:'Регистрация закроется. Регион можно будет восстановить из архива.', confirmLabel:'Архивировать регион'},
           async () => {
             try {
               await api('/regions/' + region.id, { method: 'DELETE' });
@@ -3747,13 +5398,16 @@
 
     const activeRegions = data.items.filter((r) => r.is_active !== false);
     const archivedRegions = data.items.filter((r) => r.is_active === false);
+    const accessible = new Set((state.me.regions || []).map(region => region.id));
     const rows = activeRegions.map((r) =>
-      '<div class="card region">' +
-      '<div class="region__head"><span class="region__name">' + esc(r.name) + '</span>' +
-      (data.can_create_region
-        ? '<button type="button" class="duty__act" data-edit-region="' + r.id + '">Название</button>'
-        : '') + '</div>' +
-
+      '<div class="card region" data-region-text="' + esc([r.name,r.leader_name,r.coordinator_name].filter(Boolean).join(' ').toLocaleLowerCase('ru').replace(/ё/g,'е')) + '">' +
+      '<div class="region__head">' + (accessible.has(r.id)
+        ? '<button type="button" class="region__name region-open" data-open-region="' + r.id + '" aria-label="' + esc('Открыть отделение «' + r.name + '»') + '">' + esc(r.name) + tabIcon('chevron') + '</button>'
+        : '<span class="region__name">' + esc(r.name) + '</span>') +
+      '</div>' +
+      '<div class="region__summary row__sub">' + esc(r.leader_name || 'Руководитель не назначен') +
+      (r.coordinator_name ? '<br>Куратор · ' + esc(r.coordinator_name) : '<br>Куратор не назначен') + '</div>' +
+      '<details class="region-management"><summary>Управление регионом</summary>' +
       post(iconLeader(), 'Руководитель', r.leader_name, null,
         (r.can_assign_leader
           ? (r.leader_name
@@ -3771,7 +5425,9 @@
               ? act('data-drop-coord', r.coordinator_user_id, 'Снять', 'drop')
               : act('data-assign-coord', r.id, 'Назначить', 'go'))
           : '')) +
-      '</div>').join('');
+      (data.can_create_region
+        ? '<button type="button" class="duty__act" data-edit-region="' + r.id + '">Переименовать или архивировать</button>'
+        : '') + '</details></div>').join('');
 
     const archivedRows = archivedRegions.length
       ? '<div class="section-title">Архив</div>' + archivedRegions.map((r) =>
@@ -3783,14 +5439,33 @@
       : '';
 
     setView(
+      (activeRegions.length > 5 ? '<div class="field"><label for="regionSearch">Найти регион или руководителя</label><input id="regionSearch" type="search" autocomplete="off" placeholder="Регион или имя" /></div>' : '') +
       (rows || '<div class="empty">Активных отделений нет</div>') + archivedRows +
+      '<p id="regionSearchEmpty" role="status" hidden>Регионы не найдены</p>' +
       (data.can_create_region
         ? '<button class="btn btn--block btn--dashed" id="regionsCreate"><svg class="btn__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Создать отделение</button>'
         : '')
     , gen);
 
     if (data.can_create_region) document.getElementById('regionsCreate').onclick = () => regionsCreateForm();
+    const regionSearch = document.getElementById('regionSearch');
+    if (regionSearch) {
+      const scope = screenScopeKey();
+      regionSearch.value = regionQueries.get(scope) || '';
+      regionSearch.oninput = () => {
+        regionQueries.set(scope, regionSearch.value);
+        const words = regionSearch.value.toLocaleLowerCase('ru').replace(/ё/g,'е').trim().split(/\s+/).filter(Boolean);
+        let found = 0;
+        view().querySelectorAll('[data-region-text]').forEach(row => {
+          row.hidden = !words.every(word => row.dataset.regionText.includes(word));
+          if (!row.hidden) found++;
+        });
+        document.getElementById('regionSearchEmpty').hidden = Boolean(found);
+      };
+      regionSearch.oninput();
+    }
 
+    on('[data-open-region]', 'click', event => switchCabinet('region:' + event.currentTarget.dataset.openRegion, 'dashboard', true), view());
     on('[data-restore-region]', 'click', (event) => {
       const region = data.items.find((r) => r.id === Number(event.currentTarget.dataset.restoreRegion));
       if (!region) return;
@@ -3885,11 +5560,12 @@
   async function renderApplicationsTab(gen) {
     const data = await api('/applications/pending');
 
-    const cards = data.items.length ? data.items.map((a) => {
+    const records = new Map(data.items.map(item => [item.id,item]));
+    const card = a => {
       const eduLine = a.graduated_university
         ? 'Окончил ВУЗ'
         : 'Курс ' + (a.course != null ? a.course : '—') + (a.education_level_label ? ' · ' + esc(a.education_level_label) : '');
-      return '<div class="card">' +
+      return '<div class="card" data-application="' + a.id + '">' +
         '<div class="card__title">' + esc(a.full_name) + '</div>' +
         '<div class="row__sub">' + esc(a.region_name || '—') + ' · ' + esc(a.status_label) + '</div>' +
         '<div class="row__sub">' + esc(a.phone || '—') + ' · ' + dateRu(a.birth_date) + '</div>' +
@@ -3899,43 +5575,63 @@
         (a.workplace ? '<div class="row__sub">' + esc(a.workplace) + '</div>' : '') +
         '<div class="btn-row">' +
         '<button class="btn" data-approve="' + a.id + '"><svg class="btn__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>Подтвердить</button>' +
-        '<button class="btn btn--ghost" data-edit-application="' + a.id + '">✏️ Исправить</button>' +
-        '<button class="btn btn--danger" data-reject="' + a.id + '">❌ Отклонить</button>' +
+        '<button class="btn btn--ghost" data-edit-application="' + a.id + '">' + tabIcon('edit') + '<span>Исправить</span></button>' +
+        '<button class="btn btn--danger" data-reject="' + a.id + '">' + tabIcon('close') + '<span>Отклонить</span></button>' +
         '</div></div>';
-    }).join('') : '<div class="empty">Анкет на подтверждении нет</div>';
-
-    setView(cards, gen);
-
-    on('[data-approve]', 'click', async (event) => {
-      const id = event.currentTarget.dataset.approve;
+    };
+    setView('<div id="pendingApplications">' + data.items.map(card).join('') + '</div>' +
+      '<p class="row__sub" id="pendingCount" role="status"></p><button class="btn btn--ghost" id="pendingMore">Показать ещё</button>', gen);
+    const list = document.getElementById('pendingApplications'), more = document.getElementById('pendingMore');
+    let offset = data.items.length, cursor = data.next_after, hasMore = data.has_more ?? offset === 50;
+    const current = () => gen === viewGen && list.isConnected && state.tab === 'applications';
+    const count = document.getElementById('pendingCount');
+    function updateCount() {
+      count.textContent = records.size || hasMore ? 'Загружено анкет: ' + records.size : 'Анкет на подтверждении нет';
+      more.hidden = !hasMore;
+    }
+    updateCount();
+    submitOnce(more, 'Загрузка…', async () => {
       try {
-        await api('/applications/' + id + '/approve', { method: 'POST' });
-        toast('Подтверждено');
-        await refreshMe();
-        startRender(renderApplicationsTab);
-      } catch (error) { fail(error); }
+        const page = await api('/applications/pending?limit=50&offset=' + offset + (cursor ? '&after=' + cursor : ''));
+        if (!current()) return;
+        const fresh = page.items.filter(a => !records.has(a.id));
+        fresh.forEach(a => records.set(a.id,a));
+        list.insertAdjacentHTML('beforeend',fresh.map(card).join(''));
+        offset += page.items.length; cursor = page.next_after;
+        hasMore = page.has_more ?? page.items.length === 50;
+        updateCount();
+      } catch (error) { if (current()) fail(error); }
     });
-    on('[data-edit-application]', 'click', (event) => {
-      const id = Number(event.currentTarget.dataset.editApplication);
-      const application = data.items.find((a) => a.id === id);
-      if (application) applicationEditForm(application);
-    });
-    on('[data-reject]', 'click', (event) => {
-      const id = event.currentTarget.dataset.reject;
-      confirmAction('Отклонить анкету? Человек получит уведомление в боте.', async () => {
+    list.onclick = event => {
+      const button = event.target.closest('button');
+      if (!button || button.disabled) return;
+      const row = button.closest('[data-application]'), id = Number(row.dataset.application);
+      if (button.hasAttribute('data-edit-application')) {
+        applicationEditForm(records.get(id), updated => {
+          if (!current()) return;
+          records.set(id,updated); row.outerHTML = card(updated);
+        });
+        return;
+      }
+      const approve = button.hasAttribute('data-approve');
+      async function review() {
+        row.querySelectorAll('button').forEach(el => {el.disabled = true;});
         try {
-          await api('/applications/' + id + '/reject', { method: 'POST' });
-          toast('Отклонено');
+          await api('/applications/' + id + (approve ? '/approve' : '/reject'), {method:'POST'});
+          if (current()) {records.delete(id); row.remove(); offset = Math.max(0,offset - 1); updateCount();}
+          toast(approve ? 'Подтверждено' : 'Отклонено');
           await refreshMe();
-          startRender(renderApplicationsTab);
         } catch (error) { fail(error); }
-      });
-    });
+        finally { row.querySelectorAll('button').forEach(el => {el.disabled = false;}); }
+      }
+      if (approve) void review();
+      else confirmAction({title:'Отклонить анкету?',body:records.get(id).full_name,confirmLabel:'Отклонить анкету'}, review);
+    };
   }
 
   // Те же поля, что у «Исправить» в боте (handlers/apply.py::_EDIT_FIELDS) —
   // ФИО, телефон, дата рождения, факультет, место работы.
-  function applicationEditForm(application) {
+  function applicationEditForm(application, onSaved) {
     modal('Исправить анкету',
       '<div class="field"><label>ФИО</label><input id="aeName" value="' + esc(application.full_name) + '" /></div>' +
       '<div class="field"><label>Телефон</label><input id="aePhone" value="' + esc(application.phone || '') + '" /></div>' +
@@ -3952,7 +5648,8 @@
           const birthRaw = document.getElementById('aeBirth').value;
           if (birthRaw && !ruDateToIso(birthRaw)) { toast('Проверьте дату рождения — формат ДД.ММ.ГГГГ'); return; }
           try {
-            await api('/applications/' + application.id, {
+            const originDialog = document.getElementById('modal');
+            const updated = await api('/applications/' + application.id, {
               method: 'PATCH',
               body: {
                 full_name: document.getElementById('aeName').value.trim(),
@@ -3962,9 +5659,9 @@
                 workplace: document.getElementById('aeWorkplace').value.trim() || null,
               },
             });
-            closeModal();
+            if (isCurrentDialog(originDialog)) closeModal();
             toast('Сохранено');
-            startRender(renderApplicationsTab);
+            onSaved(updated);
           } catch (error) { fail(error); }
         };
       });
@@ -4002,11 +5699,12 @@
     return parts.slice(0, 2).join(' ');
   }
 
-  function profileHeadHtml(data, name) {
+  function profileHeadHtml(data, name, editablePhoto = false) {
+    const avatar = data.avatar
+      ? '<img class="avatar avatar--lg" src="' + esc(data.avatar) + '" alt="">'
+      : '<span class="avatar avatar--lg avatar--letter" aria-hidden="true">' + esc((name || '?').trim()[0] || '?') + '</span>';
     return '<div class="profile-top">' +
-      (data.avatar
-        ? '<img class="avatar avatar--lg" src="' + data.avatar + '" alt="">'
-        : '<span class="avatar avatar--lg avatar--letter">' + esc((name || '?').trim()[0] || '?') + '</span>') +
+      (editablePhoto ? '<div class="profile-photo-control"><div id="pPhotoPreview" aria-hidden="true">' + avatar + '</div><button type="button" class="photo-edit-trigger" id="pEditPhoto" aria-label="Изменить фото профиля">Фото</button></div>' : avatar) +
       '<div class="profile-top__main">' +
       '<div class="profile-top__name"><h1 class="pf-name">' + esc(name) + '</h1>' +
       memberBadgeHtml(data.is_member) + '</div>' +
@@ -4024,8 +5722,8 @@
     setView(
       // Фамилия и имя, как в ленте и в чужом профиле: отчество осталось бы
       // единственным местом, где человек выглядит иначе, чем везде.
-      profileHeadHtml(profile, shortName(profile.full_name)) +
-      '<div class="btn-row"><button class="btn btn--block" id="pEdit">Редактировать</button>' +
+      profileHeadHtml(profile, shortName(profile.full_name), true) +
+      '<div class="btn-row"><button class="btn" id="pEdit">Изменить профиль</button><button class="btn btn--ghost" data-section-go="shop">' + tabIcon('shop') + 'Магазин</button>' +
       (state.authOptions && (state.authOptions.vk || state.authOptions.vk_mini) ? '<button type="button" class="btn btn--ghost btn--block" id="profileLoginSettings">Способы входа</button>' : '') +
       '</div><div id="profileTabBody" class="ptab-body"></div>'
     , gen);
@@ -4035,6 +5733,7 @@
     const body = document.getElementById('profileTabBody');
     body.innerHTML = myAboutHtml(profile);
     wireProfileTabBody(profile);
+    document.getElementById('pEditPhoto').onclick = () => openProfilePhoto(profile, gen);
     const loginSettingsButton = document.getElementById('profileLoginSettings');
     if (loginSettingsButton) loginSettingsButton.onclick = () => loginSettings().catch(fail);
 
@@ -4092,6 +5791,15 @@
   }
 
   function wireProfileTabBody(profile) {
+    const body = document.getElementById('profileTabBody');
+    body.insertAdjacentHTML('beforeend', '<div class="psection appearance-setting field"><label for="profileAppearance">Оформление</label><select id="profileAppearance"><option value="dark">Графитовое</option><option value="light">Светлое</option><option value="system">Как в системе</option></select></div>');
+    const appearance = document.getElementById('profileAppearance');
+    appearance.value = themeChoice;
+    appearance.onchange = () => {
+      themeChoice = appearance.value;
+      try { localStorage.setItem(THEME_KEY, themeChoice); } catch (_) {}
+      applyTheme();
+    };
     const ask = document.getElementById('pAskTelegram');
     if (ask) ask.onclick = () => {
       state.profileEdit = true;
@@ -4099,27 +5807,62 @@
     };
   }
 
-  async function renderProfileForm(gen) {
-    const profile = await api('/profile/me');
-    // «Под именем» в личном кабинете — статус (корпорант/член Братства/
-    // выпускник), а не орг-роль из шапки: она про управление, не про это
-    // место. Восстанавливается обратно в switchCabinet при переключении.
-    setView(
-      '<div class="card">' +
+  function openProfilePhoto(profile, gen) {
+    function avatarMarkup(url) {
+      return url ? '<img class="avatar" src="' + esc(url) + '" alt="">' :
+        '<span class="avatar avatar--letter">' + esc((profile.full_name || '?').trim()[0] || '?') + '</span>';
+    }
+    modal('Фото профиля',
       '<div class="avatar-edit">' +
-      (profile.avatar
-        ? '<img class="avatar" src="' + profile.avatar + '" alt="">'
-        : '<span class="avatar avatar--letter">' + esc((profile.full_name || '?').trim()[0] || '?') + '</span>') +
+      '<span id="pAvatarPreview">' + avatarMarkup(profile.avatar) + '</span>' +
       '<div class="btn-row">' +
       '<button class="btn btn--small" id="pAvatarPick">Сменить фото</button>' +
-      (profile.avatar ? '<button class="btn btn--small btn--ghost" id="pAvatarDrop">Убрать</button>' : '') +
+      '<button class="btn btn--small btn--ghost" id="pAvatarDrop"' + (profile.avatar ? '' : ' hidden') + '>Убрать</button>' +
       '</div>' +
       '<input type="file" id="pAvatarFile" accept="image/*" hidden />' +
       '</div>' +
-      '<div class="card__title" style="margin-top:var(--space-12)">' + esc(profile.full_name) + '</div>' +
-      '<div class="row__sub">' + esc(profile.status_label) + '</div>' +
-      '<div class="row__sub">' + esc(profile.region_name || '') + (profile.cell_name ? ' · ' + esc(profile.cell_name) : '') + '</div>' +
-      '</div>' +
+      '<div role="status" id="pAvatarStatus" class="field-hint"></div>' +
+      '<button class="btn btn--ghost btn--small" id="pAvatarRetry" hidden>Повторить</button>',
+      () => wireProfilePhoto(profile, gen, avatarMarkup));
+  }
+
+  let profileDraft = null;
+  const profileDraftKey = 'academist.profile.tab';
+  function rememberProfileDraft(draft) {
+    try {
+      if (!draft || !Object.keys(draft.values).length) sessionStorage.removeItem(profileDraftKey);
+      else sessionStorage.setItem(profileDraftKey, JSON.stringify({
+        owner:draft.owner, memberId:draft.memberId, values:draft.values, expected:draft.expected,
+        university:draft.university, until:Date.now()+30*60*1000,
+      }));
+    } catch (_) { /* The in-memory draft also works when storage is disabled. */ }
+  }
+  const profileColumns = {
+    pPhone:['phone'], pTelegram:['telegram_username'], pBirth:['birth_date'],
+    pUniversityInput:['university_id','region_id'], pFaculty:['faculty'],
+    pCourse:['course','graduated_university','education_level'], pEducationLevel:['education_level','graduated_university'],
+    pWorkplace:['workplace'],
+  };
+  const profileFields = Object.keys(profileColumns);
+  async function renderProfileForm(gen) {
+    const profile = await api('/profile/me');
+    const owner = state.me.id;
+    if (gen !== viewGen) throw STALE_RENDER;
+    if (!profileDraft || profileDraft.owner !== owner || profileDraft.memberId !== profile.id) {
+      profileDraft = {owner, memberId:profile.id, values:{}, expected:{}, university:profile.university_id, saving:false};
+      try {
+        const saved = JSON.parse(sessionStorage.getItem(profileDraftKey));
+        if (saved?.owner === owner && (saved.memberId === undefined || saved.memberId === profile.id) && saved.until > Date.now() && saved.values) {
+          for (const id of profileFields) if (typeof saved.values[id] === 'string') {
+            profileDraft.values[id] = saved.values[id];
+            if (saved.expected?.[id]) profileDraft.expected[id] = saved.expected[id];
+          }
+          profileDraft.university = Number.isSafeInteger(saved.university) ? saved.university : null;
+        } else if (saved) rememberProfileDraft(null);
+      } catch (_) {}
+    }
+    const draft = profileDraft;
+    setView(
       '<div class="card">' +
       '<div class="field"><label>Телефон</label><input id="pPhone" value="' + esc(profile.phone || '') + '" /></div>' +
       '<div class="field"><label>Telegram</label><input id="pTelegram" placeholder="@qwerty" value="' + esc(profile.telegram_username || '') + '" /></div>' +
@@ -4150,160 +5893,455 @@
       '</div>'
     , gen);
     applyPhoneMask(document.getElementById('pPhone'));
-    document.getElementById('pCancel').onclick = () => {
+    applyDateMask(document.getElementById('pBirth'));
+    const initial = {};
+    for (const id of profileFields) {
+      const field = document.getElementById(id);
+      initial[id] = field.value;
+      if (id in draft.values) field.value = draft.values[id];
+    }
+    if (!('pUniversityInput' in draft.values)) draft.university = profile.university_id;
+    wireProfileFields(profile, gen, draft, initial);
+  }
+
+  function wireProfilePhoto(profile, gen, avatarMarkup) {
+    const avatarFile = document.getElementById('pAvatarFile');
+    const avatarPick = document.getElementById('pAvatarPick');
+    const avatarDrop = document.getElementById('pAvatarDrop');
+    const avatarRetry = document.getElementById('pAvatarRetry');
+    const avatarStatus = document.getElementById('pAvatarStatus');
+    const preview = document.getElementById('pAvatarPreview');
+    avatarPick.onclick = () => avatarFile.click();
+    async function saveAvatar(file) {
+      avatarPick.disabled = avatarDrop.disabled = true;
+      avatarRetry.hidden = true;
+      avatarStatus.textContent = file ? 'Загружаем фото…' : 'Убираем фото…';
+      try {
+        const form = new FormData();
+        if (file) form.append('file', file);
+        const result = await api('/profile/me/avatar', file ? {method:'POST', body:form} : {method:'DELETE'});
+        const url = file && result.avatar ? result.avatar + (result.avatar.includes('?') ? '&' : '?') + 'v=' + Date.now() : result.avatar;
+        profile.avatar = url;
+        if (gen === viewGen) {
+          const headPhoto = document.getElementById('pPhotoPreview');
+          if (headPhoto) headPhoto.innerHTML = avatarMarkup(url).replace('class="avatar','class="avatar avatar--lg');
+        }
+        if (!preview.isConnected) return;
+        preview.innerHTML = avatarMarkup(url);
+        avatarDrop.hidden = !result.avatar;
+        avatarStatus.textContent = file ? 'Фото обновлено' : 'Фото убрано';
+        avatarRetry.onclick = null;
+      } catch (error) {
+        if (!avatarStatus.isConnected) { fail(error); return; }
+        avatarStatus.textContent = error.message || 'Не удалось сохранить фото';
+        avatarRetry.hidden = false;
+        avatarRetry.onclick = () => saveAvatar(file);
+      } finally {
+        avatarPick.disabled = avatarDrop.disabled = false;
+      }
+    }
+    avatarFile.onchange = () => {
+      const file = avatarFile.files[0];
+      avatarFile.value = '';
+      if (file) saveAvatar(file);
+    };
+    avatarDrop.onclick = () => confirmAction({title:'Убрать фото?', body:'В профиле останутся инициалы.', confirmLabel:'Убрать фото'}, () => saveAvatar(null));
+  }
+
+  function wireProfileFields(profile, gen, draft, initial) {
+    function baseline(id) {
+      return Object.fromEntries(profileColumns[id].map(key => [key, profile[key] ?? (key === 'graduated_university' ? false : null)]));
+    }
+    function comparedColumns(id) {
+      if (id === 'pCourse' && document.getElementById(id).value !== 'graduated') return ['course','graduated_university'];
+      return profileColumns[id];
+    }
+    function changed(id) {
+      return document.getElementById(id).value !== initial[id] ||
+        (id === 'pUniversityInput' && (draft.university ?? null) !== (profile.university_id ?? null));
+    }
+    function remember(id) {
+      if (changed(id)) {
+        if (!(id in draft.values)) draft.expected[id] = baseline(id);
+        draft.values[id] = document.getElementById(id).value;
+      } else {
+        delete draft.values[id];
+        delete draft.expected[id];
+      }
+      rememberProfileDraft(draft);
+      showConflicts();
+    }
+    function leaveForm() {
+      if (draft !== profileDraft || gen !== viewGen) return;
+      profileDraft = null;
+      rememberProfileDraft(null);
       state.profileEdit = false;
       startRender(renderProfile);
-    };
-
-    // Свой круглый аватар — виден в ленте и комментариях. Файл уходит
-    // отдельным запросом, а не вместе с формой: он и сохраняется отдельно.
-    const avatarFile = document.getElementById('pAvatarFile');
-    document.getElementById('pAvatarPick').onclick = () => avatarFile.click();
-    avatarFile.onchange = async () => {
-      if (!avatarFile.files.length) return;
-      const form = new FormData();
-      form.append('file', avatarFile.files[0]);
-      try {
-        await api('/profile/me/avatar', { method: 'POST', body: form });
-        toast('Фото обновлено');
-        startRender(renderProfile);
-      } catch (error) { fail(error); }
-    };
-    const avatarDrop = document.getElementById('pAvatarDrop');
-    if (avatarDrop) {
-      avatarDrop.onclick = () => confirmAction('Убрать фото?', async () => {
-        try {
-          await api('/profile/me/avatar', { method: 'DELETE' });
-          toast('Фото убрано');
-          startRender(renderProfile);
-        } catch (error) { fail(error); }
-      });
     }
-
+    document.getElementById('pCancel').onclick = () => {
+      if (draft.saving) return;
+      if (!profileFields.some(changed)) { leaveForm(); return; }
+      confirmAction({title:'Удалить черновик профиля?', body:'Введённые изменения будут потеряны.', confirmLabel:'Удалить черновик', cancelLabel:'Продолжить редактирование'}, leaveForm);
+    };
     const pCourseSelect = document.getElementById('pCourse');
     const pEducationLevelField = document.getElementById('pEducationLevelField');
+    pEducationLevelField.hidden = pCourseSelect.value === 'graduated';
     pCourseSelect.addEventListener('change', () => {
-      const graduated = pCourseSelect.value === 'graduated';
-      pEducationLevelField.hidden = graduated;
-      if (graduated) document.getElementById('pEducationLevel').value = '';
+      pEducationLevelField.hidden = pCourseSelect.value === 'graduated';
     });
 
     // Поиск вуза — тот же паттерн, что в форме «Состав» (memberForm): два
     // независимых места используют одинаковый виджет, не выносил в общую
     // функцию ради двух вызовов — см. правило проекта против преждевременных
     // абстракций.
-    let selectedUniversityId = profile.university_id;
     const uniInput = document.getElementById('pUniversityInput');
     const uniSuggestions = document.getElementById('pUniversitySuggestions');
     let uniTimer;
     uniInput.addEventListener('input', () => {
-      selectedUniversityId = null;
+      draft.university = null;
       clearTimeout(uniTimer);
       const q = uniInput.value.trim();
       if (!q) { uniSuggestions.innerHTML = ''; return; }
       uniTimer = setTimeout(async () => {
         try {
           const data = await api('/universities?region_id=' + profile.region_id + '&q=' + encodeURIComponent(q));
+          if (gen !== viewGen || uniInput.value.trim() !== q) return;
           uniSuggestions.innerHTML = data.items.map((u) =>
             '<button type="button" class="chip" data-uni="' + u.id + '" data-name="' + esc(u.name) + '">' + esc(u.name) + '</button>'
           ).join('');
           on('[data-uni]', 'click', (event) => {
-            selectedUniversityId = Number(event.currentTarget.dataset.uni);
+            draft.university = Number(event.currentTarget.dataset.uni);
             uniInput.value = event.currentTarget.dataset.name;
+            remember('pUniversityInput');
             uniSuggestions.innerHTML = '';
           }, uniSuggestions);
         } catch (error) { /* автодополнение необязательно — молча пропускаем сбой */ }
       }, 300);
     });
 
-    applyDateMask(document.getElementById('pBirth'));
-
-    document.getElementById('pSave').onclick = async () => {
+    const save = document.getElementById('pSave');
+    function showConflicts() {
+      const card = save.closest('.card');
+      card.querySelectorAll('[data-profile-conflict]').forEach(node => node.remove());
+      let blocked = false;
+      for (const id of profileFields) {
+        if (!(id in draft.values) || !changed(id)) continue;
+        const latest = baseline(id);
+        if (comparedColumns(id).every(key => draft.expected[id]?.[key] === latest[key])) continue;
+        blocked = true;
+        const field = document.getElementById(id);
+        const note = document.createElement('div');
+        note.dataset.profileConflict = id;
+        let saved = initial[id];
+        if (field.tagName === 'SELECT') saved = Array.from(field.options).find(option=>option.value===saved)?.textContent || '—';
+        if (id === 'pCourse' && field.value === 'graduated' && profile.education_level_label) saved += ' · ' + profile.education_level_label;
+        if (id === 'pEducationLevel' && profile.graduated_university) saved = 'Вуз окончен';
+        if (id === 'pUniversityInput' && profile.region_name) saved = (saved || '—') + ' · ' + profile.region_name;
+        note.innerHTML = '<p class="field-hint" role="status">' + esc(field.labels[0].textContent) + ' в сохранённом профиле: ' + esc(saved || 'не указано') + '.</p>' +
+          '<div class="btn-row draft-confirm-actions"><button type="button" class="btn btn--ghost" data-use-saved>Взять сохранённое</button>' +
+          '<button type="button" class="btn" data-use-draft>Оставить мой вариант</button></div>';
+        field.closest('.field').after(note);
+        note.querySelector('[data-use-saved]').onclick = () => {
+          field.value = initial[id];
+          if (id === 'pUniversityInput') draft.university = profile.university_id;
+          if (id === 'pCourse') pEducationLevelField.hidden = field.value === 'graduated';
+          remember(id);
+          field.focus();
+        };
+        note.querySelector('[data-use-draft]').onclick = () => {
+          draft.expected[id] = latest;
+          rememberProfileDraft(draft);
+          showConflicts();
+          field.focus();
+        };
+      }
+      save.disabled = blocked || draft.saving;
+    }
+    const lock = busy => {
+      for (const id of [...profileFields,'pSave','pCancel']) document.getElementById(id).disabled = busy;
+      save.textContent = busy ? 'Сохраняем…' : 'Сохранить';
+    };
+    lock(draft.saving);
+    showConflicts();
+    const firstConflict = save.closest('.card').querySelector('[data-profile-conflict]');
+    if (firstConflict) requestAnimationFrame(() => {
+      if (firstConflict.isConnected && gen === viewGen) {
+        firstConflict.tabIndex = -1;
+        firstConflict.focus({preventScroll:true});
+        firstConflict.scrollIntoView({block:'center', behavior:'instant'});
+      }
+    });
+    if (draft.error) fail(draft.error, save);
+    for (const id of profileFields) {
+      const field = document.getElementById(id);
+      field.addEventListener('input', () => remember(id));
+      field.addEventListener('change', () => remember(id));
+    }
+    save.onclick = async () => {
+      if (draft.saving) return;
+      const edited = profileFields.filter(changed);
+      if (!edited.length) { leaveForm(); return; }
+      for (const id of edited) if (!(id in draft.values)) remember(id); // Browser autofill.
+      if (save.disabled) return;
       const birthRaw = document.getElementById('pBirth').value.trim();
-      if (birthRaw && !ruDateToIso(birthRaw)) { toast('Проверьте дату рождения — формат ДД.ММ.ГГГГ'); return; }
+      const dateError = edited.includes('pBirth') && birthRaw && birthDateProblem(birthRaw, '1900-01-01', new Date().toLocaleDateString('sv-SE', {timeZone:'Europe/Moscow'}));
+      if (dateError) return fieldError('pBirth', dateError);
 
       const courseRaw = document.getElementById('pCourse').value;
       const graduatedUniversity = courseRaw === 'graduated';
       const workplace = document.getElementById('pWorkplace').value.trim() || null;
-      if (graduatedUniversity && !workplace) { toast('Укажите место работы'); return; }
+      if ((edited.includes('pCourse') || edited.includes('pWorkplace')) && graduatedUniversity && !workplace) return fieldError('pWorkplace', 'Укажите место работы');
 
       const uniName = uniInput.value.trim();
-      const uniProblem = universityNameProblem(uniName);
-      if (uniProblem) { toast(uniProblem); return; }
-      let universityId = selectedUniversityId;
-      if (!uniName) {
-        universityId = null;
-      } else if (!universityId) {
-        toast('Такого ВУЗа нет в списке региона. Попросите руководителя добавить его.');
-        return;
+      if (edited.includes('pUniversityInput')) {
+        const uniProblem = universityNameProblem(uniName);
+        if (uniProblem) return fieldError('pUniversityInput', uniProblem);
+        if (uniName && !draft.university) return fieldError('pUniversityInput', 'Такого вуза нет в списке региона. Попросите руководителя добавить его.');
       }
-      const payload = {
-        phone: document.getElementById('pPhone').value.trim() || null,
-        telegram_username: document.getElementById('pTelegram').value.trim() || null,
-        birth_date: ruDateToIso(birthRaw),
-        university_id: universityId,
-        faculty: document.getElementById('pFaculty').value.trim() || null,
-        course: graduatedUniversity ? null : (courseRaw ? Number(courseRaw) : null),
-        graduated_university: graduatedUniversity,
-        education_level: graduatedUniversity ? null : (document.getElementById('pEducationLevel').value || null),
-        workplace: workplace,
+      const patches = {
+        pPhone: {phone: document.getElementById('pPhone').value.trim() || null},
+        pTelegram: {telegram_username: document.getElementById('pTelegram').value.trim() || null},
+        pBirth: {birth_date: ruDateToIso(birthRaw)},
+        pUniversityInput: {university_id: uniName ? draft.university : null},
+        pFaculty: {faculty: document.getElementById('pFaculty').value.trim() || null},
+        pCourse: {course: graduatedUniversity || !courseRaw ? null : Number(courseRaw), graduated_university: graduatedUniversity},
+        pEducationLevel: {education_level: graduatedUniversity ? null : (document.getElementById('pEducationLevel').value || null)},
+        pWorkplace: {workplace},
       };
+      const payload = Object.assign({}, ...edited.map(id => patches[id]));
+      payload.expected = {id:profile.id};
+      for (const id of edited) for (const key of comparedColumns(id)) payload.expected[key] = draft.expected[id][key];
+      draft.error = null;
+      save.closest('.card').querySelector('.action-error')?.remove();
+      draft.saving = true; lock(true);
+      const viewingProfile = () => state.me?.id === draft.owner && state.tab === 'profile' && state.cabinetMode === 'personal';
       try {
         await api('/profile/me', { method: 'PATCH', body: payload });
-        toast('Сохранено');
-        state.profileEdit = false;
-        startRender(renderProfile);
-      } catch (error) { fail(error); }
+        if (profileDraft === draft && state.me?.id === draft.owner) {
+          profileDraft = null;
+          rememberProfileDraft(null);
+          state.profileEdit = false;
+          if (viewingProfile()) {
+            toast('Профиль сохранён');
+            startRender(renderProfile);
+          }
+        }
+      } catch (error) {
+        draft.saving = false;
+        draft.error = error;
+        if (profileDraft !== draft || !viewingProfile() || !state.profileEdit) return;
+        if (error.status === 409) startRender(renderProfile);
+        else if (gen === viewGen && save.isConnected) {
+          lock(false);
+          fail(error, save);
+        } else startRender(renderProfile);
+      }
     };
   }
 
   // --- Академия: утверждённые материалы ----------------------------------------
-  async function renderAcademy(gen) {
-    const section = ['vocabulary','preparation'].includes(state.academySection) ? state.academySection : 'library';
-    const focusedSection = document.activeElement && document.activeElement.dataset.academySection;
-    let books, vocabulary, preparation;
-    try {
-      [books, vocabulary, preparation] = await Promise.all([api('/academy/books'), api('/academy/vocabulary'), api('/academy/preparation/me').catch(error=>({item:null,can_manage:state.me.can_manage_preparation,error:error.message}))]);
-    } catch (error) {
-      if (error === STALE_RENDER) throw error;
-      setView('<div class="card academy-empty" role="status"><h2>Материалы не загрузились</h2>' +
-        '<p>' + esc(error.status === 401 || error.status === 403 ? error.message : 'Проверьте соединение и попробуйте ещё раз.') + '</p><button class="btn" id="academyRetry">Повторить</button></div>', gen);
-      document.getElementById('academyRetry').onclick = () => startRender(renderAcademy);
+  let loadedBallUI;
+  async function getBallUI() {
+    await ensureWorkspace('ball', () => Boolean(window.BratstvoBall));
+    if (!loadedBallUI) loadedBallUI = window.BratstvoBall.create({
+      api, esc, setView, on, modal, toast, fail, confirmAction,
+      refreshMe: async () => { state.me = await api('/me'); renderTabs(); renderCabinetSwitch(); },
+      openLink: tg && typeof tg.openLink === 'function' ? url => tg.openLink(url) : null,
+    });
+    return loadedBallUI;
+  }
+  const ballUI = {
+    async materials() {
+      let workspace;
+      try { workspace = await getBallUI(); }
+      catch (error) {
+        return '<section class="card" role="status"><p>Не удалось открыть подготовку к балу. Проверьте соединение и повторите попытку.</p>' +
+          '<button class="btn" id="ballModuleRetry" type="button">Повторить</button></section>';
+      }
+      return workspace.materials();
+    },
+    wireMaterials() {
+      const retry = document.getElementById('ballModuleRetry');
+      if (retry) retry.onclick = () => startRender(renderAcademy);
+      else if (loadedBallUI) loadedBallUI.wireMaterials();
+    },
+    async renderManagement(gen, regionId) {
+      let workspace;
+      try { workspace = await getBallUI(); }
+      catch (error) {
+        if (gen !== viewGen) return;
+        setView('<section class="card" role="status"><p>Не удалось открыть участников бала. Проверьте соединение и повторите попытку.</p>' +
+          '<button class="btn" id="ballModuleRetry" type="button">Повторить</button></section>', gen);
+        document.getElementById('ballModuleRetry').onclick = () => startRender(renderBallManagement);
+        return;
+      }
+      if (gen === viewGen) return workspace.renderManagement(gen, regionId);
+    },
+  };
+  async function renderBallManagement(gen) {
+    if (!(state.me && state.me.ball && state.me.ball.can_manage)) {
+      goSection('character');
       return;
     }
-    const empty = section === 'library'
-      ? '<div class="academy-empty"><h2>Библиотека пополняется</h2><p>Здесь появятся книги, доступные для скачивания в PDF.</p></div>'
-      : '<div class="academy-empty"><h2>Вокабуляр готовится</h2><p>Здесь появятся термины Академиста и их значения.</p></div>';
-    const bookRows = books.items.map((book) => '<article class="academy-book">' +
-      '<div class="academy-book__main"><h2>' + esc(book.title) + '</h2><p class="row__sub">PDF · ' +
-      esc(book.size_bytes < 1024 * 1024 ? Math.max(1, Math.ceil(book.size_bytes / 1024)) + ' КБ' : (book.size_bytes / (1024 * 1024)).toLocaleString('ru-RU', {maximumFractionDigits:1}) + ' МБ') + '</p></div>' +
-      '<button type="button" class="btn btn--ghost academy-book__download" data-academy-book="' + book.id +
-      '" aria-label="' + esc('Скачать PDF: ' + book.title) + '">Скачать PDF</button></article>').join('');
-    const terms = vocabulary.items.map((item) => '<div class="academy-term"><dt>' + esc(item.term) +
-      '</dt><dd>' + esc(item.definition) + '</dd></div>').join('');
-    const hasPreparation = preparation.item || preparation.can_manage;
-    const sections = [['library','Библиотека'],['vocabulary','Вокабуляр']];
-    if (hasPreparation) sections.push(['preparation','Подготовка']);
-    if (section === 'preparation' && !hasPreparation) state.academySection = 'library';
-    const content = section === 'preparation' && hasPreparation ? '<div id="prepContent" class="stack"></div>' :
-      '<section class="card academy-materials" aria-label="' + (section === 'vocabulary' ? 'Вокабуляр Академиста' : 'Библиотека') + '">' +
-      (section === 'vocabulary' ? '<h2 class="academy-vocabulary-title">Вокабуляр Академиста</h2>' + (terms ? '<dl class="academy-vocabulary">' + terms + '</dl>' : empty) : (bookRows || empty)) + '</section>';
-    setView('<div class="academy-layout"><p class="academy-intro">Книги, вокабуляр и личное развитие</p>' +
+    return ballUI.renderManagement(gen, state.cabinetMode === 'region' ? state.regionId : null);
+  }
+
+  const preparationVisibility = new Map();
+  const recentlyOpenedBooks = new Map();
+  async function renderAcademy(gen) {
+    const me = await api('/me');
+    if (gen !== viewGen) throw STALE_RENDER;
+    state.me = me;
+    renderTabs(); renderCabinetSwitch();
+    const scope = screenScopeKey();
+    const isCurrent = () => gen === viewGen && scope === screenScopeKey();
+    let section = ['vocabulary','preparation','ball'].includes(state.academySection) ? state.academySection : 'library';
+    if (section === 'ball' && !(state.me.ball && state.me.ball.invited)) {
+      state.academySection = section = 'library';
+    }
+    const focusedSection = document.activeElement && document.activeElement.dataset.academySection;
+    const accessFailure = error => [401,403,404].includes(error.status);
+    let hasPreparation = preparationVisibility.get(scope) ?? Boolean(me.can_manage_preparation);
+    let preparationButtonContainer = null;
+    const access = api('/academy/preparation/me').then(data => {
+      if (isCurrent()) {
+        hasPreparation = Boolean(data.item || data.can_manage);
+        preparationVisibility.set(scope, hasPreparation);
+        syncPreparationButton();
+      }
+      return data;
+    }, error => {
+      if (isCurrent() && accessFailure(error)) {
+        hasPreparation = false;
+        preparationVisibility.set(scope, false);
+        syncPreparationButton();
+      }
+      return {error:'Проверьте соединение и попробуйте ещё раз.'};
+    });
+    const sections = [['library','Библиотека','book'],['vocabulary','Словарь','documents']];
+    if (me.ball && me.ball.invited) sections.push(['ball','Подготовка к балу','myEvents']);
+    setView('<div class="academy-layout">' +
       '<div class="chips academy-sections" aria-label="Разделы Академии">' +
-      sections.map(([id,label]) =>
-        '<button type="button" class="chip' + (section === id ? ' chip--active' : '') + '" data-academy-section="' + id +
-        '" aria-pressed="' + (section === id) + '">' + label + '</button>').join('') + '</div>' +
-      content + '</div>', gen);
-    on('[data-academy-section]', 'click', (event) => {
-      state.academySection = event.currentTarget.dataset.academySection;
+      sections.map(sectionButton).join('') + '</div>' +
+      (state.cabinetMode !== 'personal' && me.ball && me.ball.can_manage
+        ? '<div class="academy-ball-manage"><button class="btn btn--small btn--ghost" data-section-go="ballManage">' + tabIcon('people') + '<span>Участники бала</span></button></div>' : '') +
+      '<div id="academyContent" aria-busy="true"><div class="screen-loading" role="status">Загрузка…</div></div></div>', gen);
+    const panel = view().querySelector('#academyContent');
+    preparationButtonContainer = view().querySelector('.academy-sections');
+    syncPreparationButton();
+    preparationButtonContainer.addEventListener('click', event => {
+      const button = event.target.closest('[data-academy-section]');
+      if (!button || state.tab !== 'character' || scope !== screenScopeKey() || button.dataset.academySection === (state.academySection || 'library')) return;
+      state.academySection = button.dataset.academySection;
       startRender(renderAcademy);
     });
+    if (focusedSection) preparationButtonContainer.querySelector('[aria-pressed="true"]')?.focus({preventScroll:true});
+    const preparation = section === 'preparation' ? await access : null;
+    if (!isCurrent()) throw STALE_RENDER;
+    if (section === 'preparation' && !hasPreparation) {
+      state.academySection = 'library';
+      return renderAcademy(gen);
+    }
+    const materialData = endpoint => api(endpoint).then(data => {
+      if (!data || !Array.isArray(data.items)) throw new Error('Материалы не загрузились');
+      return data;
+    }).catch(error => ({items:[], error:
+      accessFailure(error) ? 'Материал недоступен.' : 'Проверьте соединение и попробуйте ещё раз.'}));
+    const books = section === 'library' ? await materialData('/academy/books') : {items:[]};
+    const vocabulary = section === 'vocabulary' ? await materialData('/academy/vocabulary') : {items:[]};
+    if (!isCurrent()) throw STALE_RENDER;
+    const empty = section === 'library'
+      ? '<div class="academy-empty">' + tabIcon('book') + '<h2>Книг пока нет</h2></div>'
+      : '<div class="academy-empty">' + tabIcon('documents') + '<h2>Словарь пока пуст</h2></div>';
+    const bookRows = books.items.map((book) => '<article class="academy-book" data-academy-search-text="' + esc(book.title) + '">' +
+      '<span class="academy-book__icon" aria-hidden="true">' + tabIcon('book') + '</span>' +
+      '<div class="academy-book__main"><h2><button class="academy-book__title" type="button" data-academy-book="' + book.id + '">' + esc(book.title) + '</button></h2><p class="row__sub">PDF · ' +
+      esc(book.size_bytes < 1024 * 1024 ? Math.max(1, Math.ceil(book.size_bytes / 1024)) + ' КБ' : (book.size_bytes / (1024 * 1024)).toLocaleString('ru-RU', {maximumFractionDigits:1}) + ' МБ') + '<span data-book-recent="' + book.id + '"' + (book.id === recentlyOpenedBooks.get(scope) ? '' : ' hidden') + '> · Запрошено скачивание</span></p></div>' +
+      '<button type="button" class="btn btn--ghost btn-icon academy-book__download" data-academy-book="' + book.id +
+      '" aria-label="' + esc('Скачать PDF: ' + book.title) + '" title="Скачать PDF">' + tabIcon('download') + '</button></article>').join('');
+    const terms = vocabulary.items.map((item) => '<div class="academy-term" data-academy-search-text="' + esc(item.term + ' ' + item.definition) + '"><dt>' + esc(item.term) +
+      '</dt><dd>' + esc(item.definition) + '</dd></div>').join('');
+    let ballMaterials = '';
+    if (section === 'ball') {
+      try { ballMaterials = await ballUI.materials(); }
+      catch (error) {
+        if (!isCurrent()) throw STALE_RENDER;
+        if (accessFailure(error)) {
+          state.academySection = 'library';
+          return renderAcademy(gen);
+        }
+        ballMaterials = '<div class="card academy-empty" role="status"><h2>Материалы не загрузились</h2><button class="btn" id="academyRetry">Повторить</button></div>';
+      }
+    }
+    const materials = section === 'vocabulary' ? vocabulary : books;
+    const canSearch = ['library','vocabulary'].includes(section) && materials.items.length > 0;
+    state.academyQueries = state.academyQueries || {};
+    const queries = state.academyQueries[scope] || (state.academyQueries[scope] = {});
+    const search = canSearch ? '<div class="academy-search">' + tabIcon('search') +
+      '<input id="academySearch" type="search" autocomplete="off" maxlength="128" aria-label="' + (section === 'library' ? 'Поиск по книгам' : 'Поиск по словарю') +
+      '" placeholder="' + (section === 'library' ? 'Название книги' : 'Термин или значение') + '" value="' + esc(queries[section] || '') + '"></div>' : '';
+    const materialError = materials.error ? '<div class="academy-empty" role="status"><h2>Материалы не загрузились</h2><p>' + esc(materials.error) +
+      '</p><button class="btn btn--ghost" id="academyRetry">Повторить</button></div>' : '';
+    const content = section === 'ball' ? ballMaterials : section === 'preparation' && hasPreparation ? '<div id="prepContent" class="stack"></div>' :
+      search + '<section class="card academy-materials" aria-label="' + (section === 'vocabulary' ? 'Вокабуляр Академиста' : 'Библиотека') + '">' +
+      (materialError || (section === 'vocabulary' ? (terms ? '<dl class="academy-vocabulary">' + terms + '</dl>' : empty) : (bookRows || empty))) +
+      '<div id="academySearchEmpty" class="academy-empty academy-result-empty" role="status" hidden><p>Ничего не найдено</p>' +
+      '<button type="button" class="btn btn--ghost btn--small" id="academyResetSearch">Сбросить поиск</button></div></section>';
+    function sectionButton([id,label,icon]) {
+      return '<button type="button" class="chip' + (section === id ? ' chip--active' : '') + '" data-academy-section="' + id +
+        '" aria-controls="academyContent" aria-pressed="' + (section === id) + '"><span class="academy-section-icon">' + tabIcon(icon) + '</span><span>' + label + '</span></button>';
+    }
+    function syncPreparationButton() {
+      if (!preparationButtonContainer || !preparationButtonContainer.isConnected) return;
+      const button = preparationButtonContainer.querySelector('[data-academy-section="preparation"]');
+      if (!hasPreparation && button) button.remove();
+      if (hasPreparation && !button) preparationButtonContainer.insertAdjacentHTML('beforeend', sectionButton(['preparation','К менторству','people']));
+    }
+    if (!isCurrent() || !panel.isConnected) throw STALE_RENDER;
+    panel.innerHTML = content;
+    panel.removeAttribute('aria-busy');
     on('[data-academy-book]', 'click', (event) => {
       const id = Number(event.currentTarget.dataset.academyBook);
-      download('/academy/books/' + id + '/download', 'book.pdf').catch(fail);
+      download('/academy/books/' + id + '/download', 'book.pdf', () => {
+        recentlyOpenedBooks.set(scope, id);
+        panel.querySelectorAll('[data-book-recent]').forEach(label => {label.hidden = Number(label.dataset.bookRecent) !== id;});
+      }).catch(fail);
     });
-    if (focusedSection) document.querySelector('[data-academy-section="' + section + '"]').focus();
-    if (section === 'preparation' && hasPreparation) await renderPreparation(preparation, gen);
+    on('#academyRetry', 'click', () => startRender(renderAcademy));
+    const searchInput = document.getElementById('academySearch');
+    if (searchInput) {
+      const normalize = value => value.toLocaleLowerCase('ru').replace(/ё/g,'е').trim();
+      const filterMaterials = () => {
+        queries[section] = searchInput.value;
+        const query = normalize(searchInput.value);
+        let visible = 0;
+        document.querySelectorAll('#academyContent [data-academy-search-text]').forEach(item => {
+          item.hidden = !normalize(item.dataset.academySearchText).includes(query);
+          if (!item.hidden) visible++;
+        });
+        document.getElementById('academySearchEmpty').hidden = visible > 0;
+      };
+      searchInput.addEventListener('input', filterMaterials);
+      on('#academyResetSearch', 'click', () => {
+        searchInput.value = '';
+        filterMaterials();
+        searchInput.focus();
+      });
+      filterMaterials();
+    }
+    if (section === 'ball') ballUI.wireMaterials();
+    if (section === 'preparation' && hasPreparation) {
+      try { await renderPreparation(preparation, gen); }
+      catch (error) {
+        if (!isCurrent()) throw STALE_RENDER;
+        if (accessFailure(error)) {
+          preparationVisibility.set(scope, false);
+          state.academySection = 'library';
+          return renderAcademy(gen);
+        }
+        await renderPreparation({error:'Проверьте соединение и попробуйте ещё раз.'}, gen);
+      }
+    }
   }
 
   const prepDrafts = new Map(); // Unsaved text stays only in this session's memory.
@@ -4374,15 +6412,37 @@
     const regions = state.me.regions || [];
     if (!regions.length) { toast('Нет доступных регионов'); return; }
     modal('Пригласить на подготовку', '<div class="field"><label for="prepRegion">Регион</label><select id="prepRegion">' + regions.map(r=>'<option value="'+r.id+'"'+(r.id===state.regionId?' selected':'')+'>'+esc(r.name)+'</option>').join('') + '</select></div>' +
-      (!memberId ? '<div class="field"><label for="prepCandidate">Корпорант</label><select id="prepCandidate" disabled><option>Загрузка…</option></select></div>' : '') +
-      '<div class="field"><label for="prepInvitation">Зачем приглашаете и к кому обращаться</label><textarea id="prepInvitation" maxlength="2000"></textarea></div><p class="row__sub">Участник сам решит, принимать ли приглашение.</p><div class="btn-row"><button class="btn" id="prepInviteSave">Пригласить</button><button class="btn btn--ghost" id="prepInviteCancel">Отмена</button></div>', () => {
+      (!memberId ? '<div class="field" id="prepSearchField" hidden><label for="prepSearch">Найти участника</label><input id="prepSearch" type="search" placeholder="Имя или фамилия"></div><div class="field"><label for="prepCandidate">Корпорант</label><select id="prepCandidate" disabled><option>Загрузка…</option></select></div>' : '') +
+      '<div class="field"><label for="prepInvitation">Зачем приглашаете и к кому обращаться</label><textarea id="prepInvitation" minlength="5" maxlength="2000" aria-describedby="prepNoteHint"></textarea><small id="prepNoteHint">Не менее 5 знаков</small></div><p class="row__sub">Участник сам решит, принимать ли приглашение.</p><div class="btn-row"><button class="btn" id="prepInviteSave">Пригласить</button><button class="btn btn--ghost" id="prepInviteCancel">Отмена</button></div>', () => {
         const region=document.getElementById('prepRegion'), candidate=document.getElementById('prepCandidate'), save=document.getElementById('prepInviteSave');
-        let generation=0;
-        const load=async()=>{if(!candidate)return;const n=++generation;candidate.disabled=true;save.disabled=true;try{const data=await api('/academy/preparation/candidates?region_id='+region.value);if(n!==generation||!candidate.isConnected)return;candidate.innerHTML=data.items.length ? data.items.map(m=>'<option value="'+m.id+'">'+esc(m.name)+'</option>').join('') : '<option value="">Нет доступных корпорантов</option>';candidate.disabled=!data.items.length;save.disabled=!data.items.length;}catch(error){fail(error);}};
+        const searchField = document.getElementById('prepSearchField'), search = document.getElementById('prepSearch');
+        let generation=0, candidates=[];
+        function filterCandidates() {
+          const words = search.value.toLocaleLowerCase('ru').replace(/ё/g,'е').trim().split(/\s+/).filter(Boolean);
+          const selected = candidate.value;
+          const matches = candidates.filter(m => words.every(w => m.name.toLocaleLowerCase('ru').replace(/ё/g,'е').includes(w)));
+          candidate.replaceChildren(new Option(matches.length ? 'Выберите участника' : words.length ? 'Никого не найдено' : 'Нет доступных корпорантов',''),
+            ...matches.map(member => new Option(member.name, member.id)));
+          candidate.value = matches.some(m=>String(m.id)===selected) ? selected : '';
+          candidate.disabled = !matches.length; save.disabled = !candidate.value;
+        }
+        if (search) search.oninput = filterCandidates;
+        const load = async () => {
+          if (!candidate) return;
+          const n = ++generation;
+          candidates = []; search.value = ''; searchField.hidden = true;
+          candidate.replaceChildren(new Option('Загрузка…','')); candidate.disabled = true; save.disabled = true;
+          try {
+            const data = await api('/academy/preparation/candidates?region_id=' + region.value);
+            if (n !== generation || !candidate.isConnected) return;
+            candidates = data.items; searchField.hidden = candidates.length < 6; filterCandidates();
+          } catch (error) {if (n === generation && candidate.isConnected) fail(error);}
+        };
+        if (candidate) candidate.onchange = () => {save.disabled = !candidate.value;};
         region.onchange=load;load();
         if(memberId)region.closest('.field').hidden=true;
         document.getElementById('prepInviteCancel').onclick=closeModal;
-        save.onclick=async()=>{save.disabled=true;try{await api('/academy/preparation/invite',{method:'POST',body:{member_id:memberId||Number(candidate.value),note:document.getElementById('prepInvitation').value.trim()}});closeModal();toast('Приглашение отправлено');state.academySection='preparation';state.tab='character';renderTabs();renderTab();}catch(error){save.disabled=false;fail(error);}};
+        save.onclick=async()=>{if(!memberId&&!candidate?.value)return;const note=document.getElementById('prepInvitation').value.trim();if(note.length<5){fieldError('prepInvitation','Введите не менее 5 знаков');return;}save.disabled=true;try{await api('/academy/preparation/invite',{method:'POST',body:{member_id:memberId||Number(candidate.value),note}});if(!save.isConnected)return;closeModal();toast('Приглашение отправлено');requestNavigation(()=>{state.academySection='preparation';state.tab='character';renderTabs();renderTab();});}catch(error){save.disabled=false;fail(error);}};
       });
   }
 
@@ -4695,13 +6755,13 @@
     const photos = item.photos || [];
     return (
       '<div class="ozon-card">' +
-      '<div class="ozon-card__img"' + (photos.length ? ' data-token-photos="' + esc(item.id) + '"' : '') + '>' +
+      (photos.length ? '<button type="button" class="ozon-card__img" data-token-photos="' + esc(item.id) + '" aria-label="Посмотреть фотографии: ' + esc(item.label) + '">' : '<div class="ozon-card__img">') +
       (photos.length
         ? '<img src="' + esc(photos[0]) + '" alt="' + esc(item.label) + '" class="ozon-card__photo">'
         : item.image
         ? '<img src="' + item.image + '" alt="' + esc(item.label) + '" style="width:100%;height:100%;object-fit:contain' + (item.owned ? '' : ';filter:grayscale(.3)') + '">'
         : '🎁') +
-      '</div>' +
+      (photos.length ? '</button>' : '</div>') +
       '<div class="ozon-card__title">' + esc(item.label) + '</div>' +
       '<div class="ozon-card__rating">' + esc(item.description) + '</div>' +
       bottom +
@@ -4730,8 +6790,8 @@
           startRender(renderShop);
         });
         on('[data-token-photos]', 'click', (event) => {
-          const found = data.items.find((i) => i.id === event.currentTarget.dataset.tokenPhotos);
-          if (found) photoViewer(found.photos.map((url) => ({ url: url })), 0);
+          const found = data.items.find((i) => String(i.id) === event.currentTarget.dataset.tokenPhotos);
+          if (found) photoViewer(found.photos.map((url) => ({url,description:found.label})), 0, event.currentTarget);
         });
         on('[data-buy-item]', 'click', async (event) => {
           const itemId = event.currentTarget.dataset.buyItem;
@@ -4841,11 +6901,11 @@
   async function renderShop(gen) {
     if (!state.shopTab) state.shopTab = 'tokens';
     const tabsHtml = '<div class="chips" style="margin-bottom:var(--space-12)">' +
-      '<button type="button" class="chip' + (state.shopTab === 'tokens' ? ' chip--active' : '') + '" data-shop-tab="tokens">Токены</button>' +
+      '<button type="button" class="chip' + (state.shopTab === 'tokens' ? ' chip--active' : '') + '" data-shop-tab="tokens">За звёзды</button>' +
       '<button type="button" class="chip' + (state.shopTab === 'rubles' ? ' chip--active' : '') + '" data-shop-tab="rubles">Рубли</button>' +
       '</div>';
     const body = state.shopTab === 'tokens' ? await shopTokensBody() : shopRublesBody();
-    setView(tabsHtml + body.html, gen);
+    setView((state.cabinetMode === 'personal' ? '<header class="shop-header"><button class="btn-icon" data-section-go="profile" aria-label="Вернуться в профиль" title="В профиль">' + tabIcon('arrowLeft') + '</button><h1>Магазин</h1></header>' : '') + tabsHtml + body.html, gen);
     on('[data-shop-tab]', 'click', (event) => {
       state.shopTab = event.currentTarget.dataset.shopTab;
       state.shopFilter = null;
@@ -4864,6 +6924,35 @@
   // свежем, реакции и счётчик просмотров под постом. У участника этой же
   // лентой служит «Главная» — над ней закреплены его личные карточки.
 
+  async function openLinkedPost(id) {
+    const checkpoint = pendingUiCheckpoint();
+    try {
+      const data = await api('/news/posts/' + id + feedScope());
+      if (!isUiCheckpointCurrent(checkpoint)) return;
+      const item = data.items && data.items[0];
+      if (!item) throw new Error('Публикация недоступна');
+      if (item.content_kind === 'article') { await articleUI.open(id); return; }
+      modal('Публикация', '<div id="linkedPost">' + newsPostHtml(item, data.reaction_set || []) + '</div>', root => {
+        const node = root.querySelector('[data-post]');
+        node.querySelector('.post__text')?.classList.remove('post__text--clamped');
+        node.querySelector('.post__more')?.remove();
+        wirePost(node, data);
+      });
+      api('/news/views', {method:'POST', body:{post_ids:[id]}}).catch(() => {});
+    } catch (error) {
+      if (!isUiCheckpointCurrent(checkpoint)) return;
+      const unavailable = [403,404].includes(error.status);
+      modal(unavailable ? 'Публикация недоступна' : 'Публикация не загрузилась',
+        '<p>' + (unavailable ? 'Её удалили или доступ к ней изменился.' : 'Проверьте соединение и попробуйте ещё раз.') + '</p>' +
+        '<div class="btn-row">' + (unavailable ? '' : '<button type="button" class="btn" id="linkedPostRetry">Повторить</button>') +
+        '<button type="button" class="btn btn--ghost" id="linkedPostClose">К новостям</button></div>', root => {
+          const retry = root.querySelector('#linkedPostRetry');
+          if (retry) retry.onclick = () => { closeModal(true); openLinkedPost(id); };
+          root.querySelector('#linkedPostClose').onclick = closeModal;
+        });
+    }
+  }
+
   async function renderHome(gen) { return renderFeed(gen); }
   async function renderNews(gen) { return renderFeed(gen); }
 
@@ -4873,15 +6962,40 @@
     if (!state.me.cell) (state.me.regions || []).forEach((r) => choices.push({official:true, regionId:r.id}));
     return Promise.all(choices.map(async (c) => {
       const info = await api('/news/byline?official=' + c.official + (c.regionId ? '&region_id=' + c.regionId : ''));
-      return Object.assign({}, c, {label:info.byline + (c.official ? '' : ' · от себя'), kind:info.byline_kind, audience:info.audience});
+      return Object.assign({}, c, {label:info.byline, kind:info.byline_kind, audience:info.audience,
+        media_limits:{max_bytes:info.photo_max_bytes || 25*1024*1024, max_photos:info.photo_limit || 10}});
     }));
   }
 
-  const articleUI = window.CabinetArticles({api, esc, toast, modal, closeModal, on, photoViewer,
-    identities:articleIdentities,
-    canEdit:() => state.cabinetMode !== 'personal',
-    refreshFeed:() => startRender(renderFeed),
-  });
+  let loadedArticleUI;
+  async function articleAction(method, args) {
+    if (typeof window.CabinetArticles !== 'function') {
+      modal('Статьи', '<p role="status">Открываем статьи…</p>');
+      const checkpoint = pendingUiCheckpoint();
+      try { await ensureWorkspace('articles', () => typeof window.CabinetArticles === 'function'); }
+      catch (error) {
+        if (!isUiCheckpointCurrent(checkpoint)) return;
+        modal('Статьи', '<p role="status">Не удалось открыть статьи. Проверьте соединение и повторите попытку.</p>' +
+          '<button type="button" class="btn" id="articleModuleRetry">Повторить</button>', root => {
+            root.querySelector('#articleModuleRetry').onclick = () => articleAction(method, args).catch(fail);
+          });
+        return;
+      }
+      if (!isUiCheckpointCurrent(checkpoint)) return;
+      closeModal(true);
+    }
+    if (!loadedArticleUI) loadedArticleUI = window.CabinetArticles({api, esc, toast, modal, closeModal, on, photoViewer, pushBackLayer, pendingUiCheckpoint, isUiCheckpointCurrent,
+      identities:articleIdentities,
+      canEdit:() => state.cabinetMode !== 'personal',
+      refreshFeed:() => startRender(renderFeed),
+    });
+    return loadedArticleUI[method](...args);
+  }
+  const articleUI = {
+    open: (...args) => articleAction('open', args),
+    create: (...args) => articleAction('create', args),
+    drafts: (...args) => articleAction('drafts', args),
+  };
 
   // Личный кабинет — не место для управления чужим. Сервер решает то же самое
   // сам (services/news.py::can_delete_post), это лишь говорит ему, откуда
@@ -4898,38 +7012,296 @@
     } catch (error) { console.warn('Не удалось сохранить просмотр раздела'); }
   }
 
+  const feedViews = new Map();
+
   async function renderFeed(gen) {
-    renderedPosts = 0;
     const data = await api('/news' + feedScope());
+    if (gen !== viewGen) throw STALE_RENDER;
+    renderedPosts = 0;
+    const scope = screenScopeKey();
+    if (!feedViews.has(scope)) feedViews.set(scope, {filter:'all', query:'', searching:false});
+    const prefs = feedViews.get(scope);
 
     // Разделителей по дням больше нет: время у каждого поста теперь со днём
     // («сегодня в 18:20», «22 авг в 14:05»), и плашка между постами только
     // рвала ленту пополам.
-    const articlesOnly = state.feedFilter === 'articles';
-    const items = articlesOnly ? data.items.filter((item) => item.content_kind === 'article') : data.items;
-    const posts = items.map((item) => newsPostHtml(item, data.reaction_set || [])).join('');
-    const emptyFeed = state.cabinetMode === 'personal' && !articlesOnly
+
+    const posts = data.items.map(item => newsPostHtml(item, data.reaction_set || [])).join('');
+    const emptyFeed = state.cabinetMode === 'personal'
       ? '<section class="card feed-empty"><span class="feed-empty__icon">' + tabIcon('news') + '</span>' +
-        '<h2 class="card__title">Публикаций пока нет</h2><p class="row__sub">Новости появятся здесь. А пока можно посмотреть мероприятия или открыть Академию.</p>' +
-        '<div class="btn-row"><button class="btn" data-section-go="myEvents">Мероприятия</button>' +
-        '<button class="btn btn--ghost" data-section-go="character">Открыть Академию</button></div></section>'
-      : '<div class="empty">' + (articlesOnly ? 'Статей пока нет' : 'Новостей пока нет') + '</div>';
+        '<h2 class="card__title">Новостей пока нет</h2><p class="row__sub">Здесь будут публикации Братства.</p>' +
+        '<div class="btn-row"><button class="btn" data-section-go="character">Академия</button>' +
+        '<button class="btn btn--ghost" data-section-go="myEvents">События</button></div></section>'
+      : '<div class="empty">Новостей пока нет</div>';
+    const createPost = data.can_post ? (data.items.length
+      ? '<button type="button" class="btn-icon btn-icon--accent" id="addNews" aria-label="Создать публикацию" title="Создать публикацию">' + tabIcon('plus') + '</button>'
+      : '<button type="button" class="btn" id="addNews">Создать публикацию</button>') : '';
 
     setView(
-      (data.can_post ? composeRowHtml(data.me_avatar, data.me_name) : '') +
-      (data.can_post ? '<div class="article-compose-actions"><button class="btn btn--small btn--ghost" id="newArticle">Создать статью</button><button class="btn btn--small btn--ghost" id="articleDrafts">Мои черновики</button></div>' : '') +
-      ((articlesOnly || data.items.some((item) => item.content_kind === 'article')) ? '<div class="chips feed-filters"><button class="chip' + (!articlesOnly ? ' chip--active' : '') + '" data-feed-filter="all">Все публикации</button><button class="chip' + (articlesOnly ? ' chip--active' : '') + '" data-feed-filter="articles">Статьи</button></div>' : '') +
-      (items.length ? '<div class="feed">' + posts + '</div>' : emptyFeed)
+      (data.items.length ? '<div class="feed-toolbar">' +
+      ('<div class="chips feed-filters" aria-label="Вид публикаций"><button class="chip" data-feed-filter="all">Все</button><button class="chip" data-feed-filter="articles">Статьи</button></div>') +
+      '<div class="feed-toolbar__actions">' +
+      (data.items.length ? '<button type="button" class="btn-icon" id="feedSearchToggle" aria-label="Поиск по ленте" title="Поиск по ленте" aria-controls="feedSearchBox">' + tabIcon('search') + '</button>' : '') +
+      createPost + '</div></div>' : '') +
+      (data.items.length ? '<div id="feedSearchBox" hidden><div class="field"><label class="sr-only" for="feedQuery">Поиск по ленте</label>' +
+        '<input type="search" id="feedQuery" maxlength="128" placeholder="Название или текст" autocomplete="off" enterkeyhint="search"' +
+        ' aria-describedby="feedSearchScope"></div>' +
+        '<p class="row__sub" id="feedSearchScope">По всем новостям и статьям</p>' +
+        '</div><p id="feedMatchCount" class="row__sub" role="status"></p><div class="feed" id="feedRecent">' + posts + '</div>' +
+        '<button type="button" class="btn btn--ghost" id="olderNews" hidden>Более ранние публикации</button><p class="row__sub" id="olderNewsStatus" role="status" hidden></p>' +
+        '<div class="feed" id="feedArchive" aria-label="Найденные публикации" hidden></div>' +
+        '<div id="feedSearchActions" class="btn-row" hidden><button type="button" class="btn btn--ghost" id="feedSearchMore" hidden>Показать ещё</button>' +
+        '<button type="button" class="btn btn--ghost" id="feedSearchRetry" hidden>Повторить поиск</button></div>' +
+        '<div class="card feed-empty" id="feedSearchEmpty" hidden><h2 class="card__title" role="status" id="feedEmptyTitle"></h2>' +
+        '<button type="button" class="btn btn--small btn--ghost" id="feedSearchReset">Очистить запрос</button></div>' : emptyFeed + createPost)
     , gen);
 
-    if (data.can_post) document.getElementById('addNews').onclick = () => newsForm().catch(fail);
-    if (data.can_post) {
-      on('#newArticle', 'click', () => articleUI.create());
-      on('#articleDrafts', 'click', () => articleUI.drafts());
+    if (data.can_post) document.getElementById('addNews').onclick = () => modal('Создать',
+      '<div class="more-list"><button class="more-list__item" id="newPost">' + tabIcon('news') +
+      '<span>' + (newsDrafts.get(scope)?.error ? 'Продолжить черновик новости' : 'Новость') + '</span></button>' +
+      '<button class="more-list__item" id="newArticle">' + tabIcon('book') + '<span>Статья</span></button>' +
+      '<button class="more-list__item" id="articleDrafts">' + tabIcon('documents') + '<span>Черновики</span></button></div>', () => {
+        on('#newPost', 'click', () => { closeModal(true); return newsForm(); });
+        on('#newArticle', 'click', () => { closeModal(true); return articleUI.create(); });
+        on('#articleDrafts', 'click', () => { closeModal(true); return articleUI.drafts(); });
+      });
+    const root = view();
+    const nodes = Array.from(root.querySelectorAll('.post[data-post]'));
+    let stopViews = wireFeed(data, nodes);
+    let timer = null, controller = null, sequence = 0;
+    let rememberArchive = () => {};
+    disconnectFeed = () => {
+      rememberArchive();
+      clearTimeout(timer);
+      sequence++;
+      if (controller) controller.abort();
+      stopViews();
+    };
+    const toggle = root.querySelector('#feedSearchToggle');
+    if (!toggle) return;
+    const filters = Array.from(root.querySelectorAll('[data-feed-filter]'));
+    const field = root.querySelector('#feedQuery'), box = root.querySelector('#feedSearchBox');
+    const status = root.querySelector('#feedMatchCount'), empty = root.querySelector('#feedSearchEmpty');
+    const recent = root.querySelector('#feedRecent'), archive = root.querySelector('#feedArchive');
+    const older = root.querySelector('#olderNews'), olderStatus = root.querySelector('#olderNewsStatus');
+    let hasOlder = Boolean(data.has_more), olderBusy = false;
+    const more = root.querySelector('#feedSearchMore'), retry = root.querySelector('#feedSearchRetry');
+    const actions = root.querySelector('#feedSearchActions');
+    let results = {items:[], reaction_set:[]}, nextOffset = null, retryAppend = false, seen = false;
+    const current = () => gen === viewGen && scope === screenScopeKey() && archive.isConnected;
+    const archiveMode = () => Boolean(prefs.query.trim()) || prefs.filter === 'articles';
+    let restoring = prefs.bookmark || null, loadedThrough = 0;
+    let recentMark = prefs.recentBookmark || null;
+    const stopRestoring = () => { restoring = null; recentMark = null; };
+    const interrupts = ['wheel','touchstart','pointerdown','keydown'];
+    interrupts.forEach(name => window.addEventListener(name, stopRestoring, {passive:true}));
+    rememberArchive = () => {
+      interrupts.forEach(name => window.removeEventListener(name, stopRestoring));
+      if (!archiveMode() && !recentMark) {
+        const top = Math.max(0, document.querySelector('.topbar')?.getBoundingClientRect().bottom || 0);
+        const anchor = nodes.find(node => node.getBoundingClientRect().bottom > top);
+        if (anchor) prefs.recentBookmark = {id:anchor.dataset.post, offset:anchor.getBoundingClientRect().top,
+          through:Math.min(nodes.length, nodes.indexOf(anchor) + 10)};
+      }
+      if (!archiveMode() || !loadedThrough || restoring) return;
+      const inset = Math.max(0, document.querySelector('.topbar')?.getBoundingClientRect().bottom || 0);
+      const anchor = Array.from(archive.children).find(card => card.getBoundingClientRect().bottom > inset);
+      prefs.bookmark = {through:loadedThrough, id:anchor?.dataset.post, offset:anchor?.getBoundingClientRect().top, y:window.scrollY};
+    };
+
+    function cancelSearch() {
+      clearTimeout(timer);
+      sequence++;
+      if (controller) controller.abort();
+      controller = null;
     }
-    on('[data-feed-filter]', 'click', (event) => { state.feedFilter = event.currentTarget.dataset.feedFilter; startRender(renderFeed); });
-    wireFeed(data);
-    if (!articlesOnly) acknowledgeSection('news', data.seen_cursor);
+    async function loadOlder() {
+      if (!hasOlder || olderBusy || !current() || archiveMode()) return;
+      const last = data.items[data.items.length-1];
+      if (!last) return;
+      olderBusy = true; older.disabled = true; olderStatus.hidden = true;
+      try {
+        const params = new URLSearchParams({before_time:last.created_at,before_id:String(last.id)});
+        if (state.cabinetMode === 'personal') params.set('personal','true');
+        const page = await api('/news?' + params);
+        if (!current() || archiveMode()) return;
+        const known = new Set(data.items.map(item => item.id));
+        const fresh = page.items.filter(item => !known.has(item.id));
+        data.items.push(...fresh);
+        const fragment = document.createElement('template');
+        fragment.innerHTML = fresh.map(item => newsPostHtml(item,data.reaction_set || [])).join('');
+        const appended = Array.from(fragment.content.children);
+        recent.append(fragment.content);
+        appended.forEach(node => wirePost(node,data)); nodes.push(...appended);
+        stopViews(); stopViews = wireFeed(data,nodes,false);
+        hasOlder = Boolean(page.has_more && fresh.length); older.hidden = !hasOlder;
+        if (!hasOlder && !recentMark) {olderStatus.textContent = 'Показаны все публикации'; olderStatus.hidden = false;}
+      } catch {
+        if (current() && !archiveMode()) {
+          olderStatus.textContent = 'Не удалось загрузить публикации. Попробуйте ещё раз.'; olderStatus.hidden = false;
+        }
+        recentMark = null;
+      } finally {olderBusy = false; older.disabled = false;}
+    }
+    older.onclick = () => loadOlder();
+    async function restoreChronology() {
+      while (recentMark && current() && !archiveMode() && hasOlder && (nodes.length < recentMark.through ||
+             (!nodes.some(n => n.dataset.post === recentMark.id) && nodes.length < recentMark.through + 50))) await loadOlder();
+      if (!recentMark || !current() || archiveMode()) return;
+      const anchor = nodes.find(n => n.dataset.post === recentMark.id);
+      if (anchor) window.scrollBy({top:anchor.getBoundingClientRect().top - recentMark.offset, behavior:'instant'});
+      recentMark = null;
+    }
+    function observeResults(newNodes) {
+      stopViews();
+      newNodes.forEach(node => wirePost(node, results));
+      stopViews = wireFeed(results, Array.from(archive.querySelectorAll('.post[data-post]')), false);
+    }
+    async function searchArchive(append) {
+      if (!current()) return;
+      cancelSearch();
+      const ticket = sequence;
+      controller = new AbortController();
+      const signal = controller.signal;
+      const params = new URLSearchParams({
+        query:prefs.query.trim(), kind:prefs.filter, offset:String(append ? nextOffset : 0), limit:'20',
+      });
+      if (state.cabinetMode === 'personal') params.set('personal', 'true');
+      retryAppend = append;
+      more.disabled = true;
+      retry.hidden = true;
+      actions.hidden = !append;
+      empty.hidden = true;
+      archive.setAttribute('aria-busy', 'true');
+      status.textContent = 'Поиск…';
+      try {
+        const found = await api('/news/search?' + params, {signal:signal});
+        if (signal.aborted || ticket !== sequence || !current()) return;
+        const existing = new Set(results.items.map(item => item.id));
+        const fresh = append ? found.items.filter(item => !existing.has(item.id)) : found.items;
+        if (!append) {
+          stopViews();
+          archive.replaceChildren();
+          results = {items:[], reaction_set:found.reaction_set || []};
+        }
+        results.items.push(...fresh);
+        loadedThrough = Number(params.get('offset')) + found.items.length;
+        results.query = prefs.query.trim();
+        const fragment = document.createElement('template');
+        fragment.innerHTML = fresh.map(item => newsPostHtml(item, results.reaction_set)).join('');
+        const newNodes = Array.from(fragment.content.children);
+        archive.append(fragment.content);
+        observeResults(newNodes);
+        nextOffset = found.has_more ? found.next_offset : null;
+        more.hidden = nextOffset === null;
+        more.disabled = false;
+        actions.hidden = more.hidden;
+        empty.hidden = results.items.length > 0;
+        status.textContent = results.items.length
+          ? (nextOffset === null ? 'Найдено публикаций — ' : 'Показано публикаций — ') + results.items.length
+          : '';
+        if (!results.items.length) {
+          root.querySelector('#feedEmptyTitle').textContent = prefs.filter === 'articles'
+            ? (prefs.query.trim() ? 'Статей по этому запросу нет' : 'Статей пока нет') : 'Ничего не найдено';
+          root.querySelector('#feedSearchReset').hidden = !prefs.query.trim();
+        }
+        const mark = restoring;
+        if (mark && nextOffset !== null && loadedThrough < mark.through && nextOffset > Number(params.get('offset'))) {
+          return searchArchive(true);
+        }
+        if (mark) requestAnimationFrame(() => {
+          if (!current() || mark !== restoring) return;
+          const anchor = Array.from(archive.children).find(card => card.dataset.post === mark.id);
+          const top = anchor ? window.scrollY + anchor.getBoundingClientRect().top - mark.offset : mark.y;
+          window.scrollTo({top, behavior:'instant'});
+          restoring = null;
+        });
+      } catch (error) {
+        if (signal.aborted || ticket !== sequence || !current()) return;
+        status.textContent = 'Не удалось выполнить поиск. Проверьте соединение и повторите.';
+        retry.hidden = false;
+        more.hidden = true;
+        actions.hidden = false;
+      } finally {
+        if (ticket === sequence && current()) archive.setAttribute('aria-busy', 'false');
+      }
+    }
+    function filterFeed(immediate, returning = false) {
+      cancelSearch();
+      if (!returning) { restoring = null; delete prefs.bookmark; }
+      loadedThrough = 0;
+      root.querySelector('#feedSearchScope').textContent = prefs.filter === 'articles' ? 'По всем статьям' : 'По всем новостям и статьям';
+      filters.forEach(button => {
+        const selected = button.dataset.feedFilter === prefs.filter;
+        button.classList.toggle('chip--active', selected);
+        button.setAttribute('aria-pressed', String(selected));
+      });
+      const searching = archiveMode();
+      recent.hidden = searching;
+      older.hidden = searching || !hasOlder; olderStatus.hidden = true;
+      archive.hidden = !searching;
+      stopViews();
+      results = {items:[], reaction_set:[]};
+      nextOffset = null;
+      archive.replaceChildren();
+      empty.hidden = true;
+      actions.hidden = true;
+      if (searching) {
+        status.textContent = 'Поиск…';
+        if (immediate) searchArchive(false);
+        else timer = setTimeout(() => searchArchive(false), 300);
+      } else {
+        status.textContent = '';
+        archive.setAttribute('aria-busy', 'false');
+        stopViews = wireFeed(data, nodes, false);
+        if (!seen) {
+          seen = true;
+          acknowledgeSection('news', data.seen_cursor);
+        }
+      }
+    }
+    function showSearch(open, returning = false) {
+      prefs.searching = open;
+      box.hidden = !open;
+      toggle.setAttribute('aria-expanded', String(open));
+      syncTelegramBack();
+      toggle.setAttribute('aria-label', open ? 'Закрыть поиск' : 'Поиск по всем публикациям');
+      toggle.title = toggle.getAttribute('aria-label');
+      if (!open) prefs.query = '';
+      field.value = prefs.query;
+      filterFeed(true, returning);
+    }
+    toggle.onclick = () => {
+      showSearch(!prefs.searching);
+      if (prefs.searching) field.focus(); else toggle.focus({preventScroll:true});
+    };
+    field.oninput = event => {
+      prefs.query = field.value;
+      if (!event.isComposing) filterFeed(false);
+    };
+    field.oncompositionend = () => { prefs.query = field.value; filterFeed(false); };
+    field.onkeydown = event => {
+      if (event.key === 'Escape') { event.preventDefault(); showSearch(false); toggle.focus({preventScroll:true}); }
+      if (event.key === 'Enter' && !event.isComposing) {
+        event.preventDefault();
+        if (archiveMode()) searchArchive(false);
+        field.blur();
+      }
+    };
+    root.querySelector('#feedSearchReset').onclick = () => {
+      field.value = ''; prefs.query = ''; filterFeed(true); field.focus();
+    };
+    more.onclick = () => { if (nextOffset !== null && !more.disabled) searchArchive(true); };
+    retry.onclick = () => searchArchive(retryAppend);
+    filters.forEach(button => {
+      button.onclick = () => {
+        if (prefs.filter === button.dataset.feedFilter) return;
+        prefs.filter = button.dataset.feedFilter;
+        filterFeed(true);
+      };
+    });
+    showSearch(prefs.searching, true);
+    if (recentMark && !archiveMode()) requestAnimationFrame(restoreChronology);
   }
 
   function newsPostHtml(item, reactionSet) {
@@ -4948,10 +7320,7 @@
       '<time class="post__time" datetime="' + esc(item.created_at || '') + '">' + timeRu(item.created_at) + '</time></span>' +
       '</div>' +
       (item.can_delete
-        ? '<button type="button" class="post__menu" data-del-news="' + item.id + '" aria-label="Действия с постом">' +
-          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">' +
-          '<circle cx="12" cy="5" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="12" cy="19" r="1"></circle>' +
-          '</svg></button>'
+        ? '<button type="button" class="post__menu" data-del-news="' + item.id + '" aria-label="Удалить публикацию" title="Удалить публикацию">' + tabIcon('trash') + '</button>'
         : '') +
       '</div>';
 
@@ -4959,21 +7328,25 @@
     // Отклик остался один, безымянный, — сердце. Оно говорит «прочитал и
     // согласен», не втягивая в разговор.
     const actions = '<div class="post__actions">' +
-      '<button type="button" class="act' + (liked ? ' act--on' : '') + '" data-like="' + item.id + '">' +
+      '<button type="button" class="act' + (liked ? ' act--on' : '') + '" data-like="' + item.id + '" aria-label="Поддержать публикацию" aria-pressed="' + Boolean(liked) + '">' +
       iconLike(Boolean(liked)) + '<span class="sr-only">Поддержать публикацию</span><span>' + (likeCount || '') + '</span></button>' +
       '<span class="act act--views">' + iconEye() + '<span>' + (item.views || 0) + '</span></span>' +
       '</div>';
 
     const isArticle = item.content_kind === 'article';
     const articleCover = (item.photos || []).find((p) => p.id === item.cover_photo_id);
+    const excerpt = item.search_excerpt ? '<span class="post__search-excerpt">' + esc(item.search_excerpt) + '</span>' : '';
     const articleCard = '<button type="button" class="article-teaser" data-read-article="' + item.id + '">' +
       (articleCover ? '<img class="article-teaser__cover" src="' + esc(articleCover.url) + '" alt="" loading="lazy">' : '') +
       '<span class="article-teaser__body"><span class="article-kicker">Статья</span><span class="article-teaser__title">' + esc(item.article_title || item.text) + '</span>' +
       (item.article_summary ? '<span class="article-teaser__summary">' + esc(item.article_summary) + '</span>' : '') +
-      '<span class="article-teaser__read">Читать статью <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16M14 6l6 6-6 6"/></svg></span></span></button>';
+      '<span class="article-teaser__read">Читать статью <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16M14 6l6 6-6 6"/></svg></span></span></button>' +
+      (excerpt ? '<button type="button" class="post__search-excerpt post__excerpt-link" data-read-excerpt="' + item.id + '"><span class="sr-only">Открыть найденный фрагмент. </span>' + esc(item.search_excerpt) + '</button>' : '');
     return '<div class="post' + (isArticle ? ' post--article' : '') + '" data-post="' + item.id + '">' +
       head +
-      (isArticle ? articleCard : newsPhotosHtml(item) + (item.text ? postTextHtml(item) : '')) +
+      (isArticle ? articleCard : (excerpt ? '<div class="post__body">' + excerpt + '</div>' : '') +
+        (item.article_title ? '<h2 class="post__title">' + esc(item.article_title) + '</h2>' : '') +
+        (item.text ? postTextHtml(item) : '') + newsPhotosHtml(item)) +
       actions +
       '</div>';
   }
@@ -4983,10 +7356,27 @@
   // вёрстку. Восемь строк примерно и есть эти четыреста знаков.
   const POST_CLAMP_CHARS = 400;
 
+  function linkedNewsText(value) {
+    const text = String(value || '');
+    const matches = text.matchAll(/https?:\/\/[^\s<>"'«»]+|@[a-z][a-z0-9_]{3,30}[a-z0-9_]\b/gi);
+    let html = '', start = 0;
+    for (const match of matches) {
+      let label = match[0].replace(/[.,!?;:]+$/,'');
+      if (label.startsWith('@') && match.index && /[\wа-яё@]/i.test(text[match.index-1])) continue;
+      while (label.endsWith(')') && (label.match(/\)/g)||[]).length > (label.match(/\(/g)||[]).length) label = label.slice(0,-1);
+      let url;
+      try { url = new URL(label.startsWith('@') ? 'https://t.me/' + label.slice(1) : label); } catch { continue; }
+      if (!['https:','http:'].includes(url.protocol) || url.username || url.password) continue;
+      html += esc(text.slice(start,match.index)) + '<a href="' + esc(url.href) + '" rel="noopener noreferrer" target="_blank">' + esc(label) + '</a>';
+      start = match.index + label.length;
+    }
+    return html + esc(text.slice(start));
+  }
+
   function postTextHtml(item) {
     const long = (item.text || '').length > POST_CLAMP_CHARS;
     return '<div class="post__body">' +
-      '<div class="post__text' + (long ? ' post__text--clamped' : '') + '">' + esc(item.text) + '</div>' +
+      '<div class="post__text' + (long ? ' post__text--clamped' : '') + '">' + linkedNewsText(item.text) + '</div>' +
       (long ? '<button type="button" class="post__more" data-more="' + item.id + '">Показать ещё</button>' : '') +
       '</div>';
   }
@@ -5020,6 +7410,21 @@
   // мегабайта, так что первым нескольким постам откладывать нечего.
   const EAGER_POSTS = 3;
   let renderedPosts = 0;
+  // A photo's database id survives signed-URL renewal. Keep only dimensions,
+  // in this page's memory, so WebKit can lay out a returning feed before decode.
+  const knownNewsPhotoSizes = new Map();
+  function rememberNewsPhotoSize(img) {
+    const id = img && img.dataset && img.dataset.newsPhoto;
+    if (!id || !img.naturalWidth || !img.naturalHeight) return;
+    knownNewsPhotoSizes.delete(id);
+    knownNewsPhotoSizes.set(id, {width:img.naturalWidth, height:img.naturalHeight});
+    if (knownNewsPhotoSizes.size > 192) knownNewsPhotoSizes.delete(knownNewsPhotoSizes.keys().next().value);
+    img.setAttribute('width', String(img.naturalWidth));
+    img.setAttribute('height', String(img.naturalHeight));
+  }
+  document.addEventListener('load', event => {
+    if (event.target && event.target.tagName === 'IMG') rememberNewsPhotoSize(event.target);
+  }, true);
 
   function newsPhotosHtml(item) {
     const photos = item.photos || [];
@@ -5029,8 +7434,12 @@
     return '<div class="album album--' + layout + '">' +
       photos.slice(0, 4).map((photo, index) => {
         const rest = index === 3 && photos.length > 4 ? photos.length - 4 : 0;
-        return '<button type="button" class="album__cell" data-photo="' + item.id + ':' + index + '">' +
-          '<img src="' + photo.url + '" alt=""' + (eager ? '' : ' loading="lazy"') +
+        const photoId = photo.id == null ? '' : String(photo.id);
+        const size = layout === 'one' && knownNewsPhotoSizes.get(photoId);
+        const geometry = size ? ' width="' + size.width + '" height="' + size.height + '" style="aspect-ratio:' + size.width + '/' + size.height + '"' : '';
+        const name = photo.description ? ': ' + esc(photo.description) : '';
+        return '<button type="button" class="album__cell" aria-label="Открыть фото ' + (index + 1) + ' из ' + photos.length + name + '" data-photo="' + item.id + ':' + index + '">' +
+          '<img src="' + esc(photo.url) + '" alt="' + esc(photo.description || '') + '" data-news-photo="' + esc(photoId) + '"' + geometry + (eager ? '' : ' loading="lazy"') +
           ' data-retry="0">' +
           (rest ? '<span class="album__more">+' + rest + '</span>' : '') +
           '</button>';
@@ -5042,6 +7451,7 @@
   const mediaRefreshes = new Map();
   let mediaRefreshQueue = Promise.resolve();
   async function refreshMedia(img) {
+    if (img.closest('.page-ghost')) return;
     const path = new URL(img.src, location.href).pathname;
     if (!/^\/api\/(news\/photos|profile\/avatar)\/\d+$/.test(path)) return;
     const tries = Number(img.dataset.retry || 0);
@@ -5062,7 +7472,7 @@
         pending.finally(() => mediaRefreshes.delete(path)).catch(() => {});
       }
       const data = await pending;
-      if (img.isConnected) img.src = data.url + '&retry=' + Date.now();
+      if (img.isConnected && !img.closest('.page-ghost')) img.src = data.url + '&retry=' + Date.now();
     } catch (error) {
       img.alt = 'Фотография временно недоступна';
     } finally { delete img.dataset.refreshing; }
@@ -5102,7 +7512,8 @@
 
     if (daysAgo === 0) return 'сегодня в ' + clock;
     if (daysAgo === 1) return 'вчера в ' + clock;
-    return d.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' }) + ' в ' + clock;
+    return d.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short',
+      year:d.getFullYear() === today.getFullYear() ? undefined : 'numeric' }) + ' в ' + clock;
   }
 
   function composeRowHtml(avatarUrl, name) {
@@ -5135,9 +7546,10 @@
     }, { passive: true });
   }
 
-  function wireFeed(data) {
+  function wireFeed(data, nodes, bindPosts = true) {
     wireKeyboardDismiss();
-    document.querySelectorAll('.post[data-post]').forEach((node) => wirePost(node, data));
+    if (bindPosts) nodes.forEach(node => wirePost(node, data));
+    if (!nodes.length || typeof IntersectionObserver !== 'function') return () => {};
 
     // Просмотры считаем по факту появления поста на экране, пачкой — иначе
     // вышел бы запрос на каждый пост ленты.
@@ -5152,13 +7564,19 @@
     };
     const seen = new IntersectionObserver((entries) => {
       entries.forEach((entry) => {
-        if (!entry.isIntersecting) return;
+        if (!entry.target.isConnected || entry.target.closest('.page-ghost')) { seen.unobserve(entry.target); return; }
+        if (!entry.isIntersecting || entry.target.hidden) return;
         pending.add(Number(entry.target.dataset.post));
         seen.unobserve(entry.target);
         if (timer === null) timer = setTimeout(flush, 1200);
       });
     }, { threshold: 0.4 });
-    document.querySelectorAll('.post[data-post]').forEach((el) => seen.observe(el));
+    nodes.forEach(el => seen.observe(el));
+    return () => {
+      seen.disconnect();
+      clearTimeout(timer);
+      flush();
+    };
   }
 
   function wirePost(node, data) {
@@ -5166,7 +7584,10 @@
     const post = data.items.find((i) => String(i.id) === String(postId));
 
     on('[data-like]', 'click', () => sendReaction(postId, '❤️'), node);
-    on('[data-read-article]', 'click', () => articleUI.open(Number(postId)), node);
+    on('[data-read-article]', 'click', event => { articleUI.open(Number(postId), event.currentTarget).catch(fail); }, node);
+    on('[data-read-excerpt]', 'click', event => {
+      articleUI.open(Number(postId), event.currentTarget, {query:data.query, excerpt:post.search_excerpt}).catch(fail);
+    }, node);
 
     // Разворачиваем насовсем: свернуть обратно незачем — человек нажал,
     // потому что хочет дочитать, а не полистать туда-сюда.
@@ -5178,13 +7599,15 @@
 
     on('[data-photo]', 'click', (event) => {
       const index = Number(event.currentTarget.dataset.photo.split(':')[1]);
-      if (post) photoViewer(post.photos, index);
+      if (post) photoViewer(post.photos, index, event.currentTarget);
     }, node);
 
     on('[data-del-news]', 'click', () => {
-      confirmAction(post && post.content_kind === 'article' ? 'Удалить статью?' : 'Удалить новость?', async () => {
+      const label = post && post.content_kind === 'article' ? 'Удалить статью' : 'Удалить новость';
+      confirmAction({title:label + '?', body:'Публикация исчезнет из ленты.', confirmLabel:label}, async () => {
         try {
           await api('/news/' + postId + feedScope(), { method: 'DELETE' });
+          if (node.closest('#linkedPost')) closeModal();
           toast('Новость удалена');
           startRender(renderFeed);
         } catch (error) { fail(error); }
@@ -5207,6 +7630,7 @@
         const count = (result.reactions || []).reduce((sum, r) => sum + r.count, 0);
         button.classList.toggle('act--on', liked);
         button.innerHTML = iconLike(liked) + '<span>' + (count || '') + '</span>';
+        button.setAttribute('aria-pressed', String(liked));
       } catch (error) { fail(error); }
     }
   }
@@ -5216,6 +7640,7 @@
   // ходить друг к другу в карточки в приложении больше незачем. Экран
   // оставлен целым: понадобится — вернуть ссылку на него это одна строка.
   function openPerson(userId) {
+    requestNavigation(() => {
     state.personId = userId;
     // Чужой профиль открываем с публикаций, а не с той вкладки, на которой
     // человек оставил свой: ради постов сюда и переходят.
@@ -5223,13 +7648,16 @@
     state.tab = 'person';
     renderTabs();
     renderTab();
+    });
   }
 
   function backFromPerson() {
+    requestNavigation(() => {
     state.tab = state.personBackTab || 'home';
     state.personId = null;
     renderTabs();
     renderTab();
+    });
   }
 
   // --- Федеральное бюро ------------------------------------------------------
@@ -5252,15 +7680,12 @@
           (data.can_edit
             ? '<span class="bureau__acts">' +
               '<button type="button" class="bureau__act" data-edit="' + item.id + '">Должность</button>' +
-              '<button type="button" class="bureau__act bureau__act--drop" data-drop="' + item.id + '">Убрать</button></span>'
+              '<button type="button" class="bureau__act bureau__actions-trigger" aria-label="Другие действия: ' + esc(item.name) + '" data-bureau-actions="' + item.id + '">⋯</button></span>'
             : '') +
           '</div>').join('')
       : '<div class="empty">В бюро пока никого нет</div>';
 
     setView(
-      '<div class="card"><div class="card__title">Федеральное бюро</div>' +
-      '<div class="row__sub">Здесь назначают членов бюро и закрепляют за ними регионы. Поручения и проверка выполнения находятся в разделе «Задачи».</div>' +
-      '</div>' +
       '<div class="card" style="padding:0 var(--space-12)">' + rows + '</div>' +
       (data.can_edit
         ? '<div class="btn-row"><button class="btn btn--block" id="bureauAdd">Добавить человека</button></div>'
@@ -5278,14 +7703,19 @@
       if (item) bureauTitleForm(item.id, item.title, null, item.region_ids || [], data.regions || []);
     });
 
-    on('[data-drop]', 'click', async (event) => {
-      const item = items.find((i) => String(i.id) === event.currentTarget.dataset.drop);
-      if (!item || !confirm('Убрать ' + item.name + ' из бюро?')) return;
-      try {
-        await api('/bureau/' + item.id, { method: 'DELETE' });
-        toast('Убран из бюро');
-        startRender(renderBureau);
-      } catch (error) { fail(error); }
+    on('[data-bureau-actions]', 'click', event => {
+      const item = items.find(i => String(i.id) === event.currentTarget.dataset.bureauActions);
+      if (!item) return;
+      modal(item.name, '<button type="button" class="btn btn--ghost btn--block" data-bureau-remove>Убрать из бюро</button>', root => {
+        root.querySelector('[data-bureau-remove]').onclick = () => confirmAction({title:'Убрать из бюро?', body:item.name, confirmLabel:'Убрать'}, async () => {
+          const checkpoint = pendingUiCheckpoint();
+          try {
+            await api('/bureau/' + item.id, { method: 'DELETE' });
+            toast('Убран из бюро');
+            if (isUiCheckpointCurrent(checkpoint)) startRender(renderBureau);
+          } catch (error) { fail(error); }
+        });
+      });
     });
   }
 
@@ -5354,11 +7784,13 @@
     document.getElementById('personBack').onclick = backFromPerson;
     const edit = document.getElementById('personEdit');
     if (edit) edit.onclick = () => {
+      requestNavigation(() => {
       state.profileEdit = true;
       state.tab = 'profile';
       state.personId = null;
       renderTabs();
       renderTab();
+      });
     };
   }
 
@@ -5391,47 +7823,90 @@
   // Полноэкранный просмотр с листанием: свайп пальцем, стрелки с клавиатуры и
   // Escape на закрытие. Лента — один ряд с translateX, как в Telegram, чтобы
   // соседний кадр «выезжал» вместе с пальцем, а не появлялся рывком.
-  function photoViewer(photos, startIndex) {
-    if (!photos || !photos.length) return;
+  function photoViewer(photos, startIndex, opener = document.activeElement) {
+    if (!photos || !photos.length || document.querySelector('.viewer')) return;
     let index = Math.min(Math.max(startIndex || 0, 0), photos.length - 1);
 
-    const root = document.createElement('div');
+    const root = document.createElement('dialog');
     root.className = 'viewer';
+    root.setAttribute('aria-label', 'Фотографии');
+    root.setAttribute('aria-modal', 'true');
     root.innerHTML =
       '<div class="viewer__bar">' +
-      '<span class="viewer__counter"></span>' +
+      '<div class="viewer__pages">' +
+      (photos.length > 1 ? '<button type="button" class="btn-icon viewer__prev" aria-label="Предыдущее фото">' + tabIcon('chevron') + '</button>' : '') +
+      '<span class="viewer__counter" role="status" aria-atomic="true"></span>' +
+      (photos.length > 1 ? '<button type="button" class="btn-icon viewer__next" aria-label="Следующее фото">' + tabIcon('chevron') + '</button>' : '') + '</div>' +
       '<button type="button" class="viewer__close" aria-label="Закрыть">×</button></div>' +
       '<div class="viewer__track">' +
-      photos.map((photo) => '<div class="viewer__slide"><img src="' + photo.url + '" alt=""></div>').join('') +
-      '</div>';
+      photos.map((photo, i) => '<div class="viewer__slide"><img src="' + esc(photo.url) + '" alt="' + esc(photo.description || ('Фото ' + (i + 1) + ' из ' + photos.length)) + '"></div>').join('') +
+      '</div><p class="viewer__description" aria-hidden="true" hidden></p>';
     document.body.appendChild(root);
     document.body.classList.add('viewer-open');
 
     const track = root.querySelector('.viewer__track');
     const counter = root.querySelector('.viewer__counter');
+    const previous = root.querySelector('.viewer__prev'), next = root.querySelector('.viewer__next');
+    const dismiss = root.querySelector('.viewer__close');
+    const fallbackBackground = [];
+    if (typeof root.showModal === 'function') root.showModal();
+    else {
+      root.setAttribute('open', '');
+      root.setAttribute('role', 'dialog');
+      for (const node of document.querySelectorAll('.topbar, #view, #tabs, #modalRoot, .article-overlay')) {
+        fallbackBackground.push([node,node.inert]);
+        node.inert = true;
+      }
+    }
+    const releaseBack = pushBackLayer(close);
+    dismiss.focus({preventScroll:true});
+    let displayedIndex = -1;
 
     function draw(offset, animate) {
-      track.style.transition = animate ? 'transform .25s ease' : 'none';
+      track.style.transition = animate && !motionPreference.matches ? 'transform .25s ease' : 'none';
       track.style.transform = 'translateX(calc(' + (-index * 100) + '% + ' + (offset || 0) + 'px))';
+      if (displayedIndex === index) return;
+      if (displayedIndex < 0) Array.from(track.children).forEach(slide => slide.setAttribute('aria-hidden','true'));
+      else track.children[displayedIndex].setAttribute('aria-hidden','true');
+      displayedIndex = index;
+      track.children[index].removeAttribute('aria-hidden');
       counter.textContent = (index + 1) + ' / ' + photos.length;
+      const description = root.querySelector('.viewer__description');
+      description.textContent = photos[index].description || ''; description.hidden = !description.textContent;
+      if (previous) previous.setAttribute('aria-disabled', String(index === 0));
+      if (next) next.setAttribute('aria-disabled', String(index === photos.length - 1));
     }
     function go(step) {
       index = Math.min(Math.max(index + step, 0), photos.length - 1);
       draw(0, true);
     }
     function close() {
-      document.removeEventListener('keydown', onKey);
+      if (!root.isConnected) return;
+      if (typeof root.close === 'function' && root.open) root.close();
       document.body.classList.remove('viewer-open');
       root.remove();
+      for (const [node, inert] of fallbackBackground) if (node.isConnected) node.inert = inert;
+      releaseBack();
+      if (opener && opener.isConnected && !opener.closest('[inert]')) opener.focus({preventScroll:true});
     }
     function onKey(event) {
-      if (event.key === 'Escape') close();
-      else if (event.key === 'ArrowRight') go(1);
-      else if (event.key === 'ArrowLeft') go(-1);
+      if (event.key === 'Tab') {
+        const first = previous || dismiss;
+        if (event.shiftKey && document.activeElement === first) { event.preventDefault(); dismiss.focus(); }
+        else if (!event.shiftKey && document.activeElement === dismiss) { event.preventDefault(); first.focus(); }
+        return;
+      }
+      if (!['Escape','ArrowRight','ArrowLeft'].includes(event.key)) return;
+      event.preventDefault(); event.stopPropagation();
+      if (event.key === 'Escape') close(); else go(event.key === 'ArrowRight' ? 1 : -1);
     }
 
     let startX = null;
-    track.addEventListener('touchstart', (event) => { startX = event.touches[0].clientX; }, { passive: true });
+    track.addEventListener('touchstart', (event) => {
+      startX = event.touches.length === 1 && (!window.visualViewport || window.visualViewport.scale <= 1.01)
+        ? event.touches[0].clientX : null;
+      if (startX === null) draw(0, false);
+    }, { passive: true });
     track.addEventListener('touchmove', (event) => {
       if (startX === null) return;
       draw(event.touches[0].clientX - startX, false);
@@ -5445,13 +7920,22 @@
       else draw(0, true);
     });
 
-    root.querySelector('.viewer__close').onclick = close;
+    track.addEventListener('touchcancel', () => { startX = null; draw(0, true); }, {passive:true});
+    if (previous) previous.onclick = () => go(-1);
+    if (next) next.onclick = () => go(1);
+    dismiss.onclick = close;
+    root.addEventListener('cancel', event => { event.preventDefault(); close(); });
     root.addEventListener('click', (event) => { if (event.target === root) close(); });
-    document.addEventListener('keydown', onKey);
+    root.addEventListener('keydown', onKey);
     draw(0, false);
   }
 
+  const newsDrafts = new Map();
   async function newsForm() {
+    const checkpoint = pendingUiCheckpoint();
+    const scope = screenScopeKey();
+    let draft = newsDrafts.get(scope);
+    if (draft?.sending) { toast('Публикация отправляется'); return; }
     // Подпись всегда официальная: в ленте говорит ячейка, отделение или
     // Братство. Личных записей в ней больше нет, поэтому и выбирать не из
     // чего — прежняя развилка «из личного кабинета от себя, из управления от
@@ -5461,40 +7945,67 @@
     if (state.me.cell) choices.unshift({key:'true', official:true});
     else (state.me.regions || []).forEach((r) => choices.push({key:'region:' + r.id, official:true, regionId:r.id}));
     const identities = await Promise.all(choices.map((c) => api('/news/byline?official=' + c.official + (c.regionId ? '&region_id=' + c.regionId : ''))));
-    let info = identities[0];
+    if (!isUiCheckpointCurrent(checkpoint)) return;
+    if (!draft) draft = {text:'',title:'',choice:choices[0].key,files:[],descriptions:new Map()};
+    if (!choices.some(c => c.key === draft.choice)) draft.choice = choices[0].key;
+    let info = identities[choices.findIndex(c => c.key === draft.choice)];
     const limit = info.photo_limit || 10;
 
     // Свой набор файлов вместо того, что держит поле выбора: из него нельзя
     // убрать одну лишнюю картинку — список файлов у поля только для чтения,
     // и раньше передумавшему приходилось выбирать всё заново.
-    const chosen = [];
-    const previews = new Map();
+    const chosen = draft.files;
+    const previews = new Map(chosen.map(file => [file,URL.createObjectURL(file)]));
+    const changed = () => newsDrafts.set(scope,draft);
 
     modal('Новость',
       // Подпись показываем так, как она будет выглядеть в ленте, — с аватаром.
       // И сразу говорим, кого потревожит уведомление: раньше об этом узнавали
       // уже после публикации.
       '<div class="field"><label>Опубликовать от лица</label><select id="newsIdentity">' +
-      choices.map((c,i) => '<option value="' + c.key + '">' + esc(identities[i].byline) + (c.official ? '' : ' · от себя') + '</option>').join('') + '</select></div>' +
+      choices.map((c,i) => '<option value="' + c.key + '"' + (c.key === draft.choice ? ' selected' : '') + '>' + esc(identities[i].byline) + '</option>').join('') + '</select></div>' +
       '<div class="compose-as" id="newsIdentityPreview">' + avatarHtml(info.avatar, info.byline) +
       '<span class="compose-as__text"><span class="compose-as__name">' + esc(info.byline) + '</span>' +
       (info.audience ? '<span class="row__sub">' + esc(info.audience) + '</span>' : '') +
       '</span></div>' +
-      '<textarea id="newsText" class="compose-text" placeholder="Что нового?"></textarea>' +
+      '<div class="field"><label for="newsTitle">Заголовок <small>необязательно</small></label><input id="newsTitle" maxlength="256" value="' + esc(draft.title) + '"></div>' +
+      '<textarea id="newsText" class="compose-text" maxlength="4000" aria-label="Текст новости" placeholder="Что нового?">' + esc(draft.text) + '</textarea>' +
       '<div class="compose-sep"></div>' +
-      '<input type="file" id="newsPhotos" accept="image/*" multiple hidden />' +
-      '<div id="newsAlbum"></div>' +
+      '<input type="file" id="newsPhotos" accept="image/jpeg,image/png,image/gif,image/webp" multiple hidden />' +
+      '<div id="newsAlbum"></div><p id="newsFileErrors" class="row__sub" role="status" hidden></p><button type="button" class="btn btn--ghost" id="newsPreviewToggle" aria-expanded="false" aria-controls="newsPreview">Предпросмотр</button><div id="newsPreview" hidden></div>' +
+      '<div id="newsPublishRecovery"' + (draft.error ? '' : ' hidden') + '><p id="newsPublishError" class="field-error" role="alert">' +
+      esc(draft.error || '') + '</p><button type="button" class="btn btn--ghost" id="newsCheckFeed">К ленте с черновиком</button></div>' +
       '<div class="btn-row compose-actions">' +
       '<button class="btn" id="newsSave">Опубликовать</button>' +
       '<button class="btn btn--ghost" id="newsCancel">Отмена</button></div>',
       () => {
+        const formDialog = document.getElementById('modal'), formGeneration = viewGen;
         const picker = document.getElementById('newsPhotos');
         const album = document.getElementById('newsAlbum');
+        const publishError = formDialog.querySelector('#newsPublishError');
+        const recovery = formDialog.querySelector('#newsPublishRecovery');
+        formDialog.querySelector('#newsCheckFeed').onclick = () => {
+          closeModal();
+          startRender(renderNews);
+        };
+        const preview = formDialog.querySelector('#newsPreview'), toggle = formDialog.querySelector('#newsPreviewToggle');
+        const hidePreview = () => { preview.hidden = true; toggle.setAttribute('aria-expanded','false'); };
+        toggle.onclick = () => {
+          if (!preview.hidden) {hidePreview(); return;}
+          const sample = {id:0,text:draft.text,article_title:draft.title,byline:info.byline,avatar:info.avatar,created_at:new Date().toISOString(),
+            photos:chosen.map(f=>({url:previews.get(f),description:draft.descriptions.get(f)||''})),reactions:[],views:0};
+          preview.innerHTML = newsPostHtml(sample,[]);
+          preview.querySelector('.post__more')?.remove(); preview.querySelector('.post__text')?.classList.remove('post__text--clamped');
+          preview.querySelectorAll('button').forEach(b=>b.disabled=true);
+          preview.hidden = false; toggle.setAttribute('aria-expanded','true');
+        };
+        formDialog.addEventListener('input', () => {draft.text=formDialog.querySelector('#newsText').value;draft.title=formDialog.querySelector('#newsTitle').value;changed();hidePreview();});
         document.getElementById('newsIdentity').addEventListener('change', (event) => {
+          draft.choice = event.currentTarget.value; changed(); hidePreview();
           info = identities[choices.findIndex((c) => c.key === event.currentTarget.value)];
           document.getElementById('newsIdentityPreview').innerHTML = avatarHtml(info.avatar, info.byline) +
             '<span class="compose-as__text"><span class="compose-as__name">' + esc(info.byline) + '</span>' +
-            (info.audience ? '<span class="row__sub">' + esc(info.audience) + '</span>' : '<span class="row__sub">Личная подпись</span>') + '</span>';
+            (info.audience ? '<span class="row__sub">' + esc(info.audience) + '</span>' : '') + '</span>';
         });
 
         const drawAlbum = () => {
@@ -5509,7 +8020,7 @@
               '<div class="thumbs">' +
               chosen.map((file, index) =>
                 '<span class="thumb"><img src="' + previews.get(file) + '" alt="">' +
-                '<button type="button" class="thumb__drop" data-drop-photo="' + index + '" aria-label="Убрать">' +
+                '<button type="button" class="thumb__drop" data-drop-photo="' + index + '" aria-label="Убрать фото ' + (index + 1) + '">' +
                 '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"></path></svg>' +
                 '</button></span>').join('') +
               (chosen.length < limit
@@ -5518,12 +8029,15 @@
                 : '') +
               '</div>' +
               '<div class="row__sub compose-count">' + photoCount(chosen.length) +
-              (chosen.length >= limit ? ' · это предел' : '') + '</div>';
+              (chosen.length >= limit ? ' · это предел' : '') + '</div>' +
+              chosen.map((file,i)=>'<div class="field"><label for="newsAlt' + i + '">Описание фото ' + (i+1) + '</label><input id="newsAlt' + i + '" data-photo-description="' + i + '" maxlength="500" placeholder="Что важно узнать по этому изображению?" value="' + esc(draft.descriptions.get(file)||'') + '"></div>').join('');
           }
+          on('[data-photo-description]', 'input', event => {draft.descriptions.set(chosen[Number(event.currentTarget.dataset.photoDescription)],event.currentTarget.value);},album);
           on('#attachEmpty, #attachMore', 'click', () => picker.click(), album);
           on('[data-drop-photo]', 'click', (event) => {
             const index = Number(event.currentTarget.dataset.dropPhoto);
             const [gone] = chosen.splice(index, 1);
+            draft.descriptions.delete(gone); changed(); hidePreview();
             URL.revokeObjectURL(previews.get(gone));
             previews.delete(gone);
             drawAlbum();
@@ -5531,40 +8045,77 @@
         };
 
         picker.onchange = () => {
+          const errors = [], maxBytes = info.photo_max_bytes || 25 * 1024 * 1024;
           for (const file of picker.files) {
             if (chosen.length >= limit) { toast('Больше ' + limit + ' фотографий за раз нельзя'); break; }
+            const supported = file.type ? /^image\/(?:jpeg|png|gif|webp)$/i.test(file.type) : /\.(?:jpe?g|png|gif|webp)$/i.test(file.name);
+            if (!supported || !file.size || file.size > maxBytes) {
+              const reason = !supported ? 'поддерживаются JPEG, PNG, GIF и WebP' : !file.size ? 'пустой файл' : 'файл больше ' + Math.floor(maxBytes/1048576) + ' МБ';
+              errors.push(file.name + ' — ' + reason); continue;
+            }
             chosen.push(file);
             previews.set(file, URL.createObjectURL(file));
           }
+          const fileErrors = formDialog.querySelector('#newsFileErrors');
+          fileErrors.textContent = errors.join('. '); fileErrors.hidden = !errors.length;
           // Обнуляем поле: иначе повторный выбор того же файла не вызовет
           // событие, и человек решит, что кнопка не работает.
-          picker.value = '';
+          picker.value = ''; changed(); hidePreview();
           drawAlbum();
         };
         drawAlbum();
 
         onModalClose(() => previews.forEach((url) => URL.revokeObjectURL(url)));
-        document.getElementById('newsCancel').onclick = closeModal;
+        protectDraft(formDialog, formDialog.querySelector('#newsCancel'), () => !draft.sending &&
+          (chosen.length > 0 || draft.title.trim() || draft.text.trim()), 'Закрыть черновик новости?', () => newsDrafts.delete(scope));
 
         submitOnce(document.getElementById('newsSave'), 'Публикую…', async () => {
           const text = document.getElementById('newsText').value.trim();
-          if (!text) { toast('Введите текст'); return; }
+          if (!text) { fieldError('newsText','Введите текст новости'); return; }
           // multipart — текст и файлы одним запросом (api/routers/news.py::publish)
           const form = new FormData();
-          form.append('text', text);
+          form.append('text', text); form.append('title', draft.title.trim());
           const identity = choices.find((c) => c.key === document.getElementById('newsIdentity').value);
           form.append('official', String(identity.official));
           if (identity.regionId) form.append('region_id', String(identity.regionId));
           // Кабинет передаём и здесь: сервер отказывает личному, а не только
           // приложение прячет кнопку.
           form.append('personal', state.cabinetMode === 'personal' ? 'true' : 'false');
-          for (const file of chosen) form.append('files', file);
+          const descriptions = chosen.map(file => draft.descriptions.get(file) || '');
+          chosen.forEach((file, index) => {
+            form.append('files', file);
+            form.append('descriptions', descriptions[index]);
+          });
+          // A rejected file or an undone edit leaves the actual upload unchanged.
+          const content = JSON.stringify([text, draft.title.trim(), identity.key, descriptions]);
+          const attempt = draft.attempt;
+          if (!attempt || attempt.content !== content || chosen.some((file, index) => file !== attempt.files[index])) {
+            draft.attempt = {content, files:chosen.slice(), key:idempotencyKey()};
+          }
+          draft.error = '';
+          recovery.hidden = true;
+          draft.sending = true; newsDrafts.set(scope,draft);
+          const locked = Array.from(formDialog.querySelectorAll('#newsIdentity,#newsTitle,#newsText,#newsPhotos,[data-photo-description],[data-drop-photo],#attachMore,#attachEmpty'));
+          locked.forEach(el=>{el.disabled=true;});
           try {
-            await api('/news', { method: 'POST', body: form });
-            closeModal();
-            toast('Опубликовано');
-            startRender(renderNews);
-          } catch (error) { fail(error); }
+            await api('/news', { method: 'POST', body: form, headers:{'Idempotency-Key':draft.attempt.key} });
+            newsDrafts.delete(scope);
+            if (isCurrentDialog(formDialog)) closeModal();
+            if (formGeneration === viewGen && scope === screenScopeKey() && ['home','news'].includes(state.tab)) {
+              toast('Опубликовано');
+              startRender(renderNews);
+            }
+          } catch (error) {
+            draft.error = error.message || 'Не удалось опубликовать новость. Попробуйте ещё раз.';
+            if (isCurrentDialog(formDialog)) {
+              publishError.textContent = draft.error;
+              recovery.hidden = false;
+              recovery.scrollIntoView({block:'nearest'});
+            } else if (formGeneration === viewGen && scope === screenScopeKey()) {
+              toast('Не удалось опубликовать. Введённые данные остались в черновике новости.');
+            }
+          }
+          finally { draft.sending = false; locked.forEach(el=>{el.disabled=false;}); }
         });
       });
   }
@@ -5583,20 +8134,41 @@
 
   async function renderRegisterView(gen, prefillRegionId) {
     const data = await api('/register/context');
+    if (gen !== viewGen) throw STALE_RENDER;
+    const draftKey = 'academist.registration.tab';
+    const forgetDraft = () => { try { sessionStorage.removeItem(draftKey); } catch (_) {} };
+    let restored = null;
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(draftKey));
+      if (saved && data.draft_scope && saved.scope === data.draft_scope && Date.now() < saved.until) restored = saved;
+      else if (saved) forgetDraft();
+    } catch (_) { forgetDraft(); }
     if (data.already_registered) {
+      forgetDraft();
       setView('<div class="empty">Личный кабинет уже создан — открываю…</div>', gen);
       if (vkMini) { await boot(); return; }
+      if (!tg?.initData) {
+        const status = await api('/auth/browser/status');
+        if (gen !== viewGen) return;
+        if (!status.authenticated) {
+          renderBrowserLogin();
+          document.getElementById('browserLoginStatus').textContent = 'Кабинет создан. Подтвердите вход ещё раз.';
+          return;
+        }
+      }
       const next = new URL('/',location.origin);
       if (!tg || !tg.initData) next.searchParams.set('web','1');
       const article = Number(new URLSearchParams(location.search).get('article'));
       if (Number.isSafeInteger(article) && article > 0) next.searchParams.set('article',article);
-      location.href = next.href;
+      if (tg?.initData) next.hash = location.hash;
+      location.replace(next.href);
       return;
     }
 
     const vkRegistration = data.provider === 'vk' || data.provider === 'vk_mini';
     const vkLabel = vkMini ? 'ВКонтакте' : 'VK ID';
     if (data.application && data.application.state === 'pending') {
+      forgetDraft();
       setView('<div class="card register-card"><div class="card__title">Заявка на рассмотрении</div><p>Руководитель отделения проверит анкету. После одобрения здесь откроется ваш кабинет.</p><div class="btn-row"><button type="button" class="btn" id="registerRefresh">Проверить статус</button>' + (vkRegistration && !vkMini ? '<button type="button" class="btn btn--ghost" id="registerLogout">Выйти</button>' : '') + '</div>' + (vkMini ? '<button type="button" class="btn btn--ghost btn--block" id="miniExistingCabinet">У меня уже есть кабинет в Telegram</button>' : '') + '</div>', gen);
       wireMiniPairEntry();
       document.getElementById('registerRefresh').onclick = () => startRender((next) => renderRegisterView(next, prefillRegionId));
@@ -5616,15 +8188,17 @@
     }
     const regions = data.regions || [];
     setView(
-      '<div class="card register-card"><div class="card__title">Создание личного кабинета</div>' +
-      '<div class="register-lead">' + (vkMini ? 'Вход подтверждён ВКонтакте. Заполните анкету и укажите контактный телефон — руководитель проверит данные и откроет кабинет.' : vkRegistration ? 'Кабинет создаётся после проверки анкеты руководителем. Телефон передаётся с вашего разрешения через ' + vkLabel + '.' : 'Телефон — основной контакт. Telegram попросит разрешение передать боту ваш номер.') + '</div>' +
+      '<div class="card register-card"><h1 class="card__title">Создание личного кабинета</h1>' +
+      '<p class="register-lead">Руководитель отделения проверит вашу анкету.</p>' +
       (vkMini ? '<button type="button" class="btn btn--ghost btn--block" id="miniExistingCabinet">У меня уже есть кабинет в Telegram</button><p class="row__sub">Подключите его один раз и входите через VK без повторной регистрации.</p>' : '') +
       (data.application && data.application.state === 'rejected' ? '<div class="notice notice--warn">Предыдущая заявка отклонена. ' + esc(data.application.reason || 'Уточните данные у руководителя перед повторной подачей.') + '</div>' : '') +
-      '<div class="field"><label>ФИО</label><input id="rName" placeholder="Иванов Иван Иванович" /></div>' +
-      '<div class="field"><label for="rBirth">Дата рождения</label><input id="rBirth" placeholder="20.02.2000" inputmode="numeric" maxlength="10" autocomplete="bday" aria-describedby="rBirthStatus" /><div class="field-hint" id="rBirthStatus" aria-live="polite">ДД.ММ.ГГГГ</div></div>' +
       '<div class="field"><label for="rPhone">' + (vkMini ? 'Контактный телефон' : 'Телефон') + '</label><div class="phone-verify"><input id="rPhone" maxlength="32" autocomplete="tel" aria-describedby="rPhoneStatus" />' +
       '<button type="button" class="btn btn--ghost" id="rVerifyPhone">Подтвердить через Telegram</button></div>' +
-      '<div class="field-hint" id="rPhoneStatus">Номер ещё не подтверждён</div></div>' +
+      '<div class="field-hint" id="rPhoneStatus" role="status">Номер ещё не подтверждён</div>' +
+      '<div id="rPhoneChat" class="btn-row" hidden><a class="btn btn--ghost" id="rPhoneBot" href="https://t.me/academist_lk_bot" target="_blank" rel="noopener noreferrer">Открыть чат с ботом</a><button type="button" class="btn btn--ghost" id="rPhoneCheck">Проверить номер</button></div></div>' +
+      '<button class="btn" type="button" id="rPhoneNext" hidden>Продолжить</button>' +
+      '<div id="rDetails" hidden><div class="field"><label>ФИО</label><input id="rName" autocomplete="name" placeholder="Иванов Иван Иванович" /></div>' +
+      '<div class="field"><label for="rBirth">Дата рождения</label><input id="rBirth" placeholder="20.02.2000" inputmode="numeric" maxlength="10" autocomplete="bday" aria-describedby="rBirthStatus" /><div class="field-hint" id="rBirthStatus" aria-live="polite">ДД.ММ.ГГГГ</div></div>' +
       '<div class="field"><label>Ник в Telegram <span class="label-optional">необязательно</span></label>' +
       '<input id="rTelegram" placeholder="@qwerty, если есть" /></div>' +
       '<div class="field"><label>Регион участия</label><select id="rRegion"><option value="">Выберите регион</option>' +
@@ -5632,7 +8206,7 @@
       '</select></div>' +
       '<div class="field"><label>Ячейка Братства</label><select id="rCell" disabled><option value="">Сначала выберите регион</option></select>' +
       '<div class="row__sub" style="margin-top:var(--space-4)">Выбирается отдельно от места учёбы. Если нужной ячейки нет, оставьте «Региональное отделение».</div></div>' +
-      '<div class="field"><label id="rUniversityLabel">ВУЗ</label><input id="rUniversityInput" autocomplete="off" disabled />' +
+      '<div class="field"><label id="rUniversityLabel">Вуз</label><input id="rUniversityInput" autocomplete="off" placeholder="Название вуза" />' +
       '<div class="row__sub" style="margin-top:var(--space-4)">Если вуза нет в списке, напишите его полное название — он будет добавлен вместе с заявкой.</div>' +
       '<div id="rUniversitySuggestions" class="chips" style="margin-top:var(--space-8)"></div></div>' +
       '<div class="field"><label id="rFacultyLabel">Факультет</label><input id="rFaculty" /></div>' +
@@ -5655,7 +8229,7 @@
       '<option value="member">Член Братства</option>' +
       '<option value="alumni">Выпускник</option>' +
       '</select></div>' +
-      '<button class="btn btn--block" id="rSubmit">Отправить</button>' +
+      '<button class="btn btn--block" id="rSubmit">Отправить анкету</button></div>' +
       '</div>'
     , gen);
 
@@ -5664,8 +8238,21 @@
     const phoneStatus = document.getElementById('rPhoneStatus');
     const phoneButton = document.getElementById('rVerifyPhone');
     const submitButton = document.getElementById('rSubmit');
+    const updateRequiredFields = () => {
+      const graduated = document.getElementById('rCourse').value === 'graduated';
+      for (const id of ['rName','rBirth','rPhone','rRegion','rUniversityInput','rFaculty','rCourse','rStatus','rWorkplace','rEducationLevel']) {
+        const input = document.getElementById(id);
+        input.required = id === 'rWorkplace' ? graduated : id === 'rEducationLevel' ? !graduated : true;
+        const label = input.closest('.field').querySelector('label');
+        label.htmlFor = id;
+        if (input.required && !label.querySelector('.required-mark')) {
+          label.insertAdjacentHTML('beforeend', ' <span class="required-mark" aria-hidden="true">*</span>');
+        } else if (!input.required) label.querySelector('.required-mark')?.remove();
+      }
+    };
+    updateRequiredFields();
     const inTelegram = Boolean(tg && tg.initData);
-    const canRequestContact = Boolean(inTelegram && typeof tg.requestContact === 'function');
+    const canRequestContact = Boolean(inTelegram && typeof tg.requestContact === 'function' && (!tg.isVersionAtLeast || tg.isVersionAtLeast('6.9')));
     const manualContactAllowed = Boolean(vkMini && data.manual_contact_allowed);
     let phoneVerified = Boolean(data.verified_phone);
     let submitting = false;
@@ -5673,6 +8260,33 @@
     if (manualContactAllowed) { phoneInput.type = 'tel'; phoneInput.inputMode = 'tel'; phoneInput.placeholder = '+7 900 000-00-00'; }
     else applyPhoneMask(phoneInput);
     if (vkRegistration) document.getElementById('rName').value = data.full_name || '';
+    const details = document.getElementById('rDetails');
+    const next = document.getElementById('rPhoneNext');
+    const phoneChat = document.getElementById('rPhoneChat');
+    const phoneBot = document.getElementById('rPhoneBot');
+    if (typeof tg?.openTelegramLink === 'function') phoneBot.onclick = event => {
+      event.preventDefault(); tg.openTelegramLink(phoneBot.href);
+    };
+    document.getElementById('rPhoneCheck').onclick = async function () {
+      this.disabled = true;
+      try {
+        const status = await api('/register/phone');
+        if (gen !== viewGen || !phoneInput.isConnected) return;
+        if (status.verified) showPhoneState(status.phone);
+        else phoneStatus.textContent = 'Отправьте /phone в чат с ботом, поделитесь номером и вернитесь сюда.';
+      } catch (error) {phoneStatus.textContent = error.message;}
+      finally {this.disabled = false;}
+    };
+    const canTypePhone = manualContactAllowed || (!inTelegram && !vkRegistration);
+    function revealDetails(focus) {
+      next.hidden = true; details.hidden = false;
+      if (focus) document.getElementById('rName').focus();
+    }
+    next.onclick = () => {
+      const number = phoneInput.value.trim();
+      if (!/^[+0-9()\s-]+$/.test(number) || !/^\d{10,15}$/.test(number.replace(/\D/g,''))) return fieldError('rPhone','Введите действующий номер телефона');
+      revealDetails(true);
+    };
     function showPhoneState(phone) {
       phoneVerified = Boolean(phone);
       if (phone) phoneInput.value = phone;
@@ -5683,15 +8297,21 @@
           ? 'Нажмите кнопку — Telegram покажет системное подтверждение'
           : (inTelegram ? 'Отправьте команду /phone в чат с ботом и снова откройте форму' : 'Введите номер телефона'));
       phoneStatus.classList.toggle('field-hint--success', phoneVerified);
-      phoneButton.textContent = phoneVerified ? 'Обновить номер' : (vkMini ? 'Получить из VK' : vkRegistration ? 'Подтвердить через ' + vkLabel : 'Подтвердить через Telegram');
-      phoneButton.hidden = vkRegistration ? phoneVerified : !canRequestContact;
-      submitButton.disabled = submitting || ((inTelegram || vkRegistration) && !phoneVerified && !manualContactAllowed);
+      phoneButton.textContent = vkMini ? 'Получить из VK' : vkRegistration ? 'Подтвердить через ' + vkLabel : 'Подтвердить через Telegram';
+      phoneButton.hidden = phoneVerified || (!vkRegistration && !canRequestContact);
+      phoneButton.disabled = false;
+      phoneChat.hidden = phoneVerified || !inTelegram || canRequestContact;
+      if (phoneVerified) revealDetails(false);
+      else next.hidden = !canTypePhone || !details.hidden;
+      submitButton.disabled = submitting;
+      if (phoneVerified) phoneInput.dispatchEvent(new Event('change'));
     }
     showPhoneState(data.verified_phone);
 
     async function waitForVerifiedPhone() {
       for (let attempt = 0; attempt < 20; attempt += 1) {
         const status = await api('/register/phone');
+        if (gen !== viewGen || !phoneInput.isConnected) return;
         if (status.verified && status.phone) {
           showPhoneState(status.phone);
           toast('Номер подтверждён');
@@ -5700,6 +8320,7 @@
         await new Promise((resolve) => setTimeout(resolve, 500));
       }
       phoneStatus.textContent = 'Не получили номер. Вернитесь в чат с ботом и попробуйте ещё раз.';
+      phoneChat.hidden = false;
       phoneButton.disabled = false;
     }
 
@@ -5734,7 +8355,8 @@
       try {
         tg.requestContact((granted) => {
           if (!granted) {
-            phoneStatus.textContent = 'Доступ к номеру не предоставлен';
+            phoneStatus.textContent = 'Можно подтвердить номер в чате с ботом командой /phone.';
+            phoneChat.hidden = false;
             phoneButton.disabled = false;
             return;
           }
@@ -5778,6 +8400,7 @@
       // человек не понимает, что писать.
       uniLabel.textContent = graduated ? 'Где учились' : 'ВУЗ';
       facultyLabel.textContent = graduated ? 'Какой факультет окончили' : 'Факультет';
+      updateRequiredFields();
     });
 
     const regionSelect = document.getElementById('rRegion');
@@ -5799,31 +8422,41 @@
       } catch (error) { /* ячейка необязательна */ }
     }
 
-    function resetUniversity() {
-      selectedUniversityId = null;
-      uniInput.value = '';
-      uniSuggestions.innerHTML = '';
-      uniInput.disabled = !regionSelect.value;
-      uniInput.placeholder = regionSelect.value ? 'Начните вводить название' : 'Сначала выберите отделение';
-    }
-
     if (prefillRegionId && regions.some((r) => r.id === prefillRegionId)) {
       regionSelect.value = String(prefillRegionId);
     }
-    resetUniversity();
-    loadCells();
-    regionSelect.addEventListener('change', () => { resetUniversity(); loadCells(); });
+    const draftFields = ['rName','rBirth','rTelegram','rRegion','rCell','rUniversityInput','rFaculty','rCourse','rWorkplace','rEducationLevel','rStatus'];
+    if (canTypePhone && !phoneVerified) draftFields.push('rPhone');
+    if (restored) {
+      for (const id of draftFields) {
+        if (id !== 'rCell' && typeof restored.fields?.[id] === 'string') document.getElementById(id).value = restored.fields[id];
+      }
+      selectedUniversityId = Number.isSafeInteger(restored.university) ? restored.university : null;
+      courseSelect.dispatchEvent(new Event('change'));
+      if (canTypePhone && restored.details && /^\d{10,15}$/.test(phoneInput.value.replace(/\D/g,''))) revealDetails(false);
+    }
+    const initialRegion = regionSelect.value;
+    loadCells().then(() => {
+      if (restored?.fields?.rCell && regionSelect.value === initialRegion && gen === viewGen && !cellSelect.value) cellSelect.value = restored.fields.rCell;
+    });
+    const remember = () => {
+      if (!data.draft_scope || gen !== viewGen || !details.isConnected) return;
+      const fields = Object.fromEntries(draftFields.map(id => [id, document.getElementById(id).value]));
+      try { sessionStorage.setItem(draftKey, JSON.stringify({scope:data.draft_scope, until:Date.now()+30*60*1000, fields, university:selectedUniversityId, details:!details.hidden})); } catch (_) {}
+    };
+    details.closest('.register-card').addEventListener('input', remember);
+    details.closest('.register-card').addEventListener('change', remember);
+    regionSelect.addEventListener('change', loadCells);
 
     uniInput.addEventListener('input', () => {
       selectedUniversityId = null;
       clearTimeout(uniTimer);
       const q = uniInput.value.trim();
-      const regionId = regionSelect.value;
-      if (!q || !regionId) { uniSuggestions.innerHTML = ''; return; }
+      if (!q) { uniSuggestions.innerHTML = ''; return; }
       uniTimer = setTimeout(async () => {
         try {
           const res = await api('/register/universities?q=' + encodeURIComponent(q));
-          if (gen !== viewGen || regionSelect.value !== regionId || uniInput.value.trim() !== q) return;
+          if (gen !== viewGen || uniInput.value.trim() !== q) return;
           uniSuggestions.innerHTML = res.items.map((u) =>
             '<button type="button" class="chip" data-uni="' + u.id + '" data-name="' + esc(u.name) + '">' + esc(u.name) + '</button>'
           ).join('');
@@ -5831,6 +8464,7 @@
             selectedUniversityId = Number(event.currentTarget.dataset.uni);
             uniInput.value = event.currentTarget.dataset.name;
             uniSuggestions.innerHTML = '';
+            remember();
           }, uniSuggestions);
         } catch (error) { /* автодополнение необязательно — молча пропускаем сбой */ }
       }, 300);
@@ -5841,36 +8475,40 @@
       // Все поля обязательны — эта анкета уже упрощённая версия отбора на
       // сайте, сокращать её дальше не нужно.
       const regionId = regionSelect.value ? Number(regionSelect.value) : null;
-      if (!regionId) { toast('Выберите отделение'); return; }
       const fullName = document.getElementById('rName').value.trim();
-      if (fullName.length < 2) { toast('Введите ФИО'); return; }
+      if (fullName.length < 2) return fieldError('rName', 'Введите ФИО');
       const birthRaw = document.getElementById('rBirth').value.trim();
       const birthProblem = checkBirth();
-      if (birthProblem) { toast(birthProblem); birthInput.focus(); return; }
+      if (birthProblem) {
+        birthInput.focus({preventScroll:true});
+        birthInput.closest('.field').scrollIntoView({block:'center'});
+        return;
+      }
       const phone = document.getElementById('rPhone').value.trim();
-      if (!phone) { toast('Введите телефон'); return; }
-      if (!/^[+0-9()\s-]+$/.test(phone) || phone.replace(/\D/g, '').length < 10 || phone.replace(/\D/g, '').length > 15) { toast('Введите действующий номер телефона'); return; }
-      if ((inTelegram || vkRegistration) && !phoneVerified && !manualContactAllowed) { toast('Сначала подтвердите номер телефона'); return; }
+      if ((inTelegram || vkRegistration) && !phoneVerified && !manualContactAllowed) return fieldError('rPhone', 'Подтвердите номер телефона');
+      if (!phone) return fieldError('rPhone', 'Введите телефон');
+      if (!/^[+0-9()\s-]+$/.test(phone) || phone.replace(/\D/g, '').length < 10 || phone.replace(/\D/g, '').length > 15) return fieldError('rPhone', 'Введите действующий номер телефона');
       let telegramUsername = document.getElementById('rTelegram').value.trim();
       if (telegramUsername && !telegramUsername.startsWith('@')) telegramUsername = '@' + telegramUsername;
       if (telegramUsername && !/^@[A-Za-z][A-Za-z0-9_]{2,31}$/.test(telegramUsername)) {
-        toast('Ник в Telegram — латиницей, формат «@qwerty»'); return;
+        return fieldError('rTelegram', 'Введите ник латиницей, например @qwerty');
       }
+      if (!regionId) return fieldError('rRegion', 'Выберите отделение');
       const uniName = uniInput.value.trim();
-      if (!uniName) { toast('Введите ВУЗ'); return; }
+      if (!uniName) return fieldError('rUniversityInput', 'Введите название вуза');
       const uniProblem = universityNameProblem(uniName);
-      if (uniProblem) { toast(uniProblem); return; }
+      if (uniProblem) return fieldError('rUniversityInput', uniProblem);
       const faculty = document.getElementById('rFaculty').value.trim();
-      if (!faculty) { toast('Введите факультет'); return; }
+      if (!faculty) return fieldError('rFaculty', 'Введите факультет');
       const courseRaw = document.getElementById('rCourse').value;
-      if (!courseRaw) { toast('Выберите курс'); return; }
+      if (!courseRaw) return fieldError('rCourse', 'Выберите курс');
       const graduatedUniversity = courseRaw === 'graduated';
       const workplace = document.getElementById('rWorkplace').value.trim();
-      if (graduatedUniversity && !workplace) { toast('Укажите место работы'); return; }
+      if (graduatedUniversity && !workplace) return fieldError('rWorkplace', 'Укажите место работы');
       const educationLevel = document.getElementById('rEducationLevel').value;
-      if (!graduatedUniversity && !educationLevel) { toast('Выберите уровень обучения'); return; }
+      if (!graduatedUniversity && !educationLevel) return fieldError('rEducationLevel', 'Выберите уровень обучения');
       const status = document.getElementById('rStatus').value;
-      if (!status) { toast('Выберите статус'); return; }
+      if (!status) return fieldError('rStatus', 'Выберите статус');
 
       const universityId = selectedUniversityId;
       submitting = true; submitButton.disabled = true;
@@ -5894,6 +8532,7 @@
             status: status,
           },
         });
+        forgetDraft();
         if (vkRegistration) { startRender((next) => renderRegisterView(next, prefillRegionId)); return; }
         setView('<div class="empty">✅ Анкета отправлена — ждите подтверждения. Можно закрыть это окно.</div>', gen);
       } catch (error) { if (gen === viewGen) fail(error); }
@@ -5934,56 +8573,23 @@
     return state.me;
   }
 
-  let browserLoginGeneration = 0;
-  function renderBrowserLogin() {
-    const generation = ++browserLoginGeneration;
-    const miniId = state.authOptions && state.authOptions.vk_mini && String(state.authOptions.vk_mini.app_id);
-    const miniUrl = /^[0-9]{1,20}$/.test(miniId || '') ? 'https://vk.ru/app' + miniId : '';
-    document.querySelector('.topbar').hidden = true;
-    document.getElementById('tabs').hidden = true;
-    setView('<div class="card browser-login"><header class="browser-login__brand"><img src="/static/emblem-white.png" width="56" height="64" alt="Братство Академистов"><h1>Личный кабинет</h1></header>' +
-      '<p>' + (state.authOptions && state.authOptions.vk ? 'Выберите способ входа в свой кабинет.' : 'Войдите в браузере, подтвердив вход в Telegram. Пароль и номер телефона вводить не нужно.') + '</p>' +
-      '<button class="btn" id="browserLoginStart">Войти через Telegram</button>' +
-      (miniUrl ? '<a class="btn btn--vk" href="' + esc(miniUrl) + '" target="_blank" rel="noopener noreferrer">Открыть через ВКонтакте</a>' : '') +
-      (state.authOptions && state.authOptions.vk ? '<button class="btn btn--vk" id="browserLoginVk">Войти с VK ID</button><p class="row__sub">Если у вас уже есть кабинет в Telegram, сначала подключите VK в разделе «Способы входа».</p>' : '') +
-      '<div id="browserLoginStatus" aria-live="polite"></div></div>');
-    const vkButton = document.getElementById('browserLoginVk');
-    if (vkButton) vkButton.onclick = async () => { vkButton.disabled = true; try { await beginVkLogin(false); } catch(e) { document.getElementById('browserLoginStatus').textContent = e.message; vkButton.disabled = false; } };
-    document.getElementById('browserLoginStart').onclick = async (event) => {
-      const button = event.currentTarget;
-      button.disabled = true;
-      const status = document.getElementById('browserLoginStatus');
-      try {
-        const result = await api('/auth/browser/start', { method: 'POST' });
-        status.innerHTML = '<p>Код подтверждения: <strong class="browser-login__code">' + esc(result.code) + '</strong></p>' +
-          '<p>Откройте бота, сверьте код и нажмите «Подтвердить вход». Затем вернитесь сюда.</p>' +
-          '<a class="btn" href="' + esc(result.url) + '" target="_blank" rel="noopener noreferrer">Открыть бота</a>' +
-          '<p class="row__sub">Ожидаю подтверждения. Ссылка действует 5 минут.</p>';
-        const deadline = Date.now() + result.expires_in * 1000;
-        const poll = async () => {
-          if (generation !== browserLoginGeneration || !status.isConnected) return;
-          if (Date.now() > deadline) {
-            status.textContent = 'Время ожидания истекло. Начните вход заново.';
-            button.disabled = false; return;
-          }
-          try {
-            const state = await api('/auth/browser/status');
-            if (state.authenticated) {
-              document.querySelector('.topbar').hidden = false;
-              boot().catch(fail); return;
-            }
-          } catch (error) { /* A temporary disconnect does not cancel approval. */ }
-          setTimeout(poll, 2000);
-        };
-        setTimeout(poll, 2000);
-      } catch (error) { status.textContent = error.message; button.disabled = false; }
-    };
+  function renderBrowserLogin(session) {
+    finishStartup();
+    window.CabinetStartup.publicLogin(window.CabinetStartup.options || state.authOptions, () => location.reload(), session?.pending);
   }
 
   async function boot() {
     const introEl = document.getElementById('intro');
     const params = new URLSearchParams(location.search);
-    state.authOptions = await api('/auth/options').catch(() => ({vk:false}));
+    const initialSession = window.CabinetStartup.initialSession;
+    window.CabinetStartup.initialSession = null;
+    const authOptionsRequest = window.CabinetStartup.options || api('/auth/options').catch(() => ({vk:false}));
+    if (!vkMini && (tg?.initData || window.CabinetStartup.options)) {
+      // Public login options are optional for an authenticated Telegram entry.
+      // A stalled options request must not hold up the user's own account.
+      state.authOptions = {vk:false};
+      authOptionsRequest.then(options => { state.authOptions = options; });
+    } else state.authOptions = await authOptionsRequest;
     if (vkMini) {
       if (introEl) introEl.classList.add('intro--hidden');
       document.querySelector('.topbar').hidden = true;
@@ -6023,7 +8629,7 @@
       toast(messages[params.get('login_error')] || 'Не удалось подтвердить вход через VK ID. Начните вход заново.');
       const clean = new URL(location.href); clean.searchParams.delete('login_error'); history.replaceState(null,'',clean.pathname + clean.search);
     }
-    if (params.get('view') === 'register' && !vkMini) {
+    if ((params.get('view') === 'register' || initialSession?.registration) && !vkMini) {
       // Незнакомый telegram_id — своя, самодостаточная форма без топбара/
       // вкладок (см. handlers/start.py, api/routers/register.py). Имени тут
       // ещё нет, приветствовать некого — прячем заставку сразу.
@@ -6040,9 +8646,9 @@
     } catch (error) {
       if (!vkMini && (!tg || !tg.initData) && error.status === 401) {
         if (introEl) introEl.classList.add('intro--hidden');
-        const loginStatus = await api('/auth/browser/status').catch(() => ({}));
+        const loginStatus = initialSession || await api('/auth/browser/status').catch(() => ({}));
         if (loginStatus.registration) { startRender((gen) => renderRegisterView(gen, null)); return; }
-        renderBrowserLogin();
+        renderBrowserLogin(loginStatus);
         return;
       }
       // Кабинет иногда не открывается по кнопке — по разовому сбою сети или
@@ -6050,17 +8656,27 @@
       // единственным выходом было закрыть окно и открыть заново. Теперь
       // попытку можно повторить, не выходя.
       if (introEl) introEl.classList.add('intro--hidden');
+      const needsBot = !vkMini && error.status === 403 && error.message.includes('/start');
       setView(
         '<div class="notice notice--warn">' +
         '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="12" cy="12" r="9"></circle><path d="M12 8v5M12 16v.01"></path></svg>' +
-        '<div><div>Кабинет не открылся: ' + esc(error.message) + '</div>' +
-        '<button class="btn btn--small" id="bootRetry">Попробовать снова</button></div></div>');
+        '<div><div>' + esc(needsBot ? 'Откройте бота и нажмите «Начать». Он подскажет, как получить доступ.' : 'Кабинет не открылся. ' + error.message) + '</div>' +
+        (needsBot ? '<a class="btn" id="openStartBot" href="https://t.me/academist_lk_bot?start=welcome" target="_blank" rel="noopener noreferrer">Открыть бота</a>' : '') +
+        '<button class="btn btn--small' + (needsBot ? ' btn--ghost' : '') + '" id="bootRetry">' + (needsBot ? 'Проверить доступ' : 'Попробовать снова') + '</button></div></div>');
+      const startBot = document.getElementById('openStartBot');
+      if (startBot && typeof tg?.openTelegramLink === 'function') startBot.onclick = event => {
+        event.preventDefault(); tg.openTelegramLink(startBot.href);
+      };
       const retry = document.getElementById('bootRetry');
       if (retry) retry.onclick = () => { setView('<div class="loader">Загружаю…</div>'); boot().catch(fail); };
       return;
     }
 
-    ++browserLoginGeneration;
+    try {
+      sessionStorage.removeItem('academist.registration.tab');
+      const stored = JSON.parse(sessionStorage.getItem(profileDraftKey));
+      if (stored && (stored.owner !== state.me.id || stored.until <= Date.now())) rememberProfileDraft(null);
+    } catch (_) {}
     document.querySelector('.topbar').hidden = false;
     document.getElementById('tabs').hidden = false;
     if (!vkMini && (!tg || !tg.initData) && !document.getElementById('browserLogout')) {
@@ -6068,20 +8684,22 @@
       button.id = 'browserLogout'; button.className = 'btn btn--small btn--ghost';
       button.textContent = 'Выйти';
       button.onclick = async () => {
-        try { await api('/auth/browser/logout', { method: 'POST' }); location.reload(); }
+        try { await api('/auth/browser/logout', { method: 'POST' }); rememberProfileDraft(null); location.reload(); }
         catch (error) { fail(error); }
       };
       document.querySelector('.topbar__actions').appendChild(button);
     }
     const requestedArticle = Number(params.get('article'));
-    if (requestedArticle > 0) { if (introEl) introEl.classList.add('intro--hidden'); }
+    const requestedPost = Number(params.get('post'));
+    const taskReference = params.get('task') || '';
+    let linkedTask = null, linkedTaskError = null;
+    if (/^(?:event-)?[1-9][0-9]{0,15}$/.test(taskReference)) {
+      try { linkedTask = await api('/tasks/entry/' + taskReference); }
+      catch (error) { linkedTaskError = error; }
+    }
+    if (requestedArticle > 0 || requestedPost > 0 || taskReference) { if (introEl) introEl.classList.add('intro--hidden'); }
     else showIntroGreeting(state.me.full_name);
 
-    document.getElementById('userName').textContent = state.me.full_name;
-    document.getElementById('userName').title = state.me.full_name;
-    // Подпись под именем — только про управление. Статус члена Братства оттуда
-    // убран: рядом с именем в профиле его показывает герб, а в шапке он висел
-    // на всех вкладках и дублировал сам себя.
     state.regionId = state.me.regions.length ? state.me.regions[0].id : null;
     // Участнику без управленческих регионов переключаться не на что — сразу
     // в личный кабинет. У federal/coordinator/superuser — свой собственный
@@ -6092,13 +8710,9 @@
     // Раньше руководителя встречала сводка его отделения, а федерального —
     // аналитика: приложение начиналось с работы, а не с человека. В кабинет
     // управления теперь заходят сами, переключателем в шапке.
-    const roleLine = document.getElementById('userRole');
     if (state.me.has_personal_cabinet) {
       state.cabinetMode = 'personal';
       state.tab = 'home';
-      // Подпись под именем в личном кабинете — статус членства, не должность
-      // (её ставит switchCabinet при переходе в управление).
-      roleLine.textContent = '';
     } else if (hasOwnCabinet()) {
       // Сюда попадает только первый superuser на пустой системе: он заводится
       // до того, как появилось хоть одно отделение (utils/users.py::
@@ -6108,20 +8722,63 @@
       // сейчас ноль.
       state.cabinetMode = 'own';
       state.tab = 'analytics';
-      roleLine.textContent = state.me.role_label || '';
     } else {
       state.cabinetMode = 'region';
       state.tab = 'dashboard';
-      roleLine.textContent = state.me.role_label || '';
     }
 
-    if (requestedArticle > 0 && Number.isSafeInteger(requestedArticle)) state.tab = state.me.has_personal_cabinet ? 'home' : 'news';
+    if ((requestedArticle > 0 && Number.isSafeInteger(requestedArticle)) || (requestedPost > 0 && Number.isSafeInteger(requestedPost))) state.tab = state.me.has_personal_cabinet ? 'home' : 'news';
+    if (linkedTask) {
+      if (linkedTask.box === 'outbox') {
+        if (hasOwnCabinet()) state.cabinetMode = 'own';
+        else if (state.me.regions.length) state.cabinetMode = 'region';
+      }
+      state.tab = 'tasks';
+      if (state.cabinetMode === 'personal' && linkedTask.box === 'outbox') {
+        // A former manager retains access to a task they authored. Their
+        // current personal inbox remains the safe return destination.
+        state.pendingTaskLink = {...linkedTask, box:'inbox', originalBox:'outbox', displayOnly:true};
+      } else {
+        state.tasksRequestedBox = linkedTask.box;
+        state.pendingTaskLink = linkedTask;
+      }
+    }
     renderImpersonationBanner();
     renderCabinetSwitch();
     renderTabs();
     renderTab();
-    if (requestedArticle > 0 && Number.isSafeInteger(requestedArticle)) articleUI.open(requestedArticle);
+    if (requestedArticle > 0 && Number.isSafeInteger(requestedArticle)) articleUI.open(requestedArticle).catch(fail);
+    else if (requestedPost > 0 && Number.isSafeInteger(requestedPost)) openLinkedPost(requestedPost);
+    if (linkedTaskError || (taskReference && !linkedTask)) {
+      const unavailable = !linkedTaskError || [403,404].includes(linkedTaskError.status);
+      modal(unavailable ? 'Задача недоступна' : 'Задача не загрузилась',
+        '<p>' + (unavailable ? 'Задачу удалили или она больше не назначена вам.' : 'Проверьте соединение и попробуйте ещё раз.') + '</p><div class="btn-row">' +
+        (unavailable ? '' : '<button type="button" class="btn" id="linkedTaskRetry">Повторить</button>') +
+        '<button type="button" class="btn btn--ghost" id="linkedTaskClose">В кабинет</button></div>', root => {
+          root.querySelector('#linkedTaskClose').onclick = closeModal;
+          const retry = root.querySelector('#linkedTaskRetry');
+          if (retry) retry.onclick = () => { closeModal(true); boot().catch(fail); };
+        });
+    }
   }
 
-  boot();
+  function finishStartup() {
+    clearTimeout(greetingTimer);
+    const intro = document.getElementById('intro');
+    if (intro && !intro.inert) {
+      intro.inert = true;
+      intro.setAttribute('aria-hidden', 'true');
+      if (!intro.querySelector('.intro__bg--visible') || motionPreference.matches) intro.hidden = true;
+      intro.classList.add('intro--hidden');
+    }
+    const progress = document.getElementById('startupStatus');
+    if (progress) progress.hidden = true;
+  }
+
+  boot().catch(() => {
+    const intro = document.getElementById('intro');
+    if (intro) intro.classList.add('intro--hidden');
+    setView('<div class="card browser-login"><h2>Не удалось открыть кабинет</h2><p>Повторите загрузку. Если ошибка сохраняется, сообщите руководителю.</p><button class="btn" id="startupRetry">Попробовать снова</button></div>');
+    document.getElementById('startupRetry').onclick = () => location.reload();
+  });
 })();

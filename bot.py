@@ -22,6 +22,7 @@ from utils.bot_rate_limit import BotRateLimitMiddleware
 from utils.bot_security import ActiveBotUserMiddleware
 from utils.bot_health import BotHealth, TelegramHealthMiddleware, UpdateHealthMiddleware
 from utils.telegram_transport import create_bot_session
+from utils.webapp_entry import entry_url
 
 
 async def retry_startup_network(operation, attempts=5):
@@ -42,7 +43,7 @@ async def configure_menu(bot, health):
     operations = {}
     if WEBAPP_URL:
         operations["menu"] = lambda: bot.set_chat_menu_button(
-            menu_button=MenuButtonWebApp(text="Личный кабинет", web_app=WebAppInfo(url=WEBAPP_URL)))
+            menu_button=MenuButtonWebApp(text="Личный кабинет", web_app=WebAppInfo(url=entry_url(WEBAPP_URL))))
     operations["commands"] = lambda: bot.set_my_commands([])
     try:
         while operations:

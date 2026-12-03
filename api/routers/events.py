@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.auth import get_current_user, get_db
+from api.routers.cells import validate_region_cell
 from api.serializers import event_dict, event_public_dict, event_task_dict, member_dict
 from database.models import (
     EVENT_STATUS_LABELS,
@@ -41,6 +42,7 @@ class EventIn(BaseModel):
     date: date_
     time: time_ | None = None
     description: str = Field(min_length=1, max_length=4000)
+    location: str | None = Field(default=None, max_length=256)
     responsible_member_id: int | None = None
     status: str = Field(default="planned", max_length=16)
     planned_budget: int | None = Field(default=None, ge=0, le=2_147_483_647, description="Копейки")
@@ -56,6 +58,7 @@ class EventPatch(BaseModel):
     date: date_ | None = None
     time: time_ | None = None
     description: str | None = Field(default=None, max_length=4000)
+    location: str | None = Field(default=None, max_length=256)
     responsible_member_id: int | None = None
     status: str | None = Field(default=None, max_length=16)
     planned_budget: int | None = Field(default=None, ge=0, le=2_147_483_647)
@@ -105,10 +108,10 @@ async def _own_member(user: User, session: AsyncSession) -> Member:
 def _scope_filter(stmt, scope: str, today: date_):
     """scope: upcoming — от сегодня вперёд, past — прошедшие, all — все."""
     if scope == "upcoming":
-        return stmt.where(Event.date >= today).order_by(Event.date)
+        return stmt.where(Event.date >= today).order_by(Event.date, Event.id)
     if scope == "past":
-        return stmt.where(Event.date < today).order_by(Event.date.desc())
-    return stmt.order_by(Event.date.desc())
+        return stmt.where(Event.date < today).order_by(Event.date.desc(), Event.id.desc())
+    return stmt.order_by(Event.date.desc(), Event.id.desc())
 
 
 @router.get("")
@@ -122,7 +125,7 @@ async def list_events(
     await require_view(session, user, region_id)
 
     stmt = select(Event, Member.full_name).join(
-        Member, Member.id == Event.responsible_member_id, isouter=True
+        Member, (Member.id == Event.responsible_member_id) & (Member.region_id == Event.region_id), isouter=True
     ).where(Event.region_id == region_id)
     cell = await actor_cell(session, user)
     if cell is not None:
@@ -135,7 +138,7 @@ async def list_events(
     result = await session.execute(stmt.limit(200))
     items = []
     for event, responsible in result.all():
-        fact = await get_event_fact(session, event.id) if event.planned_budget else None
+        fact = await get_event_fact(session, event.id, cell.id if cell else None) if event.planned_budget is not None else None
         items.append(event_dict(event, responsible_name=responsible, fact=fact))
 
     return {"items": items,
@@ -174,14 +177,18 @@ async def list_my_events(
     if cell_ids:
         cells_by_id = {
             c.id: c.name
-            for c in (await session.execute(select(UniversityCell).where(UniversityCell.id.in_(cell_ids)))).scalars().all()
+            for c in (await session.execute(select(UniversityCell).where(
+                UniversityCell.region_id == member.region_id, UniversityCell.id.in_(cell_ids)
+            ))).scalars()
         }
     responsible_ids = {e.responsible_member_id for e in events if e.responsible_member_id is not None}
     responsible_by_id: dict[int, Member] = {}
     if responsible_ids:
         responsible_by_id = {
             m.id: m
-            for m in (await session.execute(select(Member).where(Member.id.in_(responsible_ids)))).scalars().all()
+            for m in (await session.execute(select(Member).where(
+                Member.region_id == member.region_id, Member.id.in_(responsible_ids)
+            ))).scalars()
         }
 
     items = []
@@ -215,28 +222,35 @@ async def get_event(
     cell = await actor_cell(session, user)
     require_same_cell(cell, event.cell_id)
 
-    responsible = await session.get(Member, event.responsible_member_id) if event.responsible_member_id else None
+    responsible = await session.scalar(select(Member).where(
+        Member.id == event.responsible_member_id, Member.region_id == event.region_id
+    )) if event.responsible_member_id else None
     region = await session.get(Region, event.region_id)
-    org_cell = await session.get(UniversityCell, event.cell_id) if event.cell_id else None
-    fact = await get_event_fact(session, event.id)
-    income = await get_event_income(session, event.id)
-
-    attendance_result = await session.execute(
-        select(EventAttendance.member_id).where(
-            EventAttendance.event_id == event.id, EventAttendance.attended.is_(True)
-        )
-    )
-    attended_ids = list(attendance_result.scalars().all())
+    org_cell = await session.scalar(select(UniversityCell).where(
+        UniversityCell.id == event.cell_id, UniversityCell.region_id == event.region_id
+    )) if event.cell_id else None
+    scope_cell_id = cell.id if cell else None
+    fact = await get_event_fact(session, event.id, scope_cell_id)
+    income = await get_event_income(session, event.id, scope_cell_id)
 
     members_stmt = select(Member).where(Member.region_id == event.region_id, Member.is_active.is_(True))
     if cell is not None:
         members_stmt = members_stmt.where(Member.cell_id == cell.id)
     members_result = await session.execute(members_stmt.order_by(Member.id))
     members = sorted(members_result.scalars().all(), key=lambda m: (m.full_name.casefold(), m.id))
-
-    tx_result = await session.execute(
-        select(Transaction).where(Transaction.event_id == event.id).order_by(Transaction.date.desc())
+    attendance_result = await session.execute(
+        select(EventAttendance.member_id).where(
+            EventAttendance.event_id == event.id,
+            EventAttendance.attended.is_(True),
+            EventAttendance.member_id.in_(members_stmt.with_only_columns(Member.id)),
+        )
     )
+    attended_ids = list(attendance_result.scalars())
+
+    transactions = select(Transaction).where(Transaction.event_id == event.id, Transaction.region_id == event.region_id)
+    if cell is not None:
+        transactions = transactions.where(Transaction.cell_id == cell.id)
+    tx_result = await session.execute(transactions.order_by(Transaction.date.desc(), Transaction.id.desc()))
 
     tasks_result = await session.execute(
         select(EventTask).where(EventTask.event_id == event.id).order_by(EventTask.position)
@@ -247,7 +261,7 @@ async def get_event(
     assignees_result = await session.execute(
         select(EventTaskAssignee.task_id, EventTaskAssignee.member_id, Member.full_name)
         .join(Member, Member.id == EventTaskAssignee.member_id)
-        .where(EventTaskAssignee.task_id.in_([t.id for t in tasks]))
+        .where(EventTaskAssignee.task_id.in_([t.id for t in tasks]), Member.region_id == event.region_id)
     )
     assignee_by_task: dict[int, tuple[int, str]] = {
         task_id: (member_id, name) for task_id, member_id, name in assignees_result.all()
@@ -308,6 +322,8 @@ async def create_event(
     if cell is not None:
         # Сервер не доверяет cell_id от клиента, если пишет руководитель ячейки.
         payload_data["cell_id"] = cell.id
+    else:
+        await validate_region_cell(session, payload.region_id, payload.cell_id)
     event = Event(**payload_data)
     session.add(event)
     await session.commit()
@@ -336,6 +352,8 @@ async def update_event(
     data = payload.model_dump(exclude_unset=True)
     if cell is not None:
         data.pop("cell_id", None)
+    elif "cell_id" in data:
+        await validate_region_cell(session, event.region_id, data["cell_id"])
     if "description" in data and not (data["description"] or "").strip():
         raise HTTPException(400, "Укажите описание")
     if data.get("status") and data["status"] not in EVENT_STATUS_LABELS:
@@ -358,7 +376,7 @@ async def update_event(
     if event.is_recurring:
         await materialize_event(session, event)
 
-    return event_dict(event, fact=await get_event_fact(session, event.id))
+    return event_dict(event, fact=await get_event_fact(session, event.id, cell.id if cell else None))
 
 
 @router.delete("/{event_id}")
@@ -405,7 +423,7 @@ async def set_attendance(
     session: AsyncSession = Depends(get_db),
 ) -> dict:
     """Чек-лист участников: приходит полный список отмеченных (ТЗ §8)."""
-    event = await session.get(Event, event_id)
+    event = await session.get(Event, event_id, with_for_update=True)
     if event is None:
         raise HTTPException(404, "Мероприятие не найдено")
     await require_edit(session, user, event.region_id)
@@ -420,7 +438,9 @@ async def set_attendance(
     chosen = {member_id for member_id in payload.member_ids if member_id in allowed}
 
     existing_result = await session.execute(
-        select(EventAttendance).where(EventAttendance.event_id == event.id)
+        select(EventAttendance).where(
+            EventAttendance.event_id == event.id, EventAttendance.member_id.in_(members_stmt)
+        )
     )
     existing = {row.member_id: row for row in existing_result.scalars().all()}
 
@@ -449,7 +469,7 @@ async def set_rsvp(
     участник отметился заранее, attendanceModal руководителя уже покажет его
     предзаполненным."""
     member = await _own_member(user, session)
-    event = await session.get(Event, event_id)
+    event = await session.get(Event, event_id, with_for_update=True)
     if event is None:
         raise HTTPException(404, "Мероприятие не найдено")
     if event.region_id != member.region_id:
@@ -465,6 +485,7 @@ async def set_rsvp(
         )
     ).scalar_one_or_none()
 
+    newly_going = payload.going is True and (existing is None or not existing.attended)
     if payload.going is None:
         if existing is not None:
             await session.delete(existing)
@@ -475,7 +496,7 @@ async def set_rsvp(
 
     await session.commit()
 
-    if payload.going is True:
+    if newly_going:
         await notify_telegram(
             user.telegram_id,
             f"✅ Вы записались на «{escape_telegram_html(event.title)}» — {format_date_ru(event.date)}.",

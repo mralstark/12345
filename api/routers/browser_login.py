@@ -8,7 +8,8 @@ from config import IS_PRODUCTION
 from database.db import async_session
 from database.models import BrowserSession, OAuthLoginAttempt
 from services.browser_login import (
-    COOKIE_NAME, SESSION_TTL, create_session, digest, same_origin, session_user,
+    APPROVAL_TTL, COOKIE_NAME, SESSION_TTL, browser_pending_approval, create_session,
+    digest, same_origin, session_user,
 )
 from utils.notify import get_notifier_bot
 
@@ -30,10 +31,10 @@ async def start(request: Request, response: Response) -> dict:
         me = await asyncio.wait_for(bot.get_me(), timeout=10)
     except Exception:
         raise HTTPException(503, "Нет связи с Telegram. Попробуйте позже") from None
-    secret, grant, code = await create_session()
+    secret, grant, code = await create_session(request.cookies.get(COOKIE_NAME, ""))
     response.set_cookie(COOKIE_NAME, secret, max_age=SESSION_TTL, httponly=True,
                         secure=IS_PRODUCTION, samesite="strict", path="/")
-    return {"url": f"https://t.me/{me.username}?start=web_{grant}", "code": code, "expires_in": 300}
+    return {"url": f"https://t.me/{me.username}?start=web_{grant}", "code": code, "expires_in": APPROVAL_TTL}
 
 
 @router.get("/status")
@@ -41,6 +42,12 @@ async def status(request: Request) -> dict:
     retry = _limiter.check("browser-status", request.client.host if request.client else "", 120, 60)
     if retry:
         raise HTTPException(429, "Слишком много проверок входа")
+    from api.auth import DEV_TELEGRAM_ID
+    if DEV_TELEGRAM_ID and not IS_PRODUCTION:
+        return {"authenticated": True, "registration": False}
+    pending = await browser_pending_approval(request)
+    if pending:
+        return {"authenticated": False, "registration": False, "pending": pending}
     authenticated = await session_user(request) is not None
     from services.vk_login import registration_identity
     return {"authenticated": authenticated, "registration": not authenticated and await registration_identity(request) is not None}

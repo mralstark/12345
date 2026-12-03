@@ -31,6 +31,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 from database.protected_fields import protected
 
 
+
 class Base(DeclarativeBase):
     pass
 
@@ -513,12 +514,35 @@ class Keyword(Base):
     category: Mapped["Category"] = relationship(back_populates="keywords")
 
 
+class FinanceTransactionRequest(Base):
+    """An immutable creation receipt; deleting a journal row never reopens its key."""
+
+    __tablename__ = "finance_transaction_requests"
+    request_ref: Mapped[str] = mapped_column(String(64), primary_key=True)
+    signature: Mapped[str] = mapped_column(String(97))
+
+
+class FinanceTransactionChange(Base):
+    """A correction and its author are recorded in the same commit as the journal change."""
+
+    __tablename__ = "finance_transaction_changes"
+    __table_args__ = (UniqueConstraint("transaction_id", "revision"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    transaction_id: Mapped[int | None] = mapped_column(ForeignKey("transactions.id", ondelete="SET NULL"), nullable=True)
+    actor_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    revision: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    payload: Mapped[str] = mapped_column(protected("finance_transaction_changes", "payload"))
+
+
 class Transaction(Base):
     """Финансовая операция. Баланс принадлежит региону, а не человеку (ТЗ §7)."""
 
     __tablename__ = "transactions"
+    __table_args__ = (Index("ix_transactions_request_ref", "request_ref", unique=True),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    request_ref: Mapped[str | None] = mapped_column(String(64), ForeignKey("finance_transaction_requests.request_ref"), nullable=True)
     region_id: Mapped[int] = mapped_column(ForeignKey("regions.id"), index=True)
     category_id: Mapped[int | None] = mapped_column(ForeignKey("categories.id"), nullable=True)
     # Необязательная привязка к мероприятию — заменяет копилки бота-донора:
@@ -554,6 +578,7 @@ class Event(Base):
     # его не имеют; без него напоминание (см. reminder_sent_on ниже) шлётся
     # от полуночи начала дня мероприятия.
     time: Mapped[time_ | None] = mapped_column(Time, nullable=True)
+    location: Mapped[str | None] = mapped_column(protected("events", "location"), nullable=True)
     description: Mapped[str | None] = mapped_column(protected("events", "description"), nullable=True)
     # Ответственный — человек из состава региона (Member), а не пользователь системы:
     # в волне 1 организаторы мероприятий кабинета не имеют (ТЗ §18).
@@ -633,6 +658,7 @@ class EventTaskAssignee(Base):
     # Красный кружок-уведомление в Академии — снимается, когда исполнитель
     # открывает свои Задания (api/routers/character.py::get_character).
     is_read: Mapped[bool] = mapped_column(Boolean, default=False)
+    section_seen: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     # Звёзды за задачу берутся кнопкой «Получить» — не автоматически при
     # закрытии задачи (api/routers/character.py::claim_event_task_stars).
     stars_claimed: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -689,6 +715,8 @@ class Task(Base):
     deadline: Mapped[date_ | None] = mapped_column(Date, nullable=True)
     status: Mapped[str] = mapped_column(String(16), default=TASK_STATUS_NEW)
     is_read: Mapped[bool] = mapped_column(Boolean, default=False)
+    section_seen: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    review_section_seen: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     updated_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
@@ -774,6 +802,7 @@ class NewsPhoto(Base):
     post_id: Mapped[int] = mapped_column(ForeignKey("news_posts.id"), index=True)
     stored_path: Mapped[str] = mapped_column(String(512))  # относительно STORAGE_DIR
     original_name: Mapped[str] = mapped_column(protected("news_photos", "original_name"))
+    description: Mapped[str | None] = mapped_column(protected("news_photos", "description"), nullable=True)
     content_type: Mapped[str | None] = mapped_column(String(128), nullable=True)
     size_bytes: Mapped[int] = mapped_column(Integer, default=0)
     # Порядок в галерее — тот, в котором автор выбрал файлы.
@@ -1135,6 +1164,31 @@ class AcademyTerm(Base):
     definition: Mapped[str] = mapped_column(Text)
     position: Mapped[int] = mapped_column(Integer, default=0)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class BallParticipant(Base):
+    """An account-bound invitation. Personal details stay in encrypted User/Member fields."""
+    __tablename__ = "ball_participants"
+    __table_args__ = (CheckConstraint("revision > 0", name="ck_ball_participant_revision"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), unique=True)
+    invited: Mapped[bool] = mapped_column(Boolean, default=True)
+    revision: Mapped[int] = mapped_column(Integer, default=1)
+    updated_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    invited_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
+class BallAudit(Base):
+    __tablename__ = "ball_audits"
+    __table_args__ = (CheckConstraint("action IN ('invited', 'revoked')", name="ck_ball_audit_action"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    actor_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    participant_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    action: Mapped[str] = mapped_column(String(16))
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
 
 class ShopPurchase(Base):

@@ -230,7 +230,11 @@ echo "==> Миграции безопасности"
 (cd "$APP_DIR" && sudo -u "$APP_USER" "$VENV/bin/python" -m scripts.migrate_gamification)
 (cd "$APP_DIR" && sudo -u "$APP_USER" "$VENV/bin/python" -m scripts.migrate_service_reliability)
 (cd "$APP_DIR" && sudo -u "$APP_USER" "$VENV/bin/python" -m scripts.migrate_cell_status)
+(cd "$APP_DIR" && sudo -u "$APP_USER" "$VENV/bin/python" -m scripts.migrate_ball)
+(cd "$APP_DIR" && sudo -u "$APP_USER" "$VENV/bin/python" -m scripts.migrate_event_location)
 (cd "$APP_DIR" && sudo -u "$APP_USER" "$VENV/bin/python" -m scripts.migrate_funding)
+(cd "$APP_DIR" && sudo -u "$APP_USER" "$VENV/bin/python" -m scripts.migrate_task_section_seen)
+(cd "$APP_DIR" && sudo -u "$APP_USER" "$VENV/bin/python" -m scripts.migrate_finance_requests)
 
 echo "==> systemd"
 install -m 644 "$APP_DIR/deploy/bratstvo-bot.service" /etc/systemd/system/bratstvo-bot.service
@@ -279,7 +283,9 @@ fi
 echo "==> HTTPS (Let's Encrypt)"
 # Telegram открывает Mini App только по HTTPS с валидным сертификатом.
 if [[ ! -d "/etc/letsencrypt/live/$DOMAIN" ]]; then
-    if ! certbot --nginx -d "$DOMAIN" --non-interactive --agree-tos -m "$EMAIL" --redirect; then
+    # Keep the broadly supported X1 chain and avoid stale X2 trust paths on
+    # older clients. Verification and modern TLS protocols remain enabled.
+    if ! certbot --nginx -d "$DOMAIN" --key-type rsa --rsa-key-size 2048 --preferred-chain "ISRG Root X1" --non-interactive --agree-tos -m "$EMAIL" --redirect; then
         cat >&2 <<'HINT'
 
 Certbot не смог подтвердить домен. Самая частая причина — закрытые порты

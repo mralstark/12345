@@ -1,6 +1,6 @@
 """Счётчики непрочитанного для главного экрана кабинета и меню бота (ТЗ §10.2)."""
 
-from sqlalchemy import func, select
+from sqlalchemy import false, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from database.models import (
@@ -17,11 +17,13 @@ from database.models import (
     EventTaskAssignee,
     Member,
     MembershipApplication,
+    Region,
     ShopPurchase,
     Task,
+    UniversityCell,
     User,
 )
-from utils.access import accessible_region_ids, actor_cell
+from utils.access import accessible_region_ids
 from utils.permissions import has_any_role
 
 
@@ -36,6 +38,7 @@ async def new_tasks_count(session: AsyncSession, user_id: int) -> int:
         select(func.count(Task.id)).where(
             Task.to_user_id == user_id,
             Task.is_read.is_(False),
+            Task.section_seen.is_(False),
             Task.status.in_(TASK_STATUSES_OPEN),
         )
     )
@@ -67,6 +70,7 @@ async def new_event_tasks_count(session: AsyncSession, member_id: int | None) ->
         .where(
             EventTaskAssignee.member_id == member_id,
             EventTaskAssignee.is_read.is_(False),
+            EventTaskAssignee.section_seen.is_(False),
             EventTask.status.not_in((EVENT_STATUS_DONE, EVENT_STATUS_CANCELLED)),
         )
     )
@@ -78,23 +82,33 @@ async def new_purchases_count(session: AsyncSession, user: User) -> int:
     красный кружок на вкладке «Состав» (см. api/routers/shop.py::buy_item,
     list_member_purchases). Только для leader/cell_leader — остальным ролям
     «Состав» не принадлежит в этом смысле."""
-    if user.role not in (ROLE_LEADER, ROLE_CELL_LEADER):
-        return 0
+    counts = await new_purchases_by_region(session, user, await accessible_region_ids(session, user))
+    return sum(counts.values())
+
+
+def purchase_notification_scope(user):
+    """The leader receiving new purchases, including when granted additional read-only regions."""
+    if user.role == ROLE_LEADER:
+        return Member.region_id.in_(select(Region.id).where(Region.leader_user_id == user.id, Region.is_active.is_(True)))
+    if user.role == ROLE_CELL_LEADER:
+        return Member.cell_id.in_(select(UniversityCell.id).where(
+            UniversityCell.leader_user_id == user.id, UniversityCell.is_active.is_(True)))
+    return false()
+
+
+async def new_purchases_by_region(session, user, region_ids) -> dict[int, int]:
+    if not region_ids or user.role not in (ROLE_LEADER, ROLE_CELL_LEADER):
+        return {}
     stmt = (
-        select(func.count(ShopPurchase.id))
+        select(Member.region_id, func.count(ShopPurchase.id))
+        .select_from(ShopPurchase)
         .join(Member, Member.id == ShopPurchase.member_id)
-        .where(ShopPurchase.seen_by_leader.is_(False))
+        .where(ShopPurchase.seen_by_leader.is_(False), Member.is_active.is_(True), Member.region_id.in_(region_ids),
+               purchase_notification_scope(user))
+        .group_by(Member.region_id)
     )
-    cell = await actor_cell(session, user)
-    if cell is not None:
-        stmt = stmt.where(Member.cell_id == cell.id)
-    else:
-        region_ids = await accessible_region_ids(session, user)
-        if not region_ids:
-            return 0
-        stmt = stmt.where(Member.region_id.in_(region_ids))
     result = await session.execute(stmt)
-    return result.scalar() or 0
+    return dict(result.all())
 
 
 async def has_pending_application(session: AsyncSession, telegram_id: int) -> bool:

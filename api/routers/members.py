@@ -8,6 +8,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.auth import get_current_user, get_db
+from api.routers.cells import validate_region_cell
 from api.serializers import member_dict
 from database.models import (
     MEMBER_STATUS_ALUMNI,
@@ -16,10 +17,9 @@ from database.models import (
     Member,
     ShopPurchase,
     University,
-    UniversityCell,
     User,
 )
-from services.admin_actions import exclude_member
+from services.admin_actions import FundingAuthorConflict, exclude_member
 from services.education import academic_year
 from utils.access import (
     accessible_region_ids,
@@ -29,6 +29,7 @@ from utils.access import (
     require_view,
 )
 from utils.parser import normalize_telegram_username
+from utils.counters import new_purchases_by_region, purchase_notification_scope
 from utils.tz import today as tz_today
 from utils.university_cells import resolve_member_cell
 
@@ -129,14 +130,6 @@ async def _validate_university(
         raise HTTPException(400, "Выберите действующий ВУЗ")
 
 
-async def _validate_cell(session: AsyncSession, region_id: int, cell_id: int | None) -> None:
-    if cell_id is None:
-        return
-    cell = await session.get(UniversityCell, cell_id)
-    if cell is None or cell.region_id != region_id or not cell.is_active:
-        raise HTTPException(400, "Выберите действующую ячейку своего региона")
-
-
 @router.get("/search")
 async def search_members(
     q: str = Query(min_length=1, max_length=128),
@@ -156,7 +149,7 @@ async def search_members(
     if not region_ids:
         return {"items": []}
 
-    needle = q.strip().lower()
+    needle = q.strip().casefold().replace("ё", "е")
     if len(needle) < 2:
         return {"items": []}
 
@@ -164,8 +157,8 @@ async def search_members(
     cell = await actor_cell(session, user)
     if cell is not None:
         stmt = stmt.where(Member.cell_id == cell.id)
-    rows = sorted((await session.execute(stmt.order_by(Member.id))).scalars().all(), key=lambda m: (m.full_name.casefold(), m.id))[:200]
-    matches = [m for m in rows if needle in m.full_name.lower()][:15]
+    rows = sorted((await session.execute(stmt.order_by(Member.id))).scalars().all(), key=lambda m: (m.full_name.casefold(), m.id))
+    matches = [m for m in rows if needle in m.full_name.casefold().replace("ё", "е")][:15]
 
     existing_ids = {
         row[0]
@@ -186,6 +179,7 @@ async def list_members(
     region_id: int,
     q: str | None = Query(default=None, max_length=128),
     status: str | None = Query(default=None, max_length=16),
+    new_purchases: bool = False,
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
 ) -> dict:
@@ -202,15 +196,20 @@ async def list_members(
         stmt = stmt.where(Member.cell_id == cell.id)
     if status:
         stmt = stmt.where(Member.status == _validate_status(status))
+    purchase_counts = await new_purchases_by_region(session, user, [region_id])
+    if new_purchases:
+        stmt = stmt.where(purchase_notification_scope(user), Member.id.in_(
+            select(ShopPurchase.member_id).where(ShopPurchase.seen_by_leader.is_(False))))
 
     result = await session.execute(stmt.order_by(Member.id))
-    rows = sorted(result.all(), key=lambda row: (row[0].full_name.casefold(), row[0].id))[:1_000]
+    rows = sorted(result.all(), key=lambda row: (row[0].full_name.casefold(), row[0].id))
 
     if q:
         # Регистронезависимый поиск считаем в Python: встроенный lower() в SQLite
         # работает только с латиницей, и «Смирнов» по запросу «смирнов» не нашёлся бы.
-        needle = q.strip().lower()
-        rows = [(m, u) for m, u in rows if needle in m.full_name.lower()]
+        needle = q.strip().casefold().replace("ё", "е")
+        rows = [(m, u) for m, u in rows if needle in m.full_name.casefold().replace("ё", "е")]
+    rows = rows[:1_000]
 
     counts_stmt = select(Member.status, func.count(Member.id)).where(
         Member.region_id == region_id, Member.is_active.is_(True)
@@ -224,16 +223,19 @@ async def list_members(
     # utils/counters.py::new_purchases_count — тот же признак, тут просто
     # разложен по каждому, а не одной суммой на вкладку).
     unseen_ids: set[int] = set()
-    if rows:
+    if purchase_counts and rows:
         unseen_result = await session.execute(
             select(ShopPurchase.member_id)
-            .where(ShopPurchase.member_id.in_([m.id for m, _ in rows]), ShopPurchase.seen_by_leader.is_(False))
+            .join(Member, Member.id == ShopPurchase.member_id)
+            .where(ShopPurchase.member_id.in_([m.id for m, _ in rows]), ShopPurchase.seen_by_leader.is_(False),
+                   purchase_notification_scope(user))
             .distinct()
         )
         unseen_ids = set(unseen_result.scalars().all())
 
     return {
         "items": [member_dict(m, university_name=u, has_unseen_purchases=m.id in unseen_ids) for m, u in rows],
+        "new_purchases": purchase_counts.get(region_id, 0),
         "counts": [
             {"status": key, "label": label, "count": counts.get(key, 0)}
             for key, label in MEMBER_STATUS_LABELS.items()
@@ -264,7 +266,7 @@ async def create_member(
         university_id = payload.university_id
         await _validate_university(session, payload.region_id, university_id)
         if "cell_id" in payload.model_fields_set:
-            await _validate_cell(session, payload.region_id, payload.cell_id)
+            await validate_region_cell(session, payload.region_id, payload.cell_id)
             cell_id = payload.cell_id
         else:
             # Совместимость со старыми клиентами: новый интерфейс всегда
@@ -328,7 +330,7 @@ async def update_member(
         if "university_id" in data:
             await _validate_university(session, member.region_id, data["university_id"])
         if "cell_id" in data:
-            await _validate_cell(session, member.region_id, data["cell_id"])
+            await validate_region_cell(session, member.region_id, data["cell_id"])
     if "status" in data and data["status"] is not None:
         _validate_status(data["status"])
     if "telegram_username" in data:
@@ -372,5 +374,8 @@ async def delete_member(
     await require_edit(session, user, member.region_id)
     require_same_cell(await actor_cell(session, user), member.cell_id)
 
-    await exclude_member(session, member_id)
+    try:
+        await exclude_member(session, member_id)
+    except FundingAuthorConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
     return {"ok": True}

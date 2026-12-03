@@ -214,6 +214,41 @@ async def test_revision_conflict_and_audit_preserve_previous_plan(client, world)
     assert history.json()['items'][0]['after']['amount'] == 20000
 
 
+async def test_plan_repeats_acknowledge_only_the_last_matching_author_and_revision(client, world):
+    login(world['coordinator'])
+    data = {'month': MONTH, 'region_id': world['moscow'].id, 'amount': 10000, 'note': 'Библиотека', 'revision': 0}
+    path = '/api/funding/plan'
+    first = await client.put(path, json=data)
+    assert first.status_code == 200
+    # A browser recovering from a lost reply generates a fresh transport key.
+    retry = await client.put(path, json=data, headers={'Idempotency-Key': str(uuid4())})
+    assert retry.status_code == 200 and retry.json() == first.json()
+    edit = {**data, 'revision': 1, 'amount': 15000}
+    changed = await client.put(path, json=edit)
+    assert changed.status_code == 200
+    assert (await client.put(path, json=edit)).json() == changed.json()
+    assert (await client.put(path, json=data)).status_code == 409
+    login(world['federal'])
+    assert (await client.put(path, json=edit)).status_code == 409
+    history_data = (await client.get(f"/api/funding/plans/{first.json()['id']}/history")).json()
+    assert [row['revision'] for row in history_data['items']] == [2, 1]
+
+
+async def test_entry_intent_is_checked_by_ledger_even_when_browser_reuses_transport_key(client, world):
+    login(world['coordinator'])
+    row = await plan(client, world['moscow'].id)
+    payload = issuance(row['id'])
+    headers = {'Idempotency-Key': str(uuid4())}
+    path = '/api/funding/entries'
+    first = await client.post(path, headers=headers, json=payload)
+    assert first.status_code == 200
+    retry = await client.post(path, headers=headers, json=payload)
+    assert retry.status_code == 200 and retry.json() == {'id': first.json()['id'], 'replayed': True}
+    assert (await client.post(path, headers=headers, json={**payload, 'amount': payload['amount'] + 100})).status_code == 409
+    ledger = (await client.get(path, params={'month': MONTH})).json()
+    assert len(ledger['items']) == 1 and ledger['items'][0]['amount'] == payload['amount']
+
+
 async def test_plan_overrun_requires_explicit_acknowledgement(client, world):
     login(world['coordinator']); row = await plan(client, world['moscow'].id, amount=100)
     payload = issuance(row['id'], amount=200)
@@ -297,6 +332,20 @@ async def test_region_leader_export_does_not_include_department_or_other_region(
     assert file.status_code == 200
     wb = load_workbook(BytesIO(file.content))
     assert [r[0] for r in wb['Сводка'].iter_rows(min_row=2, values_only=True)] == ['Москва']
+
+
+async def test_default_month_export_keeps_the_same_month_for_totals_and_rows(client, world, monkeypatch):
+    login(world['coordinator'])
+    row = await plan(client, world['moscow'].id)
+    assert (await client.post('/api/funding/entries', json=issuance(row['id']))).status_code == 200
+    clock = iter([date(2026, 10, 31), date(2026, 11, 1)])
+    monkeypatch.setattr('api.routers.funding.tz_today', lambda: next(clock))
+    result = await client.post('/api/funding/export')
+    assert result.status_code == 200 and result.json()['filename'] == 'funding_2026-10.xlsx'
+    file = await client.get(result.json()['url'])
+    wb = load_workbook(BytesIO(file.content))
+    entries = list(wb['Выдачи'].iter_rows(min_row=2, values_only=True))
+    assert len(entries) == 1 and entries[0][2] == 123.45
 
 
 async def test_private_plan_notes_issue_comments_and_audit_are_encrypted(client, session, world):

@@ -1,21 +1,24 @@
 """Модуль «Финансы» (ТЗ §7): категории с ключевыми словами, операции,
 баланс и статистика по календарным периодам, CSV-экспорт."""
 
+import json
 from datetime import date as date_
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.auth import get_current_user, get_db
 from api.serializers import category_dict, transaction_dict
-from database.models import Category, Event, Keyword, Transaction, UniversityCell, User
+from database.models import Category, Event, FinanceTransactionChange, Keyword, Transaction, UniversityCell, User
 from services.finance import (
     create_transaction,
     ensure_default_categories,
     region_categories,
+    reserve_financial_write,
 )
 from utils.access import actor_cell, require_edit, require_same_cell, require_view
 from utils.balance_calc import (
@@ -27,6 +30,7 @@ from utils.balance_calc import (
 from utils.csv_export import build_transactions_csv
 from utils.parser import normalize_keyword
 from utils.period import resolve_period
+from utils.tz import iso_utc
 
 router = APIRouter(prefix="/finance", tags=["finance"])
 
@@ -45,6 +49,7 @@ class TransactionIn(BaseModel):
 
 
 class TransactionPatch(BaseModel):
+    revision: int | None = Field(default=None, ge=0)
     amount: int | None = Field(default=None, gt=0, le=2_147_483_647)
     type: str | None = Field(default=None, max_length=16)
     date: date_ | None = None
@@ -155,6 +160,7 @@ async def _transaction_rows(
     limit: int | None = None,
     offset: int = 0,
     cell_id: int | None = None,
+    include_revision: bool = False,
 ) -> list[tuple]:
     stmt = (
         select(Transaction, Category.name, Category.emoji, Event.title, User.full_name)
@@ -163,6 +169,12 @@ async def _transaction_rows(
         .join(User, User.id == Transaction.author_id, isouter=True)
         .where(Transaction.region_id == region_id)
     )
+    if include_revision:
+        # A form's values and optimistic-lock version must share a snapshot.
+        revision = select(func.max(FinanceTransactionChange.revision)).where(
+            FinanceTransactionChange.transaction_id == Transaction.id
+        ).scalar_subquery()
+        stmt = stmt.add_columns(func.coalesce(revision, 0))
     if cell_id is not None:
         stmt = stmt.where(Transaction.cell_id == cell_id)
     if start is not None:
@@ -203,7 +215,7 @@ async def list_transactions(
 
     rows = await _transaction_rows(
         session, region_id, start, end, type, category_id, event_id,
-        limit=limit + 1, offset=skip, cell_id=cell.id if cell else None,
+        limit=limit + 1, offset=skip, cell_id=cell.id if cell else None, include_revision=True,
     )
     has_more = len(rows) > limit
     rows = rows[:limit]
@@ -217,8 +229,8 @@ async def list_transactions(
                 category_name=f"{emoji or ''} {name}".strip() if name else None,
                 event_title=event_title,
                 author_name=author,
-            )
-            for tx, name, emoji, event_title, author in rows
+            ) | {"revision": revision}
+            for tx, name, emoji, event_title, author, revision in rows
         ],
     }
 
@@ -228,6 +240,7 @@ async def add_transaction(
     payload: TransactionIn,
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
+    request_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ) -> dict:
     await require_edit(session, user, payload.region_id)
     await _check_category(session, payload.category_id, payload.region_id)
@@ -248,6 +261,7 @@ async def add_transaction(
         author_id=user.id,
         tx_date=payload.date,
         comment=payload.comment,
+        request_key=request_key or None,
     )
     return transaction_dict(transaction)
 
@@ -259,7 +273,8 @@ async def edit_transaction(
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
 ) -> dict:
-    transaction = await session.get(Transaction, transaction_id)
+    await reserve_financial_write(session)
+    transaction = await session.get(Transaction, transaction_id, with_for_update=True)
     if transaction is None:
         raise HTTPException(404, "Операция не найдена")
     await require_edit(session, user, transaction.region_id)
@@ -267,6 +282,9 @@ async def edit_transaction(
     require_same_cell(cell, transaction.cell_id)
 
     data = payload.model_dump(exclude_unset=True)
+    expected = data.pop("revision", None)
+    if any(field in data and data[field] is None for field in ("amount", "date", "type")):
+        raise HTTPException(422, "Проверьте сумму, дату и тип операции")
     if cell is not None:
         data.pop("cell_id", None)
     if "type" in data and data["type"] not in ("income", "expense"):
@@ -278,16 +296,57 @@ async def edit_transaction(
     if "cell_id" in data:
         await _check_cell(session, data["cell_id"], transaction.region_id)
 
+    changes = {field: {"before": getattr(transaction, field), "after": value}
+               for field, value in data.items() if getattr(transaction, field) != value}
+    revision = await session.scalar(select(func.max(FinanceTransactionChange.revision))
+        .where(FinanceTransactionChange.transaction_id == transaction.id)) or 0
+    if not changes:
+        return transaction_dict(transaction) | {"revision": revision}
+    if expected is not None and expected != revision:
+        raise HTTPException(409, "Операция уже исправлена. Откройте актуальную запись.")
     for field, value in data.items():
         setattr(transaction, field, value)
-    await session.commit()
-    await session.refresh(transaction)
-    return transaction_dict(transaction)
+    session.add(FinanceTransactionChange(transaction_id=transaction.id, actor_id=user.id, revision=revision + 1,
+        payload=json.dumps({"transaction_id":transaction.id, "region_id":transaction.region_id, "changes":changes},
+                           default=str, ensure_ascii=False)))
+    result = transaction_dict(transaction) | {"revision": revision + 1}
+    try:
+        await session.commit()
+    except IntegrityError:
+        await session.rollback()
+        raise HTTPException(409, "Операция уже исправлена. Откройте актуальную запись.")
+    return result
 
 
 @router.delete("/transactions/{transaction_id}")
 async def delete_transaction(
     transaction_id: int,
+    revision: int | None = Query(default=None, ge=0),
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+) -> dict:
+    await reserve_financial_write(session)
+    transaction = await session.get(Transaction, transaction_id, with_for_update=True)
+    if transaction is None:
+        raise HTTPException(404, "Операция не найдена")
+    await require_edit(session, user, transaction.region_id)
+    require_same_cell(await actor_cell(session, user), transaction.cell_id)
+    if revision is not None:
+        current = await session.scalar(select(func.max(FinanceTransactionChange.revision))
+                                      .where(FinanceTransactionChange.transaction_id == transaction_id)) or 0
+        if revision != current:
+            raise HTTPException(409, "Операция уже исправлена. Откройте актуальную запись перед удалением.")
+    await session.execute(update(FinanceTransactionChange).where(FinanceTransactionChange.transaction_id == transaction_id)
+                          .values(transaction_id=None))
+    await session.delete(transaction)
+    await session.commit()
+    return {"ok": True}
+
+
+@router.get("/transactions/{transaction_id}/changes")
+async def transaction_changes(
+    transaction_id: int,
+    before: int | None = Query(default=None, gt=0),
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
 ) -> dict:
@@ -296,9 +355,19 @@ async def delete_transaction(
         raise HTTPException(404, "Операция не найдена")
     await require_edit(session, user, transaction.region_id)
     require_same_cell(await actor_cell(session, user), transaction.cell_id)
-    await session.delete(transaction)
-    await session.commit()
-    return {"ok": True}
+    change = FinanceTransactionChange
+    query = select(change, User.full_name).join(User, User.id == change.actor_id).where(change.transaction_id == transaction_id)
+    if before is not None:
+        query = query.where(change.revision < before)
+    page = (await session.execute(query.order_by(change.revision.desc()).limit(21))).all()
+    return {
+        "items": [
+            {"revision": entry.revision, "at": iso_utc(entry.created_at),
+             "actor": actor, "changes": json.loads(entry.payload)["changes"]}
+            for entry, actor in page[:20]
+        ],
+        "next_before": page[19][0].revision if len(page) > 20 else None,
+    }
 
 
 @router.get("/categories")

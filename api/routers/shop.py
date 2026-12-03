@@ -9,6 +9,7 @@ kind='outfit' — премиальный образ, после покупки �
 руководитель отмечает через fulfill_purchase ниже."""
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from pydantic import BaseModel, Field
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -31,6 +32,7 @@ from utils.access import (
     require_view,
 )
 from utils.notify import escape_telegram_html, notify_telegram
+from utils.counters import purchase_notification_scope
 
 router = APIRouter(tags=["shop"])
 
@@ -183,9 +185,36 @@ async def buy_item(
 
 # --- Сторона руководителя: что купил человек и что ещё нужно выдать очно ---
 
+async def _mark_purchases_seen(session, user, member_id, purchase_ids):
+    if not purchase_ids or user.role not in (ROLE_LEADER, ROLE_CELL_LEADER) or getattr(user, "_impersonated_by", None):
+        return
+    await session.execute(update(ShopPurchase).where(
+        ShopPurchase.member_id == member_id, ShopPurchase.id.in_(purchase_ids), ShopPurchase.seen_by_leader.is_(False),
+        ShopPurchase.member_id.in_(select(Member.id).where(purchase_notification_scope(user))),
+    ).values(seen_by_leader=True))
+    await session.commit()
+
+
+class SeenPurchases(BaseModel):
+    ids: list[int] = Field(max_length=500)
+
+
+@router.post("/members/{member_id}/shop-purchases/seen")
+async def mark_member_purchases_seen(member_id: int, payload: SeenPurchases,
+                                     user: User = Depends(get_current_user), session: AsyncSession = Depends(get_db)) -> dict:
+    member = await session.get(Member, member_id)
+    if member is None:
+        raise HTTPException(404, "Человек не найден")
+    await require_view(session, user, member.region_id)
+    require_same_cell(await actor_cell(session, user), member.cell_id)
+    await _mark_purchases_seen(session, user, member_id, payload.ids)
+    return {"ok": True}
+
+
 @router.get("/members/{member_id}/shop-purchases")
 async def list_member_purchases(
     member_id: int,
+    preview: bool = False,
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
 ) -> dict:
@@ -202,13 +231,8 @@ async def list_member_purchases(
     ).scalars().all()
     # Открыл список покупок — красный кружок на «Составе» снят (см.
     # utils/counters.py::new_purchases_count).
-    if user.role in (ROLE_LEADER, ROLE_CELL_LEADER) and getattr(user, "_impersonated_by", None) is None:
-        await session.execute(
-            update(ShopPurchase)
-            .where(ShopPurchase.member_id == member_id, ShopPurchase.seen_by_leader.is_(False))
-            .values(seen_by_leader=True)
-        )
-        await session.commit()
+    if not preview:
+        await _mark_purchases_seen(session, user, member_id, [row.id for row in rows])
     return {
         "items": [
             {

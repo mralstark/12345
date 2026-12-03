@@ -2,7 +2,7 @@
 import json
 import math
 import logging
-from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
+from urllib.parse import urlsplit
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -13,6 +13,7 @@ from database.models import NewsPhoto, NewsPost, User
 from services.news import can_post_news, can_see_post, photo_url
 from utils.access import AccessDenied
 from utils.tz import iso_utc
+from utils.webapp_entry import entry_url
 
 MAX_CONTENT_BYTES = 128 * 1024
 MAX_TEXT = 60_000
@@ -20,10 +21,7 @@ TAGS = {"p", "h3", "h4", "blockquote", "ul", "ol", "li", "b", "strong", "i", "em
 
 
 def article_link(post_id):
-    url = urlsplit(WEBAPP_URL or "/")
-    params = dict(parse_qsl(url.query))
-    params["article"] = str(post_id)
-    return urlunsplit((url.scheme, url.netloc, url.path or "/", urlencode(params), ""))
+    return entry_url(WEBAPP_URL or '/', article=post_id)
 
 
 async def prune_unused_photos(session, post_id, keep_ids):

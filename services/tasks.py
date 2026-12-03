@@ -2,6 +2,7 @@
 
 from datetime import date
 
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from database.models import (
@@ -18,6 +19,7 @@ from utils.access import AccessDenied, can_message
 from utils.notify import escape_telegram_html, notify_telegram
 from utils.parser import format_date_ru
 from utils.tz import now, today
+from utils.webapp_entry import entry_keyboard
 
 # Кто какой статус вправе ставить: исполнитель ведёт работу, постановщик — отменяет.
 ASSIGNEE_STATUSES = (TASK_STATUS_IN_PROGRESS, TASK_STATUS_REVIEW)
@@ -59,6 +61,7 @@ async def create_task(
             assignee.telegram_id,
             f"✅ <b>Новая задача</b>\nОт: {escape_telegram_html(author.full_name)}{deadline_line}\n\n"
             f"<b>{escape_telegram_html(task.title)}</b>{body}",
+            reply_markup=entry_keyboard("Открыть задачу", task=task.id),
         )
     return task
 
@@ -89,6 +92,7 @@ async def change_status(session: AsyncSession, task: Task, actor: User, new_stat
         task.reviewed_at = None
         task.review_note = None
         task.review_is_read = False
+        task.review_section_seen = False
     if new_status == TASK_STATUS_DONE:
         task.overdue_notified = False
         task.overdue_assignee_notified = False
@@ -107,6 +111,7 @@ async def change_status(session: AsyncSession, task: Task, actor: User, new_stat
             f"🔄 <b>Задача «{escape_telegram_html(task.title)}»</b>\n"
             f"{escape_telegram_html(actor.full_name)} → статус: "
             f"<b>{escape_telegram_html(TASK_STATUS_LABELS[new_status])}</b>",
+            reply_markup=entry_keyboard("Открыть задачу", task=task.id),
         )
     return task
 
@@ -144,7 +149,10 @@ async def mark_read(session: AsyncSession, task: Task, reader_id: int) -> None:
     if task.to_user_id == reader_id:
         task.is_read = True
     if task.from_user_id == reader_id and task.status == TASK_STATUS_REVIEW:
-        task.review_is_read = True
+        await session.execute(update(Task).where(
+            Task.id == task.id, Task.from_user_id == reader_id, Task.status == TASK_STATUS_REVIEW,
+            Task.submitted_at == task.submitted_at,
+        ).values(review_is_read=True))
     await session.commit()
 
 

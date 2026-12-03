@@ -14,7 +14,7 @@ from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.auth import get_current_user, get_db
@@ -72,20 +72,23 @@ class ApplicationPatch(BaseModel):
 async def list_pending_applications(
     limit: int = Query(default=50, ge=1, le=100),
     offset: int = Query(default=0, ge=0, le=1_000_000),
+    after: int | None = Query(default=None, gt=0),
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
 ) -> dict:
     region_ids = await _reviewable_regions(session, user)
 
-    rows = (
-        await session.execute(
-            select(MembershipApplication)
-            .where(MembershipApplication.state == APPLICATION_STATE_PENDING, MembershipApplication.region_id.in_(region_ids))
-            .order_by(MembershipApplication.created_at)
-            .offset(offset)
-            .limit(limit)
-        )
-    ).scalars().all()
+    app = MembershipApplication
+    query = select(app).where(app.state == APPLICATION_STATE_PENDING, app.region_id.in_(region_ids))
+    if after is not None:
+        cursor = await session.scalar(select(app.created_at).where(app.id == after, app.region_id.in_(region_ids)))
+        if cursor is None:
+            raise HTTPException(409, "Очередь изменилась. Обновите список.")
+        query = query.where(or_(app.created_at > cursor, and_(app.created_at == cursor, app.id > after)))
+    else:
+        query = query.offset(offset)
+    page = (await session.scalars(query.order_by(app.created_at, app.id).limit(limit + 1))).all()
+    rows = page[:limit]
 
     region_ids = {a.region_id for a in rows}
     university_ids = {a.university_id for a in rows if a.university_id is not None}
@@ -103,6 +106,8 @@ async def list_pending_applications(
         }
 
     return {
+        "has_more": len(page) > limit,
+        "next_after": rows[-1].id if len(page) > limit else None,
         "items": [
             application_dict(a, regions.get(a.region_id), universities.get(a.university_id))
             for a in rows

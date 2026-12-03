@@ -4,9 +4,14 @@ _resolve_or_promote) — назначить роль тому, кто ещё н�
 саморегистрацию, нельзя. self-service правка своих же данных через
 /api/profile."""
 
-import pytest
-from sqlalchemy import select
+import asyncio
 
+import pytest
+from fastapi import HTTPException
+from sqlalchemy import select, update
+
+from api.routers.profile import _own_member
+from database.db import async_session
 from database.models import ROLE_LEADER, ROLE_PARTICIPANT, Member, Region, University, User
 from services.admin_actions import create_leader
 from tests.conftest import login
@@ -93,6 +98,68 @@ async def test_profile_self_edit_persists_to_same_member(client, session, world,
 
     await session.refresh(plain_member)
     assert plain_member.workplace == "Тестовая компания"
+
+
+async def test_profile_concurrent_edits_compare_only_written_fields(client, session, plain_member):
+    user = await _self_register(session, plain_member)
+    login(user)
+    current = (await client.get("/api/profile/me")).json()
+
+    def edit(field, value):
+        return client.patch("/api/profile/me", json={
+            field: value, "expected": {"id": current["id"], field: current[field]},
+        })
+
+    first, second = await asyncio.gather(edit("faculty", "Первый"), edit("faculty", "Второй"))
+    assert sorted([first.status_code, second.status_code]) == [200, 409]
+    saved = next(r.json()["faculty"] for r in (first, second) if r.status_code == 200)
+    assert saved not in next(r.text for r in (first, second) if r.status_code == 409)
+    replay = await edit("faculty", saved)
+    assert replay.status_code == 200
+    separate = await asyncio.gather(edit("workplace", " Библиотека "), edit("telegram_username", "example_user"))
+    assert [r.status_code for r in separate] == [200, 200]
+    refreshed = (await client.get("/api/profile/me")).json()
+    assert (refreshed["faculty"], refreshed["workplace"], refreshed["telegram_username"]) == (saved, "Библиотека", "@example_user")
+
+
+async def test_profile_guard_checks_related_fields_and_current_access(client, session, plain_member):
+    plain_member.course = 2
+    plain_member.education_level = "master"
+    plain_member.workplace = "Работа"
+    user = await _self_register(session, plain_member)
+    login(user)
+    url = "/api/profile/me"
+    expected = {"id": plain_member.id, "course": 2, "education_level": "bachelor", "graduated_university": False}
+    stale = await client.patch(url, json={"course": None, "graduated_university": True, "expected": expected})
+    assert stale.status_code == 409
+    assert (await client.get(url)).json()["course"] == 2
+    expected["education_level"] = "master"
+    ok = await client.patch(url, json={"course": None, "graduated_university": True, "expected": expected})
+    assert ok.status_code == 200 and ok.json()["education_level"] is None
+    wrong_region = {"id": plain_member.id, "region_id": -1, "university_id": None}
+    assert (await client.patch(url, json={"university_id": None, "expected": wrong_region})).status_code == 409
+
+    payload = {"faculty": "Первый", "expected": {"id": plain_member.id, "faculty": None}}
+    headers = {"Idempotency-Key": "synthetic-profile-retry-1"}
+    assert (await client.patch(url, json=payload, headers=headers)).status_code == 200
+    user.is_active = False
+    await session.commit()
+    denied = await client.patch(url, json=payload, headers=headers)
+    assert denied.status_code == 403 and "Первый" not in denied.text
+
+
+async def test_profile_relinked_while_authenticated_user_is_in_session(session, world, plain_member):
+    user = await _self_register(session, plain_member)
+    replacement = Member(region_id=world["moscow"].id, full_name="Другой Участник")
+    session.add(replacement)
+    await session.commit()
+    async with async_session() as other:
+        await other.execute(update(User).where(User.id == user.id).values(member_id=replacement.id))
+        await other.commit()
+    assert user.member_id == plain_member.id
+    with pytest.raises(HTTPException) as denied:
+        await _own_member(user, session, lock=True)
+    assert denied.value.status_code == 403
 
 
 async def test_own_profile_shows_saved_education_and_workplace(client, session, world, plain_member):

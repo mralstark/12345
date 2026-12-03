@@ -1,29 +1,17 @@
 """Monthly funding is an allocation ledger, independent of regional transactions."""
 import json
 from datetime import date
-from sqlalchemy import case, func, or_, select, text, update
-from sqlalchemy.exc import IntegrityError, OperationalError
+from sqlalchemy import case, func, or_, select, update
+from sqlalchemy.exc import IntegrityError
 from fastapi import HTTPException
 from database.models import (BureauMember, BureauRegion, CoordinatorRegion, FundingPlan, FundingPlanAudit, FundingEntry,
                              Region, User, ROLE_COORDINATOR, ROLE_FEDERAL, ROLE_SUPERUSER)
+from services.finance import reserve_financial_write
 from utils.access import AccessDenied, accessible_region_ids, actor_cell
 from utils.permissions import has_any_role
 from utils.tz import today as tz_today, iso_utc
 
 DEPARTMENT = 'Отдел регионального развития'
-
-
-async def serialize_write(session):
-    # SQLite ignores FOR UPDATE. Acquire its writer reservation BEFORE the
-    # authorization/aggregate reads, so two issuances cannot share an old balance.
-    # PostgreSQL instead locks the specific plan below, allowing other regions
-    # to work concurrently. Callers use a fresh session for each financial write.
-    if session.get_bind().dialect.name == 'sqlite':
-        try:
-            await session.execute(text('BEGIN IMMEDIATE'))
-        except OperationalError:
-            await session.rollback()
-            raise HTTPException(409, 'Реестр занят. Повторите запрос через несколько секунд') from None
 
 
 async def managed_regions(session, user, readable):
@@ -104,15 +92,20 @@ async def overview(session, user, month, region_id=None):
 
 
 async def set_plan(session, user, month, region_id, amount, note, revision):
-    await serialize_write(session)
-    await authorize(session,user,region_id,editing=True)
-    plan=(await session.execute(select(FundingPlan).where(FundingPlan.month==month,
-        FundingPlan.region_id==region_id if region_id is not None else FundingPlan.region_id.is_(None)).with_for_update())).scalar_one_or_none()
-    if (plan is None and revision != 0) or (plan is not None and revision != plan.revision):
-        raise HTTPException(409,'План уже изменился. Обновите экран')
-    before={'amount':plan.amount,'note':plan.note or ''} if plan else None
-    if before == {'amount':amount,'note':note}:
+    await reserve_financial_write(session)
+    await authorize(session, user, region_id, editing=True)
+    target = select(FundingPlan).where(
+        FundingPlan.month == month, FundingPlan.region_id == region_id
+    ).with_for_update()
+    plan = await session.scalar(target)
+    after = {'amount': amount, 'note': note}
+    before = {'amount': plan.amount, 'note': plan.note or ''} if plan is not None else None
+    if plan is not None and before == after and (
+        revision == plan.revision or (plan.revision == revision + 1 and plan.updated_by_id == user.id)
+    ):
         return plan_dict(plan)
+    if revision != (plan.revision if plan is not None else 0):
+        raise HTTPException(409, 'План уже изменился. Обновите экран')
     try:
         if plan is None:
             plan=FundingPlan(month=month,region_id=region_id,amount=amount,note=note or None,revision=1,updated_by_id=user.id)
@@ -123,12 +116,22 @@ async def set_plan(session, user, month, region_id, amount, note, revision):
             if changed.rowcount != 1:
                 await session.rollback();raise HTTPException(409,'План уже изменился. Обновите экран')
             await session.refresh(plan)
-        session.add(FundingPlanAudit(plan_id=plan.id,revision=plan.revision,actor_id=user.id,
-                    payload=json.dumps({'before':before,'after':{'amount':amount,'note':note}},ensure_ascii=False)))
-        await session.commit();await session.refresh(plan)
+        session.add(FundingPlanAudit(plan_id=plan.id, revision=plan.revision, actor_id=user.id,
+                    payload=json.dumps({'before': before, 'after': after}, ensure_ascii=False)))
+        result = plan_dict(plan)
+        await session.commit()
     except IntegrityError:
-        await session.rollback();raise HTTPException(409,'План уже создан другим пользователем. Обновите экран') from None
-    return plan_dict(plan)
+        await session.rollback()
+        # PostgreSQL cannot lock a plan that doesn't exist yet. A concurrent
+        # creation can win the unique month/region constraint after our read.
+        if before is None:
+            await authorize(session, user, region_id, editing=True)
+            winner = await session.scalar(target)
+            if (winner is not None and winner.revision == 1 and winner.updated_by_id == user.id
+                    and winner.amount == amount and (winner.note or '') == note):
+                return plan_dict(winner)
+        raise HTTPException(409, 'План уже изменился. Обновите экран') from None
+    return result
 
 
 async def duplicate(session, user, request_id, values):
@@ -140,7 +143,7 @@ async def duplicate(session, user, request_id, values):
 
 
 async def issue(session,user,plan_id,amount,issued_on,comment,request_id,allow_over_plan=False):
-    await serialize_write(session)
+    await reserve_financial_write(session)
     plan=await load_plan(session,user,plan_id,editing=True,lock=True)
     if issued_on.replace(day=1)!=plan.month:
         raise HTTPException(422,'Дата выдачи должна относиться к месяцу плана')
@@ -165,7 +168,7 @@ async def issue(session,user,plan_id,amount,issued_on,comment,request_id,allow_o
 
 
 async def cancel(session,user,entry_id,reason,request_id):
-    await serialize_write(session)
+    await reserve_financial_write(session)
     original=await session.get(FundingEntry,entry_id)
     if original is None:raise HTTPException(404,'Выдача не найдена')
     await load_plan(session,user,original.plan_id,editing=True,lock=True)

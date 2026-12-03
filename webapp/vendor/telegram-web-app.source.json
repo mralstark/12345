@@ -1,0 +1,7 @@
+{
+  "source": "https://telegram.org/js/telegram-web-app.js",
+  "retrieved": "2026-11-23",
+  "sha256": "baa788a6f686f4238db1b82ce8e76470930af7411b18b521ebb95a2c1480a267",
+  "bytes": 127770,
+  "purpose": "Official Telegram bridge served from the application origin to avoid per-user external network dependencies. Unmodified upstream distribution."
+}

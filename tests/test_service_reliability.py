@@ -72,7 +72,6 @@ async def test_export_contains_both_counts_and_downloads_without_tma(client, wor
     monkeypatch.setattr("services.report_downloads.STORAGE_DIR", tmp_path)
     monkeypatch.setattr("utils.private_files.STORAGE_DIR", tmp_path)
     monkeypatch.setattr("api.routers.documents.STORAGE_DIR", tmp_path)
-    monkeypatch.setattr("api.routers.reports.STORAGE_DIR", tmp_path)
     item = await event(client, world, total_attendees=60)
     member = (await client.post("/api/members", json={"region_id": world["moscow"].id, "full_name": "Участник встречи"})).json()
     await client.put(f"/api/events/{item['id']}/attendance", json={"member_ids": [member["id"]]})
@@ -99,7 +98,6 @@ async def test_export_tickets_tampering_expiry_and_revocation(client, world, tmp
     monkeypatch.setattr("services.report_downloads.STORAGE_DIR", tmp_path)
     monkeypatch.setattr("utils.private_files.STORAGE_DIR", tmp_path)
     monkeypatch.setattr("api.routers.documents.STORAGE_DIR", tmp_path)
-    monkeypatch.setattr("api.routers.reports.STORAGE_DIR", tmp_path)
     login(world["leader_moscow"])
     base = f"/api/reports/region/file?region_id={world['moscow'].id}"
     response = await client.post(base)
@@ -151,12 +149,18 @@ async def test_browser_approval_one_time_and_cookie_bound(client, world, session
     secret, grant, code = await create_session()
     assert await pending_code(grant) == code
     assert (await client.get("/api/me")).status_code == 401
+    assert "pending" not in (await client.get("/api/auth/browser/status")).json()
     client.cookies.set(COOKIE_NAME, secret)
-    assert not (await client.get("/api/auth/browser/status")).json()["authenticated"]
+    waiting = (await client.get("/api/auth/browser/status")).json()
+    assert not waiting["authenticated"]
+    assert waiting["pending"]["code"] == code
+    assert 0 < waiting["pending"]["expires_in"] <= 300
+    assert set(waiting["pending"]) == {"code", "expires_in"}
     assert await approve(grant, world["leader_moscow"])
     assert not await approve(grant, world["leader_tula"])
     assert await pending_code(grant) is None
-    assert (await client.get("/api/auth/browser/status")).json()["authenticated"]
+    confirmed = (await client.get("/api/auth/browser/status")).json()
+    assert confirmed["authenticated"] and "pending" not in confirmed
     assert (await client.get("/api/me")).json()["id"] == world["leader_moscow"].id
     # Invalid signed credentials must not silently fall back to a cookie.
     assert (await client.get("/api/me", headers={"Authorization": "tma invalid"})).status_code == 401
@@ -177,6 +181,11 @@ async def test_browser_start_cookie_options_and_origin(client, world, monkeypatc
     assert "SameSite=strict" in response.headers["set-cookie"]
     assert response.json()["url"].startswith("https://t.me/test_bot?start=web_")
     assert len(response.json()["code"]) == 6
+    old_grant = response.json()["url"].split("web_", 1)[1]
+    second = await client.post("/api/auth/browser/start", headers={"Origin": "http://test"})
+    assert second.status_code == 200 and second.json()["url"] != response.json()["url"]
+    assert await pending_code(old_grant) is None
+    assert (await client.get("/api/auth/browser/status")).json()["pending"]["code"] == second.json()["code"]
 
 
 async def test_expired_and_inactive_browser_sessions_are_denied(client, world, session):
@@ -186,6 +195,7 @@ async def test_expired_and_inactive_browser_sessions_are_denied(client, world, s
     assert not await approve(grant, world["leader_moscow"])
     client.cookies.set(COOKIE_NAME, secret)
     assert (await client.get("/api/me")).status_code == 401
+    assert "pending" not in (await client.get("/api/auth/browser/status")).json()
     secret, grant, _ = await create_session()
     assert await approve(grant, world["leader_moscow"])
     client.cookies.set(COOKIE_NAME, secret)
@@ -266,7 +276,6 @@ async def test_finance_download_is_scoped_and_supports_head(client, world, tmp_p
     monkeypatch.setattr("services.report_downloads.STORAGE_DIR", tmp_path)
     monkeypatch.setattr("utils.private_files.STORAGE_DIR", tmp_path)
     monkeypatch.setattr("api.routers.documents.STORAGE_DIR", tmp_path)
-    monkeypatch.setattr("api.routers.reports.STORAGE_DIR", tmp_path)
     login(world["leader_moscow"])
     response = await client.post("/api/downloads/prepare", json={"kind": "finance", "region_id": world["moscow"].id})
     assert response.status_code == 200, response.text
@@ -286,7 +295,6 @@ async def test_document_download_revoked_when_document_is_deleted(client, world,
     monkeypatch.setattr("services.report_downloads.STORAGE_DIR", tmp_path)
     monkeypatch.setattr("utils.private_files.STORAGE_DIR", tmp_path)
     monkeypatch.setattr("api.routers.documents.STORAGE_DIR", tmp_path)
-    monkeypatch.setattr("api.routers.reports.STORAGE_DIR", tmp_path)
     login(world["leader_moscow"])
     upload = await client.post("/api/documents", data={"region_id": world["moscow"].id, "title": "Памятка"},
                                files={"file": ("Памятка.txt", "Проверка документа".encode(), "text/plain")})

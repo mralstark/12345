@@ -14,11 +14,11 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from config import BOT_TOKEN, MAX_UPLOAD_BYTES, MEDIA_SIGNING_KEY, STORAGE_DIR
-from utils.private_files import write_private_file
+from utils.private_files import read_private_file, write_private_file
 from database.models import (
     NEWS_REACTIONS,
     ROLE_CELL_LEADER,
@@ -155,7 +155,7 @@ async def publication_identity(session: AsyncSession, user: User, official: bool
 
 async def create_news(
     session: AsyncSession, author: User, text: str, official: bool = False, region_id: int | None = None,
-    *, commit: bool = True,
+    *, commit: bool = True, title: str = "", descriptions: list[str] | None = None,
 ) -> NewsPost:
     text = text.strip()
     if not text:
@@ -170,7 +170,8 @@ async def create_news(
     byline, byline_kind = await publication_identity(session, author, official, region_id)
     # Мат до ленты не доходит вовсе, спорное выходит с уведомлением
     # руководству — решение о нём принимает вызывающий (api/routers/news.py).
-    flagged = await check_text(session, text)
+    title = title.strip()
+    flagged = await check_text(session, "\n".join(filter(None, [title, text, *(descriptions or [])])))
 
     # Повтор того же текста от того же человека за считаные секунды — это не
     # вторая новость, а второе нажатие. Однажды так вышло двенадцать
@@ -195,7 +196,7 @@ async def create_news(
             ).order_by(NewsPost.created_at.desc())
         )
     ).scalars().all()
-    recent = next((post for post in recent_candidates if post.text == text), None)
+    recent = next((post for post in recent_candidates if post.text == text and (post.article_title or "") == title), None)
     if recent is not None:
         recent.flagged_words = []
         recent.duplicate = True
@@ -204,6 +205,7 @@ async def create_news(
     post = NewsPost(
         author_user_id=author.id,
         text=text,
+        article_title=title or None,
         byline=byline,
         byline_kind=byline_kind,
         region_id=region_id,
@@ -264,7 +266,7 @@ async def news_audience_telegram_ids(session: AsyncSession, post: NewsPost) -> l
     return list((await session.execute(query)).scalars().all())
 
 
-async def news_feed(session: AsyncSession, user: User, limit: int = 50) -> list[NewsPost]:
+async def news_feed(session: AsyncSession, user: User, limit: int = 50, before: tuple | None = None) -> list[NewsPost]:
     """Общая лента: видят все и всё. Разделения по отделениям нет."""
     query = (
         select(NewsPost)
@@ -272,6 +274,14 @@ async def news_feed(session: AsyncSession, user: User, limit: int = 50) -> list[
         .order_by(NewsPost.created_at.desc(), NewsPost.id.desc())
         .limit(limit)
     )
+    if before:
+        created_at, post_id = before
+        # SQLite server defaults omit fractional zeroes. A client timestamp
+        # rebound as DateTime can compare after the same persisted second.
+        anchor = NewsPost.__table__.alias("feed_boundary")
+        timestamp = func.coalesce(select(anchor.c.created_at).where(anchor.c.id == post_id,
+                                  anchor.c.publication_state == "published").scalar_subquery(), created_at)
+        query = query.where(or_(NewsPost.created_at < timestamp, and_(NewsPost.created_at == timestamp, NewsPost.id < post_id)))
     return list((await session.execute(query)).scalars().all())
 
 
@@ -433,10 +443,7 @@ async def _read_upload_limited(upload, *, too_large_message: str, empty_ok: bool
     return payload
 
 
-async def attach_photos(session: AsyncSession, post: NewsPost, files: list, *, commit: bool = True) -> int:
-    """Сохраняет файлы на диск и привязывает их к новости. Возвращает число
-    добавленных. Порядок в галерее — порядок, в котором их прислали."""
-    added = 0
+async def _prepared_photos(files, descriptions):
     incoming = [f for f in (files or []) if f is not None]
     if len(incoming) > PHOTO_LIMIT:
         raise ValueError(f"К одной новости можно приложить не больше {PHOTO_LIMIT} фотографий")
@@ -462,6 +469,31 @@ async def attach_photos(session: AsyncSession, post: NewsPost, files: list, *, c
         # им пользовался. Ядро на сервере одно, подхватить некому. Теперь
         # цикл событий свободен и обслуживает остальных, пока идёт сжатие.
         payload, content_type = await prepare_image(payload, PHOTO_MAX_SIDE)
+        yield index, upload, payload, content_type, descriptions[index] if descriptions else None
+
+
+async def matching_album_size(session: AsyncSession, post: NewsPost, files, descriptions) -> int | None:
+    """Compare the published representation, including its order and accessible descriptions."""
+    photos = (await session.scalars(select(NewsPhoto).where(NewsPhoto.post_id == post.id)
+                                    .order_by(NewsPhoto.sort_order, NewsPhoto.id))).all()
+    matched = 0
+    async for _, _, payload, content_type, description in _prepared_photos(files, descriptions):
+        if matched >= len(photos):
+            return None
+        photo = photos[matched]
+        if (photo.description or "") != (description or "") or len(payload) != photo.size_bytes or content_type != photo.content_type:
+            return None
+        stored = await asyncio.to_thread(read_private_file, STORAGE_DIR / photo.stored_path)
+        if stored != payload:
+            return None
+        matched += 1
+    return matched if matched == len(photos) else None
+
+
+async def attach_photos(session: AsyncSession, post: NewsPost, files: list, *, commit: bool = True, descriptions: list[str] | None = None) -> int:
+    """Сохраняет файлы на диск и привязывает их к новости в порядке выбора."""
+    added = 0
+    async for index, upload, payload, content_type, description in _prepared_photos(files, descriptions):
         ensure_storage_capacity(len(payload))
         suffix = suffix_for(content_type)
 
@@ -477,6 +509,7 @@ async def attach_photos(session: AsyncSession, post: NewsPost, files: list, *, c
                 post_id=post.id,
                 stored_path=relative.as_posix(),
                 original_name=(upload.filename or stored_name)[:255],
+                description=description,
                 content_type=content_type,
                 size_bytes=len(payload),
                 sort_order=index,
@@ -643,30 +676,25 @@ async def toggle_reaction(session: AsyncSession, user: User, post_id: int, emoji
     await session.commit()
 
 
-async def reactions_for(session: AsyncSession, post_id: int, user: User) -> list[dict]:
-    """Сводка по реакциям поста в порядке NEWS_REACTIONS, без нулевых."""
-    counts = dict(
-        (
-            await session.execute(
-                select(NewsReaction.emoji, func.count(NewsReaction.id))
-                .where(NewsReaction.post_id == post_id)
-                .group_by(NewsReaction.emoji)
-            )
-        ).all()
+async def reactions_for_posts(session: AsyncSession, post_ids: list[int], user: User) -> dict[int, list[dict]]:
+    if not post_ids:
+        return {}
+    rows = await session.execute(
+        select(NewsReaction.post_id, NewsReaction.emoji, func.count(NewsReaction.id),
+               func.max(case((NewsReaction.user_id == user.id, 1), else_=0)))
+        .where(NewsReaction.post_id.in_(post_ids), NewsReaction.emoji.in_(NEWS_REACTIONS))
+        .group_by(NewsReaction.post_id, NewsReaction.emoji)
     )
-    mine = (
-        await session.execute(
-            select(NewsReaction.emoji).where(
-                NewsReaction.post_id == post_id,
-                NewsReaction.user_id == user.id,
-            )
-        )
-    ).scalar_one_or_none()
-    return [
-        {"emoji": emoji, "count": counts[emoji], "mine": emoji == mine}
-        for emoji in NEWS_REACTIONS
-        if counts.get(emoji)
-    ]
+    grouped = {}
+    for post_id, emoji, count, mine in rows:
+        grouped.setdefault(post_id, {})[emoji] = {"emoji": emoji, "count": count, "mine": bool(mine)}
+    return {post_id: [reactions[emoji] for emoji in NEWS_REACTIONS if emoji in reactions]
+            for post_id, reactions in grouped.items()}
+
+
+async def reactions_for(session: AsyncSession, post_id: int, user: User) -> list[dict]:
+    grouped = await reactions_for_posts(session, [post_id], user)
+    return grouped.get(post_id, [])
 
 
 async def mark_viewed(session: AsyncSession, user: User, post_ids: list[int]) -> None:

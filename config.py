@@ -35,6 +35,8 @@ APP_ENV = os.getenv("APP_ENV", "development").strip().lower()
 IS_PRODUCTION = APP_ENV == "production"
 # Reversible retirement; historical rows and earned rewards remain intact.
 ACADEMY_LEGACY_READ_ONLY = os.getenv("ACADEMY_LEGACY_READ_ONLY", "1").strip() != "0"
+# Temporary, reversible pause of invitation management; existing invitations stay valid.
+BALL_MANAGEMENT_ENABLED = os.getenv("BALL_MANAGEMENT_ENABLED", "0").strip().lower() in {"1", "true", "yes", "on"}
 
 # Прокси для доступа к api.telegram.org, если он заблокирован напрямую.
 # Задаётся явно в .env, чтобы не зависеть от системных HTTP_PROXY/HTTPS_PROXY.

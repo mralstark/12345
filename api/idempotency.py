@@ -33,6 +33,12 @@ class IdempotencyStore:
         self._lock = asyncio.Lock()
 
     async def execute(self, request: Request, call_next) -> Response:
+        # These writes recheck access and current data under a database lock.
+        # Replaying a cached response could disclose data after access is revoked.
+        if request.url.path.startswith("/api/ball/") or (
+            request.url.path == "/api/profile/me" and request.method.upper() == "PATCH"
+        ):
+            return await call_next(request)
         if request.method.upper() not in {"POST", "PUT", "PATCH", "DELETE"}:
             return await call_next(request)
         raw_key = request.headers.get("Idempotency-Key", "")
@@ -40,6 +46,16 @@ class IdempotencyStore:
             return await call_next(request)
         if not _KEY_RE.fullmatch(raw_key):
             return JSONResponse(status_code=400, content={"detail": "Некорректный ключ идемпотентности"})
+        path = request.url.path
+        if path == "/api/news" and request.method.upper() == "POST":
+            # The publisher compares the submitted gallery with the saved one.
+            # Replaying a 200 for a reused key could confirm different photos.
+            return await call_next(request)
+        if (path == "/api/finance/transactions" or path.startswith("/api/finance/transactions/")
+                or path.startswith("/api/funding/")):
+            # Financial writes check current permissions and their durable
+            # receipt or revision. Exports must use the current authorized scope.
+            return await call_next(request)
 
         # Browser sessions must never share another user's cached mutation.
         actor = hashlib.sha256((request.headers.get("Authorization", "") + "\0" +

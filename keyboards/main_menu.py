@@ -4,6 +4,7 @@ from config import WEBAPP_URL
 from database.models import ROLE_FEDERAL, ROLE_LEADER, ROLE_SUPERUSER, SUPERVISOR_ROLES, User
 from utils.permissions import has_any_role, has_role
 from utils.users import IMPERSONATOR_ROLES
+from utils.webapp_entry import entry_url
 
 # Приветствие для незнакомого /start (план «Снизу вверх», §1) — два разных
 # пути, не один: настоящий отбор идёт на сайте (вне этого проекта), а
@@ -22,9 +23,7 @@ WELCOME_TEXT = (
 def register_welcome_keyboard(region_id: int | None = None) -> InlineKeyboardMarkup:
     rows = [[InlineKeyboardButton(text="🌐 Подать заявку на сайте", url="https://academists.ru/form")]]
     if WEBAPP_URL:
-        register_url = WEBAPP_URL + "?view=register"
-        if region_id is not None:
-            register_url += "&region_id=" + str(region_id)
+        register_url = entry_url(WEBAPP_URL, view='register', region_id=region_id)
         rows.append(
             [InlineKeyboardButton(text="📝 Создать личный кабинет", web_app=WebAppInfo(url=register_url))]
         )
@@ -61,7 +60,7 @@ def main_menu_keyboard(user: User, pending_applications: int = 0) -> InlineKeybo
         # незачем: приложение и так видит ширину окна и раздвигает вёрстку
         # само (webapp/app.js, styles.css .layout-desktop). Открывается всегда
         # во весь экран.
-        rows.append([InlineKeyboardButton(text="📂 Открыть кабинет", web_app=WebAppInfo(url=WEBAPP_URL))])
+        rows.append([InlineKeyboardButton(text="📂 Открыть кабинет", web_app=WebAppInfo(url=entry_url(WEBAPP_URL)))])
 
     # Подтверждения личных кабинетов (handlers/apply.py) — временно у
     # федерального координатора, не у руководителя региона (план «Убираем

@@ -31,18 +31,37 @@ def same_origin(request: Request) -> None:
         raise HTTPException(403, "Запрос должен быть отправлен из кабинета")
 
 
-async def create_session() -> tuple[str, str, str]:
+async def create_session(previous_secret: str = "") -> tuple[str, str, str]:
     secret, grant = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
     code = f"{secrets.randbelow(1_000_000):06d}"
     now = int(time.time())
     async with async_session() as session:
         await session.execute(delete(BrowserSession).where(BrowserSession.expires_at <= now))
+        if len(previous_secret) == 43:
+            await session.execute(delete(BrowserSession).where(
+                BrowserSession.secret_hash == digest(previous_secret),
+                BrowserSession.user_id.is_(None), BrowserSession.grant_hash.is_not(None),
+            ))
         session.add(BrowserSession(
             secret_hash=digest(secret), grant_hash=digest(grant), code=code,
             expires_at=now + APPROVAL_TTL,
         ))
         await session.commit()
     return secret, grant, code
+
+
+async def browser_pending_approval(request: Request) -> dict | None:
+    """Resume a pending confirmation only in the browser that started it."""
+    secret = request.cookies.get(COOKIE_NAME, "")
+    if len(secret) != 43:
+        return None
+    now = int(time.time())
+    async with async_session() as session:
+        row = (await session.execute(select(BrowserSession.code, BrowserSession.expires_at).where(
+            BrowserSession.secret_hash == digest(secret), BrowserSession.grant_hash.is_not(None),
+            BrowserSession.user_id.is_(None), BrowserSession.expires_at > now,
+        ))).one_or_none()
+    return {"code": row.code, "expires_in": row.expires_at - now} if row else None
 
 
 async def pending_code(grant: str) -> str | None:

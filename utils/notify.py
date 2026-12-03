@@ -27,6 +27,7 @@ from aiogram.types import (
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from config import BOT_PROXY_URL, BOT_TOKEN, WEBAPP_URL
+from utils.webapp_entry import entry_url
 from database.models import ROLE_LABELS, User
 from utils.parser import first_and_patronymic
 from utils.telegram_transport import create_bot_session
@@ -166,7 +167,7 @@ async def send_cabinet_welcome(user: User, bot: Bot | None = None) -> None:
     if not WEBAPP_URL:
         return
     keyboard = InlineKeyboardMarkup(
-        inline_keyboard=[[InlineKeyboardButton(text="🏛 Открыть кабинет", web_app=WebAppInfo(url=WEBAPP_URL))]]
+        inline_keyboard=[[InlineKeyboardButton(text="🏛 Открыть кабинет", web_app=WebAppInfo(url=entry_url(WEBAPP_URL)))]]
     )
     await notify_telegram(user.telegram_id, "🏛 Ваш личный кабинет:", bot=bot, reply_markup=keyboard)
 

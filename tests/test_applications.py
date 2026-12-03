@@ -23,6 +23,26 @@ from services.applications import approve_application, reject_application
 from tests.conftest import login
 
 
+async def test_queue_cursor_survives_review_and_tied_timestamps(client, session, world):
+    from datetime import datetime
+
+    login(world["leader_moscow"])
+    created = datetime(2026,1,1,10,0)
+    apps = [MembershipApplication(region_id=world["moscow"].id, full_name=f"Участник {i}",
+            telegram_id=700000+i, created_at=created) for i in range(101)]
+    session.add_all(apps)
+    await session.commit()
+    url = "/api/applications/pending"
+    first = (await client.get(url)).json()
+    assert len(first["items"]) == 50 and first["has_more"]
+    apps[0].state = APPLICATION_STATE_REJECTED
+    await session.commit()
+    second = (await client.get(url,params={"after":first["next_after"]})).json()
+    last = (await client.get(url,params={"after":second["next_after"]})).json()
+    assert [a["id"] for page in [first,second,last] for a in page["items"]] == [a.id for a in apps]
+    assert len(last["items"]) == 1 and not last["has_more"]
+
+
 @pytest.fixture
 async def application(session, world):
     app = MembershipApplication(

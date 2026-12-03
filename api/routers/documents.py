@@ -66,6 +66,18 @@ def _safe_original_name(name: str) -> str:
     return cleaned[:255] or "file"
 
 
+def _regional_file(region_id: int, stored_path: str) -> Path | None:
+    root = STORAGE_DIR.resolve()
+    relative = Path(stored_path)
+    if relative.is_absolute() or len(relative.parts) != 2 or relative.parts[0] != str(region_id):
+        return None
+    expected_dir = root / str(region_id)
+    path = root / relative
+    if path.is_symlink() or path.resolve().parent != expected_dir:
+        return None
+    return path
+
+
 async def _read_limited(upload: UploadFile) -> bytes:
     chunks: list[bytes] = []
     size = 0
@@ -145,19 +157,19 @@ async def list_documents(
     await require_regional_documents(session, user, region_id)
 
     stmt = (
-        select(Document, User.full_name, Event.title)
+        select(Document, User.full_name, Event.id, Event.title)
         .join(User, User.id == Document.author_id, isouter=True)
-        .join(Event, Event.id == Document.event_id, isouter=True)
+        .join(Event, (Event.id == Document.event_id) & (Event.region_id == Document.region_id), isouter=True)
         .where(Document.region_id == region_id)
     )
     if event_id is not None:
-        stmt = stmt.where(Document.event_id == event_id)
+        stmt = stmt.where(Event.id == event_id)
 
     result = await session.execute(stmt.order_by(Document.created_at.desc()).limit(1_000))
     return {
         "items": [
-            document_dict(document, author_name=author, event_title=event_title)
-            for document, author, event_title in result.all()
+            document_dict(document, author_name=author, event_title=event_title) | {"event_id": linked_event_id}
+            for document, author, linked_event_id, event_title in result.all()
         ]
     }
 
@@ -193,7 +205,9 @@ async def upload_document(
     stored_name = f"{uuid.uuid4().hex}{suffix}"
     relative_path = Path(str(region_id)) / stored_name
 
-    target = STORAGE_DIR / relative_path
+    target = _regional_file(region_id, relative_path.as_posix())
+    if target is None:
+        raise HTTPException(503, "Хранилище документов региона недоступно")
     target.parent.mkdir(parents=True, exist_ok=True)
     await asyncio.to_thread(write_private_file, target, payload)
 
@@ -220,8 +234,8 @@ async def authorized_document(document_id: int, user: User, session: AsyncSessio
         raise HTTPException(404, "Документ не найден")
     await require_regional_documents(session, user, document.region_id)
 
-    path = (STORAGE_DIR / document.stored_path).resolve()
-    if not path.is_file() or STORAGE_DIR.resolve() not in path.parents:
+    path = _regional_file(document.region_id, document.stored_path)
+    if path is None or not path.is_file():
         raise HTTPException(404, "Файл отсутствует на диске")
     return document, path
 
@@ -252,10 +266,9 @@ async def delete_document(
     await require_edit(session, user, document.region_id)
     await require_regional_documents(session, user, document.region_id)
 
-    path = (STORAGE_DIR / document.stored_path).resolve()
-    if path.is_file() and STORAGE_DIR.resolve() in path.parents:
-        path.unlink(missing_ok=True)
-
+    path = _regional_file(document.region_id, document.stored_path)
     await session.delete(document)
     await session.commit()
+    if path is not None and path.is_file():
+        path.unlink(missing_ok=True)
     return {"ok": True}

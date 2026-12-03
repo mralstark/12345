@@ -36,6 +36,7 @@ from database.models import (
 from utils.access import actor_cell, require_edit, require_same_cell, require_view
 from utils.notify import escape_telegram_html, notify_telegram
 from utils.parser import format_date_ru
+from utils.webapp_entry import entry_keyboard
 
 router = APIRouter(prefix="/events/{event_id}/tasks", tags=["event_tasks"])
 
@@ -113,7 +114,7 @@ async def _set_assignee(
 
 
 async def _send_task_assignment_notifications(
-    event_title: str, task_title: str, due_date: date_, member_ids: set[int]
+    event_title: str, task_title: str, due_date: date_, member_ids: set[int], task_id: int | None = None
 ) -> None:
     """Фоновая задача (см. вызовы через BackgroundTasks ниже) — не задерживает
     ответ руководителю и может себе позволить более терпеливые ретраи: разовый
@@ -135,7 +136,8 @@ async def _send_task_assignment_notifications(
             )
         ).scalars().all()
     for telegram_id in telegram_ids:
-        await notify_telegram(telegram_id, text, retries=4, retry_delay=5)
+        await notify_telegram(telegram_id, text, retries=4, retry_delay=5,
+                              reply_markup=entry_keyboard("Открыть задачу", task=f"event-{task_id}") if task_id else None)
 
 
 def _schedule_assignment_notifications(
@@ -145,11 +147,11 @@ def _schedule_assignment_notifications(
         return
     member_ids = {member_id}
     background_tasks.add_task(
-        _send_task_assignment_notifications, event.title, task.title, task.due_date, member_ids
+        _send_task_assignment_notifications, event.title, task.title, task.due_date, member_ids, task.id
     )
 
 
-async def _send_task_completion_notifications(event_title: str, task_title: str, member_ids: set[int]) -> None:
+async def _send_task_completion_notifications(event_title: str, task_title: str, member_ids: set[int], task_id: int | None = None) -> None:
     """Исполнителю — когда руководитель отмечает его задачу выполненной
     (он сам эту отметку не ставит, у него нет статус-селектора, см.
     webapp/app.js::eventTasksModal)."""
@@ -167,7 +169,8 @@ async def _send_task_completion_notifications(event_title: str, task_title: str,
             )
         ).scalars().all()
     for telegram_id in telegram_ids:
-        await notify_telegram(telegram_id, text, retries=4, retry_delay=5)
+        await notify_telegram(telegram_id, text, retries=4, retry_delay=5,
+                              reply_markup=entry_keyboard("Открыть задачу", task=f"event-{task_id}") if task_id else None)
 
 
 def _schedule_completion_notifications(
@@ -175,7 +178,7 @@ def _schedule_completion_notifications(
 ) -> None:
     if not member_ids:
         return
-    background_tasks.add_task(_send_task_completion_notifications, event.title, task.title, set(member_ids))
+    background_tasks.add_task(_send_task_completion_notifications, event.title, task.title, set(member_ids), task.id)
 
 
 @router.get("")
