@@ -7,6 +7,7 @@ from datetime import date, datetime, time, timedelta, timezone
 
 from sqlalchemy import and_, delete, func, or_, select
 
+import config
 from database.messaging_models import (
     MessagingAttachment as Attachment,
     MessagingConversation as Conversation,
@@ -33,6 +34,7 @@ from services.messaging.access import (
 )
 
 REACTIONS = {"👍", "❤️", "🔥", "👏", "🎉", "👀", "✅", "🙏", "❤", "👎", "😂"}
+SEARCH_HIGHLIGHT_LIMIT = 64
 
 
 def page_size(limit):
@@ -233,7 +235,7 @@ async def send(
     ):
         raise MessagingError(422, "У сообщения должен быть стабильный идентификатор")
     if (
-        len(body) > int(os.getenv("MESSENGER_TEXT_LIMIT", "10000"))
+        len(body) > config.MESSENGER_TEXT_LIMIT
         or len(keys) > 5
         or len(keys) != len(set(keys))
         or len(mentions) > 32
@@ -388,7 +390,7 @@ async def change_message(
             body = (text or "").strip()
             if (
                 not body
-                or len(body) > int(os.getenv("MESSENGER_TEXT_LIMIT", "10000"))
+                or len(body) > config.MESSENGER_TEXT_LIMIT
                 or c.kind == "announcements"
             ):
                 raise MessagingError(422, "Проверьте текст сообщения")
@@ -579,6 +581,28 @@ async def first_message_of_day(session, actor, conversation_id, start, end):
     )
 
 
+def search_highlights(text, needle):
+    """Return original Unicode character ranges for a literal, casefolded search."""
+    if not needle:
+        return []
+    folded = text.casefold()
+    # A character such as ß can occupy two positions in the folded text.
+    positions = None
+    if len(folded) != len(text):
+        positions = [index for index, char in enumerate(text) for _ in char.casefold()]
+    ranges = []
+    start = folded.find(needle)
+    while start >= 0 and len(ranges) < SEARCH_HIGHLIGHT_LIMIT:
+        end = start + len(needle)
+        left, right = (positions[start], positions[end - 1] + 1) if positions else (start, end)
+        if ranges and left <= ranges[-1][1]:
+            ranges[-1][1] = right
+        else:
+            ranges.append([left, right])
+        start = folded.find(needle, end)
+    return ranges
+
+
 async def search(
     session,
     actor,
@@ -629,8 +653,14 @@ async def search(
     )
     matches = page.all()
     floors = {row.conversation_id: floor for row, floor in matches}
+    items = await render(session, actor, [row for row, _ in matches], floors)
+    if needle:
+        for item in items:
+            item["match_ranges"] = search_highlights(item["text"], needle)
+        # A concurrent edit can remove the match between scanning and rendering.
+        items = [item for item in items if item["match_ranges"]]
     return {
-        "items": await render(session, actor, [row for row, _ in matches], floors),
+        "items": items,
         "next_before": found[size - 1] if len(found) > size else None,
     }
 

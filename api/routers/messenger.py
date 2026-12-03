@@ -5,9 +5,10 @@ from datetime import date, datetime
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy.ext.asyncio import AsyncSession
 
+import config
 from api.auth import get_current_user, get_db
 from api.messenger_access import messenger_actor
 from api.messenger_route import MessengerRoute
@@ -27,6 +28,7 @@ Db = Annotated[AsyncSession, Depends(get_db)]
 Positive = Annotated[int, Field(gt=0)]
 Cursor = Annotated[int, Field(ge=0)]
 PageLimit = Annotated[int, Query(ge=1, le=100)]
+MessageText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=config.MESSENGER_TEXT_LIMIT)]
 limits = SlidingWindowLimiter(max_keys=10000)
 
 
@@ -54,7 +56,7 @@ class CreateRoom(Input):
 
 class SendMessage(Input):
     client_message_id: str = Field(min_length=8, max_length=80, pattern=r"^[a-zA-Z0-9._:-]+$")
-    text: str = Field("", max_length=10000)
+    text: MessageText = ""
     reply_to_id: Positive | None = None
     attachment_ids: list[Annotated[str, Field(max_length=64)]] = Field(
         default_factory=list, max_length=5
@@ -64,7 +66,7 @@ class SendMessage(Input):
 
 
 class EditMessage(Input):
-    text: str = Field(max_length=10000)
+    text: MessageText
     version: Positive
 
 

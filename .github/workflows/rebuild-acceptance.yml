@@ -11,6 +11,12 @@ on:
       - 'scripts/**'
       - 'utils/**'
       - 'deploy/**'
+      - 'config.py'
+      - 'requirements*.lock'
+      - 'docs/rebuild/components.*'
+      - 'tests/test_initial_deploy.py'
+      - 'tests/test_messenger*.py'
+      - 'tests/test_nginx_article_uploads.py'
       - '.github/workflows/rebuild-acceptance.yml'
 
 permissions:

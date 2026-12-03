@@ -41,6 +41,24 @@ async def group(client, world):
     return address
 
 
+async def test_custom_text_limit_applies_to_capabilities_sends_and_edits(client, world, monkeypatch):
+    address = await group(client, world)
+    monkeypatch.setattr(config, "MESSENGER_TEXT_LIMIT", 3)
+    capabilities = await client.get(BASE + "/capabilities")
+    assert capabilities.json()["max_text"] == 3
+    messages = address + "/messages"
+    payload = {"client_message_id": "unicode-boundary", "text": "Я📝Ёю"}
+    assert (await client.post(messages, json=payload)).status_code == 422
+    payload["text"] = " Я📝Ё "
+    sent = await client.post(messages, json=payload)
+    assert sent.status_code == 200 and sent.json()["text"] == "Я📝Ё"
+    message = messages + "/" + str(sent.json()["id"])
+    version = sent.json()["version"]
+    assert (await client.patch(message, json={"text": "Юё📝я", "version": version})).status_code == 422
+    edited = await client.patch(message, json={"text": "Юё📝", "version": version})
+    assert edited.status_code == 200 and edited.json()["text"] == "Юё📝"
+
+
 def wav_payload(seconds=1, rate=8000):
     out = io.BytesIO()
     with wave.open(out, "wb") as stream:

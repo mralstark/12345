@@ -30,6 +30,26 @@
     if (text !== undefined) node.textContent = text;
     return node;
   }
+  function markedText(text, ranges, excerpt = false) {
+    if (!excerpt && !ranges?.length) return text;
+    // The search API returns Unicode character positions, including for emoji.
+    const characters = Array.from(text);
+    const first = ranges?.[0]?.[0] || 0;
+    const start = excerpt ? Math.max(0, Math.min(first - 48, characters.length - 280)) : 0;
+    const end = excerpt ? Math.min(characters.length, start + 280) : characters.length;
+    const result = document.createDocumentFragment();
+    if (start) result.append('…');
+    let offset = start;
+    for (const [left, right] of ranges || []) {
+      if (left >= end) break;
+      if (left > offset) result.append(characters.slice(offset, left).join(''));
+      offset = Math.min(right, end);
+      result.append(el('mark', 'chat-match', characters.slice(left, offset).join('')));
+    }
+    if (offset < end) result.append(characters.slice(offset, end).join(''));
+    if (end < characters.length) result.append('…');
+    return result;
+  }
   function icon(name) {
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     svg.setAttribute('viewBox', '0 0 24 24');
@@ -97,7 +117,7 @@
     n.setAttribute('role', 'status');
     return n;
   }
-  const viewKit = {el, button, field, input, select, status, icon, kinds};
+  const viewKit = {el, markedText, button, field, input, select, status, icon, kinds};
   const volatileDrafts = new Map();
   // File objects are never written to browser storage. A same-document back/forward
   // keeps the selection; reloading lets the author choose the file again.
@@ -406,7 +426,7 @@
       }
       ctx.unread((inbox.items || []).reduce((sum, r) => sum + Number(r.unread || 0), 0));
     }
-    async function openRoom(target, around, returnAction) {
+    async function openRoom(target, around, returnAction, searchHit) {
       if (!valid()) return;
       clearRoom();
       room = target;
@@ -422,8 +442,10 @@
         api,
         drafts: draftStore,
         room,
+        searchHit,
         root: details,
         back,
+        backLabel: returnAction ? 'Назад к задаче' : 'К списку чатов',
         search,
         valid: () => valid() && current === generation,
         refreshList,
@@ -431,7 +453,7 @@
       });
       await active.start(around);
     }
-    async function resolveLink(link) {
+    async function resolveLink(link, searchHit) {
       const before = generation;
       let target;
       if (link.kind) target = await api('/conversations', {method: 'POST', body: link});
@@ -442,7 +464,7 @@
       const returnAction = link.kind === 'task'
         ? () => ctx.task(link.context_id)
         : target.id === room?.id ? roomReturn : null;
-      await openRoom(target, link.message_id, returnAction);
+      await openRoom(target, link.message_id, returnAction, searchHit);
     }
     async function createRoom(body) {
       const next = await api('/conversations', {method: 'POST', body});
@@ -797,18 +819,22 @@
             msg.textContent = '';
             for (const m of data.items || []) {
               shownRooms.add(m.conversation_id);
+              const author = m.author_name || 'Участник';
+              const plainText = m.text || 'Вложение';
+              const excerpt = el('span');
+              excerpt.append(markedText(plainText, m.match_ranges, true));
               const entry = button(
                 '',
                 async () => {
                   ctx.closeModal(true);
-                  await resolveLink({id: m.conversation_id, message_id: m.id});
+                  await resolveLink({id: m.conversation_id, message_id: m.id}, {
+                    id: m.id, version: m.version, ranges: m.match_ranges
+                  });
                 },
                 {className: 'chat-option'}
               );
-              entry.append(
-                el('strong', '', m.author_name || 'Участник'),
-                el('span', '', m.text || 'Вложение')
-              );
+              entry.setAttribute('aria-label', author + ' · ' + excerpt.textContent);
+              entry.append(el('strong', '', author), excerpt);
               results.append(entry);
             }
             cursor = data.next_before ?? data.next_cursor;

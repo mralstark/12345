@@ -52,10 +52,6 @@ import {
   renderProfile
 } from "./features/profile.js";
 import {
-  renderAcademy,
-  renderBallManagement
-} from "./features/academy.js";
-import {
   articleUI, openLinkedPost, refreshMedia, rememberNewsPhotoSize, renderHome, renderNews,
   renewVisibleMedia
 } from "./features/feed.js";
@@ -73,6 +69,9 @@ function deferredScreen(load, name) {
   };
 }
 const management = () => import('./features/management.js');
+const academy = () => import('./features/academy.js');
+const renderAcademy = deferredScreen(academy, 'renderAcademy');
+const renderBallManagement = deferredScreen(academy, 'renderBallManagement');
 const renderDashboard = deferredScreen(management, 'renderDashboard');
 const renderMembers = deferredScreen(management, 'renderMembers');
 const renderUniversities = deferredScreen(management, 'renderUniversities');

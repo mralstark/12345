@@ -55,7 +55,7 @@ def capabilities():
         "voice_bytes": config.MESSENGER_VOICE_BYTES,
         "voice_seconds": config.MESSENGER_VOICE_SECONDS,
         "max_attachments": 5,
-        "max_text": 10000,
+        "max_text": config.MESSENGER_TEXT_LIMIT,
     }
 
 

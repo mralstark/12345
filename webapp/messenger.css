@@ -351,6 +351,11 @@
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
+.chat-match {
+  color: var(--button-text);
+  background: var(--button);
+  font-weight: 700;
+}
 .chat-author,
 .chat-mention {
   display: block;

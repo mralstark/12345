@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const {performance} = require('node:perf_hooks');
-const {launchBrowser} = require('./ui_test_runtime.cjs');
+const {launchBrowser, findAxe} = require('./ui_test_runtime.cjs');
 const output = process.argv[2];
 const origin = process.env.CABINET_QA_ORIGIN;
 if (new URL(origin).hostname !== '127.0.0.1') throw Error('This runner requires a loopback test API');
@@ -45,16 +45,98 @@ async function start(browser, account, width, scale=1) {
   return {context,page,errors,firstMs,jsMs};
 }
 
+async function checkGallery(page, picture) {
+  await page.goto(origin + '/audit/components');
+  const selectTheme = page.getByLabel('Тема', {exact:true});
+  await selectTheme.selectOption('system');
+  await page.emulateMedia({colorScheme:'light'});
+  await page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
+  await page.emulateMedia({colorScheme:'dark'});
+  await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
+  const listState = page.getByLabel('Состояние списка');
+  const assigned = page.getByRole('button', {name:'Я поручил'});
+  await assigned.click();
+  assert.equal(await assigned.getAttribute('aria-pressed'), 'true');
+  await page.getByRole('cell', {name:'Подготовить протокол'}).waitFor();
+  await page.getByLabel('Только незавершённые').check();
+  await page.getByText('Нет поручений с выбранными фильтрами.').waitFor();
+  await page.getByLabel('Только незавершённые').uncheck();
+  await listState.selectOption('error');
+  await page.getByRole('button', {name:'Повторить загрузку'}).click();
+  assert.equal(await page.locator('#task-list').getAttribute('aria-busy'), 'true');
+  await page.getByRole('table', {name:'Поручения'}).waitFor();
+  await page.getByRole('button', {name:'Мне', exact:true}).click();
+  await page.getByLabel('Дата встречи').fill('2026-12-06');
+  await page.getByText('6 декабря · Встреч нет').waitFor();
+  await page.getByRole('button', {name:'Вернуть на доработку'}).click();
+  assert.equal(await page.getByRole('alert').innerText(), 'Укажите, что исполнителю нужно исправить.');
+  const reason = page.getByLabel('Что исправить');
+  assert.equal(await reason.getAttribute('aria-invalid'), 'true');
+  assert.equal(await reason.evaluate(el => el === document.activeElement), true);
+  await reason.fill('Добавьте дату встречи');
+  await page.getByRole('button', {name:'Вернуть на доработку'}).click();
+  await page.getByText('Учебная задача возвращена на доработку.').waitFor();
+
+  const tab = name => page.getByRole('tab', {name});
+  await tab('Работа').focus();
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await tab('Разговор').getAttribute('aria-selected'), 'true');
+  const send = page.getByRole('button', {name:'Отправить', exact:true});
+  assert.equal(await send.isDisabled(), true);
+  const menu = page.getByText('Действия с разговором', {exact:true});
+  await menu.click();
+  await page.getByRole('button', {name:'Отметить прочитанным'}).click();
+  await page.getByText('Разговор отмечен прочитанным.').waitFor();
+  const attach = page.getByRole('button', {name:'Вложение', exact:true});
+  await attach.click();
+  await page.getByRole('dialog', {name:'Вложение'}).waitFor();
+  await page.keyboard.press('Escape');
+  assert.equal(await attach.evaluate(el => el === document.activeElement), true);
+  await attach.click();
+  await page.getByLabel('Файл', {exact:true}).setInputFiles({name:'Программа.txt',mimeType:'text/plain',buffer:Buffer.from('Пример')});
+  await page.getByRole('button', {name:'Прикрепить'}).click();
+  await page.getByText('Прикреплено: Программа.txt').waitFor();
+  await page.getByLabel('Текст сообщения').fill('Предлагаю обсудить программу.');
+  await send.click();
+  await page.getByRole('list', {name:'Сообщения'}).getByText(/Предлагаю обсудить программу.*Вложение: Программа.txt/s).waitFor();
+  assert.equal(await send.isDisabled(), true);
+  await page.getByLabel('Текст сообщения').fill('Черновик');
+  await page.getByRole('button', {name:'Очистить черновик'}).click();
+  assert.equal(await page.getByLabel('Текст сообщения').inputValue(), '');
+
+  const auditUrl = origin + '/audit-fixtures/axe.js';
+  await page.route(auditUrl, route => route.fulfill({path:findAxe(), contentType:'text/javascript'}), {times:1});
+  await page.addScriptTag({url:auditUrl});
+  const checks = [];
+  for (const width of [320, 390, 1280]) {
+    const theme = width === 390 ? 'dark' : 'light';
+    await selectTheme.selectOption(theme);
+    await page.setViewportSize({width,height:844});
+    for (const [section, label] of [['work','Работа'], ['chat','Разговор']]) {
+      await tab(label).click();
+      await page.evaluate(() => window.scrollTo(0, 0));
+      const violations = await page.evaluate(async () =>
+        (await axe.run(document, {runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa']}}))
+          .violations.map(v => ({id:v.id, nodes:v.nodes.map(n => n.target)})));
+      assert.deepEqual(violations, [], 'gallery ' + section + ' ' + width);
+      const name = section === 'work' ? 'components-' + theme + '-' + width : 'components-chat-' + theme + '-' + width;
+      await picture(page,name,true);
+      checks.push({width,theme,section,violations});
+    }
+  }
+  return checks;
+}
+
 async function main() {
   const chunks=[];
   for await (const chunk of process.stdin) chunks.push(chunk);
   const accounts=JSON.parse(Buffer.concat(chunks).toString('utf8'));
   const browser = await launchBrowser(process.env.PRODUCT_BROWSER || 'chromium');
   const results={revision:process.env.CABINET_QA_REVISION,browser:browser.version(),roles:[],samples:[]};
-  async function picture(page,name) {
+  async function picture(page,name,fullPage=false) {
     const overflow = await page.evaluate(()=>document.documentElement.scrollWidth - innerWidth);
     assert.ok(overflow<=1,name+' horizontal overflow '+overflow);
-    await page.screenshot({path:path.join(output,name+'.png'),animations:'disabled'});
+    await page.screenshot({path:path.join(output,name+'.png'),animations:'disabled',fullPage});
   }
   try {
     for(let i=0;i<3;i++) {
@@ -106,19 +188,7 @@ async function main() {
             (results.switchMs ||= {})[role]=Math.round(performance.now()-switched);
             await picture(page,role+'-work');
           }
-          if(role==='corporant') {
-            await page.goto(origin+'/audit/components');
-            await page.locator('#theme').selectOption('light');
-            await page.getByRole('button',{name:'Я поручил'}).click();
-            assert.equal(await page.getByRole('button',{name:'Я поручил'}).getAttribute('aria-pressed'),'true');
-            await page.getByRole('button',{name:'Вернуть на доработку'}).click();
-            assert.equal(await page.locator('#reason').evaluate(el=>el.validity.valueMissing),true);
-            await page.locator('#attachment').click();
-            await page.getByRole('dialog').waitFor();
-            await page.keyboard.press('Escape');
-            assert.equal(await page.locator('#attachment').evaluate(el=>document.activeElement===el),true);
-            await picture(page,'components-light-320');
-          }
+          if (role === 'corporant') results.gallery = await checkGallery(page, picture);
           assert.deepEqual(errors,[],role+' JS errors');
           results.roles.push({fixture:role,baseRole:account.role,passed:true});
         } finally {await context.close();}

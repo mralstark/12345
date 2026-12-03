@@ -34,6 +34,7 @@ BOT_TOKEN = _private_setting("BOT_TOKEN").strip()
 APP_ENV = os.getenv("APP_ENV", "development").strip().lower()
 IS_PRODUCTION = APP_ENV == "production"
 MESSENGER_ENABLED = os.getenv("MESSENGER_ENABLED", "0" if IS_PRODUCTION else "1").strip().lower() in {"1", "true", "yes"}
+MESSENGER_TEXT_LIMIT = min(10000, max(1, int(os.getenv("MESSENGER_TEXT_LIMIT", "10000"))))
 # The reverse proxy and authenticated whole-file reader also cap individual files at 20 MiB.
 MESSENGER_FILE_BYTES = min(20, max(1, int(os.getenv("MESSENGER_FILE_MIB", "20")))) * 1024 * 1024
 MESSENGER_VOICE_BYTES = min(MESSENGER_FILE_BYTES, max(1, int(os.getenv("MESSENGER_VOICE_MIB", "10"))) * 1024 * 1024)

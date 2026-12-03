@@ -85,6 +85,7 @@
     const attachments = el('div', 'chat-tags'),
       composeState = el('div', 'chat-compose-state'),
       note = status(),
+      lengthNotice = el('p', 'chat-status'),
       text = el('textarea');
     const toolbar = el('div', 'chat-compose-controls'),
       send = el('button', 'chat-send');
@@ -103,8 +104,11 @@
     newer.hidden = true;
     text.rows = 1;
     text.placeholder = 'Сообщение';
-    text.maxLength = 8000;
     text.setAttribute('aria-label', 'Текст сообщения');
+    lengthNotice.id = 'chat-text-limit';
+    lengthNotice.hidden = true;
+    lengthNotice.setAttribute('role', 'status');
+    text.setAttribute('aria-describedby', lengthNotice.id);
     text.value = draft.text || '';
     composer.setAttribute('aria-label', 'Новое сообщение');
     send.type = 'submit';
@@ -130,7 +134,7 @@
     const composeLine = el('div', 'chat-compose-line');
     toolbar.append(attach, mic, extra);
     composeLine.append(toolbar, text, send);
-    composer.append(composeState, attachments, filePicker, voicePicker, composeLine, note);
+    composer.append(composeState, attachments, filePicker, voicePicker, composeLine, lengthNotice, note);
     root.replaceChildren(wrap);
     wrap.append(head, contextBar, notices, stream, newer, invitation, composer);
     function save() {
@@ -156,7 +160,7 @@
       target.textContent = e.message || 'Нет ответа. Повторите ещё раз.';
     }
     function roomTitle() {
-      head.replaceChildren(button('К списку чатов', ctx.back, {icon: 'back', iconOnly: true}));
+      head.replaceChildren(button(ctx.backLabel, ctx.back, {icon: 'back', iconOnly: true}));
       const label = el('div', 'chat-room-name');
       headingText = el('h2', '', room.title || ctx.kinds[room.kind] || 'Разговор');
       headingText.tabIndex = -1;
@@ -354,7 +358,13 @@
           if (m.deleted) bubble.append(el('em', 'chat-muted', 'Сообщение удалено'));
           else {
             if (m.pinned) bubble.append(el('small', 'chat-muted', 'Закреплено'));
-            if (m.text) bubble.append(el('p', 'chat-body', m.text));
+            if (m.text) {
+              const body = el('p', 'chat-body');
+              const hit = ctx.searchHit;
+              const ranges = hit?.id === m.id && hit.version === m.version ? hit.ranges : null;
+              body.append(ctx.markedText(m.text, ranges));
+              bubble.append(body);
+            }
             for (const f of m.attachments || [])
               bubble.append(
                 button(
@@ -412,7 +422,8 @@
       if (focusId) {
         const target = lines.querySelector('[data-id="' + Number(focusId) + '"]');
         if (target) {
-          stream.scrollTop += target.getBoundingClientRect().top - stream.getBoundingClientRect().top - 32;
+          const match = target.querySelector('.chat-match') || target;
+          stream.scrollTop += match.getBoundingClientRect().top - stream.getBoundingClientRect().top - 32;
           target.classList.add('chat-anchor');
         }
       } else if (stick) stream.scrollTop = stream.scrollHeight;
@@ -1094,14 +1105,25 @@
         if (follow) stream.scrollTop = stream.scrollHeight;
       }
       text.readOnly = locked;
+      const value = text.value.trim();
+      // HTML maxlength counts UTF-16 units. The API counts Unicode code points.
+      const limit = capInfo.max_text;
+      const tooLong = value.length > limit && Array.from(value).length > limit;
+      const lengthError = tooLong ? 'Сократите текст. Максимальное число символов — ' + limit + '.' : '';
+      text.setCustomValidity(lengthError);
+      if (tooLong) text.setAttribute('aria-invalid', 'true');
+      else text.removeAttribute('aria-invalid');
+      lengthNotice.hidden = !tooLong;
+      if (lengthNotice.textContent !== lengthError) lengthNotice.textContent = lengthError;
       send.disabled =
+        tooLong ||
         locked ||
         !readyToWrite ||
         uploading ||
         recording ||
         recordPending ||
         Boolean(draft.selection) ||
-        (!text.value.trim() && !(draft.files || []).length);
+        (!value && !(draft.files || []).length);
       attach.disabled =
         mic.disabled =
         extra.disabled =
@@ -1270,7 +1292,7 @@
     }
     composer.onsubmit = async (e) => {
       e.preventDefault();
-      if (!room.can_write || sendBusy || uploading || draft.pending || draft.selection) return;
+      if (!room.can_write || !text.validity.valid || sendBusy || uploading || draft.pending || draft.selection) return;
       const value = text.value.trim();
       if (!value && !(draft.files || []).length) return;
       if (draft.edit) {
@@ -1335,7 +1357,6 @@
         headingText.focus({preventScroll: true});
         try {
           capInfo = await ctx.api('/capabilities', {signal});
-          text.maxLength = capInfo.max_text || 10000;
         } catch (e) {
           if (!valid()) return;
           failure(e);

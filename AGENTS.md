@@ -1,6 +1,6 @@
 # Работа над кабинетом Академистов
 
-Active cabinet and messenger rebuild: start with [STATE](docs/rebuild/STATE.md), follow the [acceptance matrix](docs/rebuild/ACCEPTANCE.md), and use synthetic accounts for UI, storage and delivery checks.
+При работе над кабинетом и перепиской сверь [состояние реализации](docs/rebuild/STATE.md) и [матрицу приёмки](docs/rebuild/ACCEPTANCE.md). Для проверок интерфейса, хранения и доставки используй учебные аккаунты.
 
 Эти инструкции действуют в этом репозитории. Для конкретной задачи учитывай последнюю договорённость с владельцем, права пользователей и поведение текущей версии. [Подробные правила и проверки](docs/ENGINEERING_GUIDE.md) · [Что взято из 31 источника](docs/ENGINEERING_SOURCES.md)
 

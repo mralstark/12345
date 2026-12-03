@@ -234,6 +234,22 @@ async function main() {
       await fallback.getByRole('button', {name:'Закрыть',exact:true}).click();
     });
     await check('M06/M11 · Поиск, переход, правка и удаление', async () => {
+      const {max_text: limit} = await (await p.ctx.request.get(p.origin + '/api/messenger/capabilities')).json();
+      const input = p.room.getByRole('textbox', {name: 'Текст сообщения'});
+      const sendButton = p.room.getByRole('button', {name: 'Отправить сообщение', exact: true});
+      const boundary = '📝'.repeat(limit);
+      await input.fill(boundary);
+      assert.equal(await input.inputValue(), boundary);
+      assert(await sendButton.isEnabled());
+      await input.fill(boundary + 'Я');
+      assert(await sendButton.isDisabled());
+      assert.equal(await input.getAttribute('aria-invalid'), 'true');
+      await p.room.getByText('Сократите текст. Максимальное число символов — ' + limit + '.').waitFor();
+      const variants = ['Straße ЁлКа[.+]<em>', 'STRASSE ёЛкА[.+]<em>'];
+      const markedMessage = 'Начало ' + '📝 '.repeat(150) + variants.join(' и ') +
+        ' подробности'.repeat(30) + (' ' + variants[0]).repeat(200) + ' · ' + stamp;
+      await send(p, markedMessage);
+      await l.room.getByText(markedMessage, {exact: true}).waitFor();
       await p.room.getByRole('button', {name: 'Действия с чатом'}).click();
       await p.page.getByRole('dialog').getByRole('button', {name: 'Убрать из моего списка'}).click();
       await p.page.getByRole('dialog').getByRole('button', {name: 'Убрать', exact: true}).click();
@@ -242,14 +258,28 @@ async function main() {
       const query = p.page.getByRole('dialog');
       await query.getByText('Фильтры', {exact: true}).click();
       await query.getByLabel('Автор', {exact: true}).selectOption(String(p.me.id));
-      await query.getByRole('searchbox').fill(sample);
+      await query.getByRole('searchbox').fill('strasse ёлка[.+]<em>');
       await query.getByRole('button', {name: 'Найти', exact: true}).click();
-      await query.locator('.chat-option').filter({hasText: sample}).first().click();
-      await p.room.locator('.chat-anchor').waitFor();
-      const currentRoom = await p.page.waitForResponse(r =>
+      const result = query.locator('button.chat-option').filter({hasText: variants[1]});
+      await result.waitFor();
+      const excerpt = await result.locator('span').textContent();
+      assert(excerpt.startsWith('…') && excerpt.endsWith('…') && Array.from(excerpt).length <= 282);
+      assert.equal(await result.getAttribute('aria-label'), p.me.full_name + ' · ' + excerpt);
+      assert.deepEqual(await result.locator('mark').allTextContents(), variants);
+      assert.equal(await result.locator('em').count(), 0);
+      const currentRoom = p.page.waitForResponse(r =>
         new URL(r.url()).pathname === '/api/messenger/conversations/' + cid && r.request().method() === 'GET'
       );
-      assert.equal(currentRoom.status(), 200);
+      await result.click();
+      assert.equal((await currentRoom).status(), 200);
+      const markedBody = p.room.locator('.chat-anchor .chat-body');
+      await markedBody.waitFor();
+      assert.equal(await markedBody.textContent(), markedMessage);
+      const selectedMatches = await markedBody.locator('mark').allTextContents();
+      assert.deepEqual(selectedMatches.slice(0, 2), variants);
+      assert.equal(selectedMatches.length, 64);
+      assert.equal(await markedBody.locator('em').count(), 0);
+      assert.equal(await l.room.locator('mark').count(), 0);
       const composer = p.room.getByRole('textbox', {name: 'Текст сообщения'});
       const date = await findItem(p, sample).locator('time').evaluate(node => {
         const value = new Date(node.dateTime);
@@ -337,7 +367,8 @@ async function main() {
       await l.room.getByText('В программу включить круглый стол?', {exact: true}).waitFor();
       await send(l, 'Да, оставим на него полчаса.');
       await p.room.getByText('Да, оставим на него полчаса.', {exact: true}).waitFor();
-      await p.room.getByRole('button', {name: 'К задаче', exact: true}).click();
+      assert(await p.room.getByRole('button', {name: 'К задаче', exact: true}).isVisible());
+      await p.room.getByRole('button', {name: 'Назад к задаче', exact: true}).click();
       await p.page
         .getByRole('dialog')
         .getByRole('button', {name: 'Отправить на проверку', exact: true})

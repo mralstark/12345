@@ -193,11 +193,51 @@ async def test_real_nginx_upload_long_poll_and_grant_revocation(encryption_heade
                 part = await c.get(link, headers={**reader, "Range": "bytes=10-23"})
                 assert part.status_code == 206 and part.content == content[10:24]
                 result.update(range_status=part.status_code, range_verified=True)
+                cursor = received.json()["cursor"]
+                events_url = base + "/events"
+                idle_wait = 12  # Full supported wait through the production proxy configuration.
+                started = monotonic()
+                idle = await c.get(
+                    events_url, headers={**reader, "Connection": "close"},
+                    params={"after": cursor, "wait": idle_wait}, timeout=idle_wait + 10,
+                )
+                idle_elapsed = monotonic() - started
+                assert idle.status_code == 200 and idle_elapsed >= idle_wait
+                idle_page = idle.json()
+                assert idle_page == {"events": [], "cursor": cursor, "reset": False}
+
+                # The write is acknowledged while the reader has no subscription.
+                committed = await c.post(
+                    base + "/messages", headers=author,
+                    json={"text": "После ожидания", "client_message_id": "proxy-reconnect-02"},
+                )
+                assert committed.status_code == 200, committed.text
+                resumed = await c.get(
+                    events_url, headers=reader, params={"after": idle_page["cursor"], "wait": idle_wait},
+                    timeout=idle_wait + 10,
+                )
+                assert resumed.status_code == 200
+                page = resumed.json()
+                assert page["reset"] is False and page["cursor"] > cursor
+                assert [(e["kind"], e["message_id"], e["cursor"]) for e in page["events"]] == [
+                    ("message", committed.json()["id"], page["cursor"])
+                ]
+                consumed = await c.get(events_url, headers=reader, params={"after": page["cursor"]})
+                assert consumed.status_code == 200
+                assert consumed.json() == {"events": [], "cursor": page["cursor"], "reset": False}
+                result.update(
+                    idle_wait_seconds=idle_wait, idle_elapsed_ms=round(idle_elapsed * 1000),
+                    idle_status=idle.status_code, idle_cursor=idle_page["cursor"],
+                    idle_event_count=len(idle_page["events"]), reconnect_status=resumed.status_code,
+                    reconnect_cursor=page["cursor"], reconnect_message_id=page["events"][0]["message_id"],
+                    committed_message_id=committed.json()["id"], reconnect_event_count=len(page["events"]),
+                    events_after_reconnect_cursor=len(consumed.json()["events"]),
+                )
                 waiting = asyncio.create_task(
                     c.get(
-                        base + "/events",
+                        events_url,
                         headers=reader,
-                        params={"after": received.json()["cursor"], "wait": 1},
+                        params={"after": page["cursor"], "wait": 1},
                     )
                 )
                 await asyncio.sleep(0.15)
