@@ -1,6 +1,36 @@
 # Как открыть кабинет и провести независимый аудит
 
-Кабинет Академистов работает как Telegram Mini App и как веб-приложение. Для самостоятельного аудита на этом компьютере есть три локальных входа. У каждого своя тестовая роль. Все три используют один и тот же настоящий интерфейс, API и общую учебную базу. Это позволяет поставить задачу в одном окне и проверить её получение в другом.
+Кабинет Академистов работает как Telegram Mini App и как веб-приложение. Учебный стенд поднимает настоящий интерфейс и API с общей временной базой SQLite. У каждого из трёх адресов своя тестовая роль. Можно поставить задачу в одном окне и проверить её получение в другом. Стенд сам создаёт учебные аккаунты, книгу, статью и ключи. Для запуска достаточно Git, Python 3.12 и доступа к пакетам Python во время установки.
+
+## Запуск из чистой копии GitHub
+
+Если репозиторий уже открыт в рабочей среде аудитора, перейди в его корень и начни с создания окружения. Для новой копии выполни:
+
+```sh
+git clone --branch main --single-branch https://github.com/mralstark/12345.git cabinet-audit
+cd cabinet-audit
+git rev-parse --short HEAD
+```
+
+**Linux или macOS** — из корня репозитория:
+
+```sh
+python3.12 -m venv .venv
+.venv/bin/python -m pip install --require-hashes -r requirements.lock
+.venv/bin/python -B scripts/audit_preview.py
+```
+
+На минимальном Ubuntu для создания окружения нужен модуль `venv` для Python 3.12. Кириллицу в учебном PDF обеспечивает системный шрифт, например пакет `fonts-dejavu-core` в Ubuntu.
+
+**Windows PowerShell** — из того же каталога:
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install --require-hashes -r requirements.lock
+.\.venv\Scripts\python.exe -B scripts/audit_preview.py
+```
+
+Оставь процесс запущенным. Во втором окне той же среды открой [проверку готовности](http://127.0.0.1:8761/readyz). Когда API запущен, она возвращает `{"status":"ok"}`. Для установки пакетов может потребоваться несколько минут. В рабочем пространстве с уже подготовленной `.venv` достаточно последней команды.
 
 ## Открыть приложение
 
@@ -12,21 +42,15 @@
 
 Открой адрес во встроенном браузере Codex, Edge или Chrome на **том же компьютере**, где запущен стенд. Страницы можно держать в соседних вкладках. Локальный вход сразу открывает вымышленную учётную запись. Переход по этим адресам на физическом телефоне обращается к самому телефону.
 
-Если стенд остановлен, запусти его в PowerShell. Каталог с исходниками — `12345-repo`. Из `12345-main` здесь используется только готовый интерпретатор Python.
+Остановка процесса в его терминале — `Ctrl+C`. Для чистого прогона перезапусти стенд. Если порт занят, сначала проверь открывающуюся страницу и роль. Для второго независимого сеанса укажи, например, `--port 8861` и открой три адреса, напечатанные в терминале. Учебные входы автоматически получают права своей роли, поэтому оставляй стенд на локальном адресе внутри среды аудитора.
 
-```powershell
-Set-Location 'E:\self\12345-repo'
-& 'E:\self\12345-main\.venv\Scripts\python.exe' -B scripts/audit_preview.py
+Для расширенного аудита запусти тот же сценарий с дополнительными ролями. Например, команда для Linux и macOS:
+
+```sh
+.venv/bin/python -B scripts/audit_preview.py --role coordinator cell-leader corporant alumni guest --port 8770
 ```
 
-Оставь процесс запущенным на время аудита. Если запуск выполняет агент, оставь команду в одной сессии, а страницы открывай параллельно. Остановка процесса в его терминале — `Ctrl+C`. Для нового чистого прогона запусти команду повторно после остановки. Если порт занят, сначала проверь открывающуюся страницу и роль. Для второго независимого сеанса укажи, например, `--port 8861` и открой три адреса, напечатанные в терминале.
-
-Для проверки куратора, руководителя ячейки или разницы между корпорантом и членом Братства можно запустить отдельный набор ролей. Вторая команда ниже нужна только для такого расширенного аудита. Каждая группа портов использует свою временную базу.
-
-```powershell
-Set-Location 'E:\self\12345-repo'
-& 'E:\self\12345-main\.venv\Scripts\python.exe' -B scripts/audit_preview.py --role coordinator cell-leader corporant alumni guest --port 8770
-```
+В Windows используй `.\.venv\Scripts\python.exe` с теми же аргументами. Каждая группа портов использует свою временную базу.
 
 ## Как смотреть глазами пользователя
 
@@ -45,12 +69,42 @@ Set-Location 'E:\self\12345-repo'
 
 Запиши текущий Git-коммит, роль, кабинет, ширину, начальные условия и точные нажатия. Для каждого недостатка приведи ожидаемый и наблюдаемый результат, последствие для человека и, где уместно, снимок экрана. Отдельно помечай непроверенные сценарии и отличия локального браузера от Telegram. Финальные выводы делай по своим наблюдениям. [Правила проекта](../AGENTS.md) · [Инженерные критерии](ENGINEERING_GUIDE.md)
 
-После самостоятельного прохода можно запустить повторяемые проверки на вымышленных ответах сервера. Эти команды сохраняют **новые** результаты и снимки в отдельную папку, поэтому предыдущие отчёты остаются доступными для сравнения.
+## Снимки из среды с терминалом
+
+Для запуска на GitHub открой [Actions → Audit preview](https://github.com/mralstark/12345/actions/workflows/audit-preview.yml). Если у аккаунта есть право запуска, нажми **Run workflow**, выбери `main` и дождись успешного результата. В разделе **Artifacts** скачай `mobile-audit-preview`. В архиве три снимка, отчёт `result.json` и проверенная ревизия `commit.txt`. Архив хранится семь дней. Распакованные PNG можно приложить к чату аудитора. Это прогон на временной машине GitHub с вымышленными аккаунтами.
+
+Чтобы провести новый прогон в собственной среде, запусти локальный стенд и оставь его работать. Во втором терминале в корне репозитория установи инструменты для снимков. Нужен Node.js с npm, например Node 24.
+
+```sh
+npm install --prefix .venv/audit-ui --no-save --package-lock=false playwright@1.62.1 axe-core@4.10.3
+node .venv/audit-ui/node_modules/playwright/cli.js install chromium
+```
+
+На чистом Linux при отсутствии системных библиотек Chromium администратор среды может установить их командой `node .venv/audit-ui/node_modules/playwright/cli.js install-deps chromium`.
+
+**Linux и macOS**
+
+```sh
+export NODE_PATH="$PWD/.venv/audit-ui/node_modules"
+export CABINET_PLAYWRIGHT_PATH="$NODE_PATH/playwright"
+node scripts/check_audit_preview_ui.cjs test-artifacts/live-audit 8761
+```
+
+**Windows PowerShell**
 
 ```powershell
-Set-Location 'E:\self\12345-repo'
+$env:NODE_PATH = (Resolve-Path '.venv/audit-ui/node_modules').Path
+$env:CABINET_PLAYWRIGHT_PATH = Join-Path $env:NODE_PATH 'playwright'
+node scripts/check_audit_preview_ui.cjs test-artifacts/live-audit 8761
+```
+
+Открой три PNG и результат проверки в `test-artifacts/live-audit/`. Сценарий работает с запущенным API, выполняет поиск и навигацию в трёх ролях. Последний аргумент — первый порт стенда. Для независимого прогона выбери свой каталог результатов.
+
+Отдельно доступны сценарии с вымышленными ответами сервера. Они подходят для воспроизведения обрыва связи и параллельных изменений:
+
+```powershell
 git rev-parse --short HEAD
-$auditOut = Join-Path 'E:\self\deliverables' ('independent-ui-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+$auditOut = Join-Path 'test-artifacts' ('independent-ui-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 node scripts/check_product_ui.cjs "$auditOut/participant" participant 390
 node scripts/check_product_ui.cjs "$auditOut/leader" leader 390
 node scripts/check_member_draft_ui.cjs "$auditOut/roster"

@@ -31,7 +31,8 @@ def _relax_sqlite_actor(conn, table, column):
         (table,),
     ).scalars().all()
     conn.exec_driver_sql(definition)
-    conn.exec_driver_sql(f"INSERT INTO {temporary} SELECT * FROM {table}")
+    # Both identifiers derive from the two fixed model names in _upgrade.
+    conn.exec_driver_sql(f"INSERT INTO {temporary} SELECT * FROM {table}")  # nosec B608
     conn.exec_driver_sql(f"DROP TABLE {table}")
     conn.exec_driver_sql(f"ALTER TABLE {temporary} RENAME TO {table}")
     for statement in indexes_and_triggers:

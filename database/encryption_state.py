@@ -92,7 +92,8 @@ async def ensure_encryption_ready(conn) -> None:
         # Only an EMPTY newly created table may join an existing authenticated
         # inventory automatically. Never bless existing unknown/plaintext values.
         for table in legacy_empty_tables()[row.schema_hash]:
-            if (await conn.execute(text("SELECT 1 FROM " + table + " LIMIT 1"))).first():
+            statement = select(literal(1)).select_from(sql_table(table)).limit(1)
+            if (await conn.execute(statement)).first():
                 raise DataEncryptionError("Offline encryption migration is required")
         if row.schema_hash != PRE_NEWS_FINANCE_HASH:
             await verify_event_locations(conn)
