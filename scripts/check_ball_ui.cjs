@@ -7,7 +7,10 @@ const { launchBrowser } = require('./ui_test_runtime.cjs');
 const root = path.resolve(__dirname, '..', 'webapp');
 const output = path.resolve(process.argv[2] || path.join(__dirname, '..', 'test-artifacts', 'private-ball'));
 const origin = 'http://127.0.0.1:8349';
-const materialsUrl = 'https://disk.yandex.ru/d/NJzlnClnjAN-dQ';
+const course = {
+  dances: [{ id: 'demo', title: 'Учебный танец', duration: 40, chapters: [], questions: [] }],
+  progress: { revision: 0, resume: null, completed: [], practiced: [], review: [] },
+};
 fs.mkdirSync(output, { recursive: true });
 
 async function scenario(browser, role, invited, width, browserEntry = false) {
@@ -33,7 +36,6 @@ async function scenario(browser, role, invited, width, browserEntry = false) {
   page.on('pageerror', error => errors.push(error.message));
   await context.route('**/*', async route => {
     const url = new URL(route.request().url());
-    if (url.href === materialsUrl) return route.fulfill({ body: 'Synthetic video folder' });
     if (url.origin !== origin) return route.abort();
     let body;
     let status = 200;
@@ -48,10 +50,10 @@ async function scenario(browser, role, invited, width, browserEntry = false) {
     else if (url.pathname === '/api/news') body = { items: [], can_post: false, reaction_set: [] };
     else if (['/api/academy/books', '/api/academy/vocabulary'].includes(url.pathname)) body = { items: [] };
     else if (url.pathname === '/api/academy/preparation/me') body = { item: null, can_manage: false };
-    else if (url.pathname === '/api/ball/preparation') {
+    else if (url.pathname === '/api/ball/course') {
       materialRequests++;
       status = invited ? 200 : 404;
-      body = invited ? { title: 'Подготовка к балу', url: materialsUrl } : { detail: 'Раздел недоступен' };
+      body = invited ? course : { detail: 'Раздел недоступен' };
     } else if (url.pathname === '/api/ball/admin') {
       const selected = url.searchParams.get('status');
       const query = (url.searchParams.get('q') || '').toLowerCase();
@@ -89,25 +91,14 @@ async function scenario(browser, role, invited, width, browserEntry = false) {
     const tab = page.locator('[data-academy-section="ball"]');
     if (invited) {
       await tab.click();
-      const link = page.locator('[data-ball-materials]');
-      await link.waitFor();
-      assert.equal(await link.getAttribute('href'), materialsUrl);
-      if (browserEntry) {
-        const nextPage = context.waitForEvent('page');
-        await link.click();
-        const popup = await nextPage;
-        await popup.waitForLoadState();
-        await popup.close();
-      } else {
-        await link.click();
-        assert.deepEqual(await page.evaluate(() => window.__externalLinks), [materialsUrl]);
-      }
+      await page.getByRole('button', { name: /Учебный танец/ }).waitFor();
+      assert.equal(await page.locator('.ball-course a[target="_blank"]').count(), 0);
       await page.screenshot({ path: path.join(output, `invited-${role}-${width}.png`), fullPage: true });
       invited = false;
       await page.getByRole('button', { name: 'Библиотека', exact: true }).click();
       await page.locator('.academy-materials').waitFor();
       assert.equal(await tab.count(), 0, 'Revoked invitation must disappear on the next Academy render');
-      assert.equal(await page.locator('[data-ball-materials]').count(), 0);
+      assert.equal(await page.locator('.ball-course').count(), 0);
     } else {
       assert.equal(await tab.count(), 0);
       assert.equal(materialRequests, 0);

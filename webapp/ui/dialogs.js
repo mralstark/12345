@@ -121,6 +121,10 @@ if (browserHistory) window.addEventListener('popstate', () => {
 function currentBackAction() {
   if (backLayers.length) return backLayers[backLayers.length - 1].back;
   if (!state.me || displayedScreenKey !== screenKey()) return null;
+  if (state.tab === 'character') {
+    const courseBack = view().querySelector('.ball-course [data-course-back]');
+    if (courseBack) return () => courseBack.click();
+  }
   if (state.tab === 'home' || state.tab === 'news') {
     const search = view().querySelector('#feedSearchToggle[aria-expanded="true"]');
     if (search) return () => search.click();

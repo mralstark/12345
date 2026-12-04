@@ -1,7 +1,4 @@
 import {
-  tg
-} from "../platform/host.js";
-import {
   goSection, renderCabinetSwitch, renderTab, renderTabs, state, tabIcon,
   view
 } from "../app.js";
@@ -33,25 +30,10 @@ async function getBallUI() {
   if (!loadedBallUI) loadedBallUI = window.BratstvoBall.create({
     api, esc, setView, on, modal, toast, fail, confirmAction,
     refreshMe: async () => { state.me = await api('/me'); renderTabs(); renderCabinetSwitch(); },
-    openLink: tg && typeof tg.openLink === 'function' ? url => tg.openLink(url) : null,
   });
   return loadedBallUI;
 }
 const ballUI = {
-  async materials() {
-    let workspace;
-    try { workspace = await getBallUI(); }
-    catch (error) {
-      return '<section class="card" role="status"><p>Не удалось открыть подготовку к балу. Проверьте соединение и повторите попытку.</p>' +
-        '<button class="btn" id="ballModuleRetry" type="button">Повторить</button></section>';
-    }
-    return workspace.materials();
-  },
-  wireMaterials() {
-    const retry = document.getElementById('ballModuleRetry');
-    if (retry) retry.onclick = () => startRender(renderAcademy);
-    else if (loadedBallUI) loadedBallUI.wireMaterials();
-  },
   async renderManagement(gen, regionId) {
     let workspace;
     try { workspace = await getBallUI(); }
@@ -148,9 +130,12 @@ async function renderAcademy(gen) {
     '" aria-label="' + esc('Скачать PDF: ' + book.title) + '" title="Скачать PDF">' + tabIcon('download') + '</button></article>').join('');
   const terms = vocabulary.items.map((item) => '<div class="academy-term" data-academy-search-text="' + esc(item.term + ' ' + item.definition) + '"><dt>' + esc(item.term) +
     '</dt><dd>' + esc(item.definition) + '</dd></div>').join('');
-  let ballMaterials = '';
+  let ballMaterials = '', course, courseModule;
   if (section === 'ball') {
-    try { ballMaterials = await ballUI.materials(); }
+    try {
+      [course, courseModule] = await Promise.all([api('/ball/course'), import('./ball-course.js')]);
+      ballMaterials = '<section class="ball-course" aria-label="Подготовка к балу"></section>';
+    }
     catch (error) {
       if (!isCurrent()) throw STALE_RENDER;
       if (accessFailure(error)) {
@@ -216,7 +201,13 @@ async function renderAcademy(gen) {
     });
     filterMaterials();
   }
-  if (section === 'ball') ballUI.wireMaterials();
+  if (section === 'ball' && course && courseModule) {
+    courseModule.openCourse(panel.querySelector('.ball-course'), course, isCurrent, () => {
+      if (!isCurrent()) return;
+      state.academySection = 'library';
+      startRender(renderAcademy);
+    });
+  }
   if (section === 'preparation' && hasPreparation) {
     try { await renderPreparation(preparation, gen); }
     catch (error) {

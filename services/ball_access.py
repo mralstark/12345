@@ -14,9 +14,6 @@ from database.models import (
 from utils.permissions import has_any_role, has_role
 from utils.tz import iso_utc
 
-MATERIALS_URL = "https://disk.yandex.ru/d/NJzlnClnjAN-dQ"
-
-
 def require_management_enabled():
     if not config.BALL_MANAGEMENT_ENABLED:
         raise HTTPException(403, "Управление участниками бала временно недоступно")
@@ -50,23 +47,35 @@ def active_account_query():
     ).where(User.is_active.is_(True), Member.is_active.is_(True), Region.is_active.is_(True))
 
 
-async def invitation_summary(session, user):
-    _, manager = await management_scope(session, user)
-    invited = await session.scalar(select(BallParticipant.id).join(
+def personal_invitation(user):
+    return select(BallParticipant).join(
         User, User.id == BallParticipant.user_id,
     ).join(Member, Member.id == User.member_id).join(Region, Region.id == Member.region_id).where(
         User.id == user.id, User.is_active.is_(True), Member.is_active.is_(True),
-        Region.is_active.is_(True), BallParticipant.invited.is_(True)))
+        Region.is_active.is_(True), BallParticipant.invited.is_(True))
+
+
+async def require_invited(session, user, *, lock=False):
+    query = personal_invitation(user)
+    if lock:
+        query = query.with_for_update(of=BallParticipant)
+    grant = await session.scalar(query)
+    if grant is None:
+        raise HTTPException(404, "Раздел недоступен")
+    return grant
+
+
+async def invitation_summary(session, user):
+    _, manager = await management_scope(session, user)
+    invited = await session.scalar(personal_invitation(user))
     if not manager and invited is None:
         return None
     return {"invited": invited is not None, "can_manage": manager}
 
 
 async def preparation(session, user):
-    summary = await invitation_summary(session, user)
-    if summary is None or not summary["invited"]:
-        raise HTTPException(404, "Раздел недоступен")
-    return {"title": "Подготовка к балу", "url": MATERIALS_URL}
+    await require_invited(session, user)
+    return {"title": "Подготовка к балу"}
 
 
 async def require_manager(session, user):

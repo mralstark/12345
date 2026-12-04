@@ -169,7 +169,8 @@ function showPageLoading() {
   const node = view();
   const destination = screenKey();
   if (displayedScreenKey !== destination) {
-    if (displayedScreenKey && node.dataset.screen !== 'messenger' && node.dataset.preview !== 'true' && node.getAttribute('aria-busy') !== 'true') {
+    if (node.querySelector('[data-academy-section="ball"]')) screenPreviews.delete(displayedScreenKey);
+    else if (displayedScreenKey && node.dataset.screen !== 'messenger' && node.dataset.preview !== 'true' && node.getAttribute('aria-busy') !== 'true') {
       const snapshot = node.cloneNode(true);
       snapshot.querySelectorAll(':scope > .screen-heading, :scope > .management-guide').forEach(item => item.remove());
       snapshot.querySelectorAll('[id]').forEach(item => item.removeAttribute('id'));
@@ -378,7 +379,7 @@ function setView(html, gen) {
   clearPageLoading();
   const canSlide = changed && displayedScreenKey && node.children.length &&
     !motionPreference.matches && !pageSuspended && document.visibilityState !== 'hidden' && typeof node.animate === 'function';
-  const ghost = canSlide && node.dataset.screen !== 'messenger' ? makePageGhost(node) : null;
+  const ghost = canSlide && node.dataset.screen !== 'messenger' && !node.querySelector('.ball-course') ? makePageGhost(node) : null;
   scrollTrackingPaused = true;
   displayedScreenKey = nextScreenKey;
   displayedScopeKey = screenScopeKey();

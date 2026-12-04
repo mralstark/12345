@@ -22,6 +22,7 @@ from database.models import (
     ROLE_PARTICIPANT,
     ROLE_SUPERUSER,
     BallAudit,
+    BallCourseProgress,
     BallParticipant,
     BirthdayNotice,
     BureauMember,
@@ -481,6 +482,7 @@ EXCLUDE_HANDLES_USER_REFS = frozenset({
     "messaging_reports.reporter_id",
     "messaging_reports.reviewer_id",
     "ball_participants.user_id",
+    "ball_course_progress.user_id",
     "ball_participants.updated_by_user_id",
     "ball_audits.participant_user_id",
     "ball_audits.actor_user_id",
@@ -574,6 +576,7 @@ async def exclude_member(
         # Уходит личное приглашение исключённого. Чужие приглашения и их история
         # сохраняются, даже если последнее изменение сделал этот пользователь.
         await session.execute(delete(BallAudit).where(BallAudit.participant_user_id == user.id))
+        await session.execute(delete(BallCourseProgress).where(BallCourseProgress.user_id == user.id))
         await session.execute(delete(BallParticipant).where(BallParticipant.user_id == user.id))
         await session.execute(update(BallAudit).where(
             BallAudit.actor_user_id == user.id).values(actor_user_id=None))

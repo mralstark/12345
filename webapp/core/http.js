@@ -83,6 +83,8 @@ function idempotencyKey() {
 
 async function api(path, options) {
   const opts = Object.assign({ headers: {} }, options || {});
+  const blobResponse = opts.responseType === 'blob';
+  delete opts.responseType;
   opts.headers = Object.assign({}, opts.headers);
   const method = String(opts.method || 'GET').toUpperCase();
   const mutating = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method);
@@ -111,7 +113,7 @@ async function api(path, options) {
       else callerSignal.addEventListener('abort', cancel, {once:true});
     }
     opts.signal = controller.signal;
-    const timeout = setTimeout(() => controller.abort(), mutating ? 120000 : 30000);
+    const timeout = setTimeout(() => controller.abort(), mutating || blobResponse ? 120000 : 30000);
     try {
       const response = await fetch('/api' + path, opts);
       if (!response.ok) {
@@ -131,9 +133,10 @@ async function api(path, options) {
         if (response.status === 401 || response.status === 403) screenPreviews.clear();
         throw error;
       }
-      if (mutating && state.me && !messaging && !['/me/seen', '/character/me/seen'].includes(path)) scheduleCountersRefresh();
+      if (mutating && state.me && !messaging && !['/me/seen', '/character/me/seen', '/ball/course/progress'].includes(path)) scheduleCountersRefresh();
       if (path === '/auth/browser/logout') forgetMessengerAccount();
       if (response.status === 204) return null;
+      if (blobResponse) return await response.blob();
       return await response.json();
     } catch (error) {
       if (controller.signal.aborted) {

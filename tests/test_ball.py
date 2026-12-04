@@ -95,7 +95,7 @@ async def test_managers_invite_and_revoke_without_automatic_personal_access(clie
     assert response.json()['revision'] == 1
     login(participants['corporant'])
     assert (await client.get('/api/me')).json()['ball'] == {'invited': True, 'can_manage': False}
-    assert (await client.get('/api/ball/preparation')).json()['url'] == 'https://disk.yandex.ru/d/NJzlnClnjAN-dQ'
+    assert (await client.get('/api/ball/preparation')).json() == {'title': 'Подготовка к балу'}
     login(world[manager])
     assert (await change(client, participants['corporant'], False, 1)).status_code == 200
     login(participants['corporant'])

@@ -18,6 +18,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    JSON,
     String,
     Text,
     Time,
@@ -1177,6 +1178,14 @@ class BallParticipant(Base):
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
+class BallCourseProgress(Base):
+    """Only catalog identifiers and exercise flags. No names, answers or free text."""
+    __tablename__ = "ball_course_progress"
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    revision: Mapped[int] = mapped_column(Integer)
+    marks: Mapped[dict] = mapped_column(JSON)
 
 
 class BallAudit(Base):
