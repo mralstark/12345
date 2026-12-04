@@ -44,17 +44,30 @@ async def course(request: Request, response: Response, user: User = Depends(get_
     return await ball_course.course(session, user, response, issue_cookie=issue)
 
 
+@router.get("/course/playback/{asset}")
+async def playback(asset: str, request: Request, user: User = Depends(get_current_user),
+                   session: AsyncSession = Depends(get_db)):
+    return await ball_course.playback(session, user, asset, request)
+
+
 @router.api_route("/course/media/{asset}", methods=["GET", "HEAD"])
 async def media(asset: str, request: Request, session: AsyncSession = Depends(get_db, scope="function")):
     header = request.headers.get("authorization")
     scoped = request.cookies.get(ball_course.MEDIA_COOKIE)
-    if header is not None or BROWSER_COOKIE in request.cookies or not scoped:
+    ticket = request.query_params.get("ticket")
+    identity = ball_course.playback_identity(request, asset, ticket) if ticket is not None else None
+    if header is not None or BROWSER_COOKIE in request.cookies or (not scoped and identity is None):
         # An explicitly supplied credential always wins, even if it is invalid.
         if header is not None and not header.strip():
             raise HTTPException(401, "Войдите в личный кабинет")
         user = await get_current_user(request, header or "")
+        if identity is not None:
+            actor = getattr(user, "_impersonated_by", None) or user
+            if (actor.id, user.id) != identity[:2]:
+                raise HTTPException(404, "Материал недоступен")
+            return await ball_course.media_response(session, user, asset, identity[2:])
         return await ball_course.media_response(session, user, asset)
-    actor, effective, grant_id, revision = ball_course.media_identity(scoped)
+    actor, effective, grant_id, revision = identity or ball_course.media_identity(scoped)
     enforce_user_rate_limit(f"ball:{actor}", request.method, request.url.path)
     user = await resolve_user_by_id(session, actor)
     if user is None or not user.is_active or user.id != effective:

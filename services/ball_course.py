@@ -1,15 +1,20 @@
 """Invitation-gated, operator-authored lessons and personal practice marks."""
+import base64
 import hmac
+import ipaddress
 import json
 import os
 import re
 import stat
+import struct
 import time
 from functools import lru_cache
 from pathlib import Path
 
 from fastapi import HTTPException
 from fastapi.responses import FileResponse
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives.ciphers.aead import AESSIV
 from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 
@@ -28,13 +33,18 @@ _PRIVATE = {"Cache-Control": "private, no-store", "Cross-Origin-Resource-Policy"
 MEDIA_COOKIE = "__Secure-ball_media" if config.IS_PRODUCTION else "ball_media"
 MEDIA_COOKIE_PATH = "/api/ball/course/media/"
 MEDIA_TTL = 600
+PLAYBACK_TTL = 135
 
 
-def _signature(payload):
+def _key():
     key = config.MEDIA_SIGNING_KEY or (config.BOT_TOKEN if not config.IS_PRODUCTION else "")
     if not key:
         raise _unavailable()
-    return hmac.digest(key.encode(), ("ball.media.v1:" + payload).encode("ascii"), "sha256").hex()
+    return key.encode()
+
+
+def _signature(payload):
+    return hmac.digest(_key(), ("ball.media.v1:" + payload).encode("ascii"), "sha256").hex()
 
 
 def set_media_cookie(response, user, grant):
@@ -56,6 +66,51 @@ def media_identity(token):
     now = int(time.time())
     if not now < expires <= now + MEDIA_TTL:
         raise unauthorized
+    return actor, effective, grant, revision
+
+
+def _playback_binding(request, asset):
+    # Uvicorn resolves request.client at the trusted loopback proxy boundary.
+    # Never select an address from raw Forwarded / X-Real-IP headers here.
+    if not _ASSET.fullmatch(asset) or Path(asset).suffix not in {".mp4", ".mp3", ".m4a"}:
+        raise HTTPException(404, "Материал недоступен")
+    try:
+        address = ipaddress.ip_address(request.client.host if request.client else "")
+    except ValueError:
+        raise HTTPException(401, "Откройте видео ещё раз") from None
+    return [asset.encode("ascii"), address.packed]
+
+
+def _playback_cipher():
+    return AESSIV(hmac.digest(_key(), b"ball.playback.file.v1", "sha512"))
+
+
+async def playback(session, user, asset, request):
+    grant = await require_invited(session, user)
+    binding = _playback_binding(request, asset)
+    _asset_file(asset)
+    actor = getattr(user, "_impersonated_by", None) or user
+    claims = struct.pack("!5Q", actor.id, user.id, grant.id, grant.revision, int(time.time()) + PLAYBACK_TTL)
+    sealed = _playback_cipher().encrypt(claims, binding)
+    token = base64.urlsafe_b64encode(sealed).rstrip(b"=").decode("ascii")
+    return {"url": MEDIA_COOKIE_PATH + asset + "?ticket=" + token, "expires_in": PLAYBACK_TTL}
+
+
+def playback_identity(request, asset, ticket):
+    binding = _playback_binding(request, asset)
+    invalid = HTTPException(401, "Откройте видео ещё раз")
+    if not re.fullmatch(r"[a-zA-Z0-9_-]{75}", ticket):
+        raise invalid
+    sealed = base64.urlsafe_b64decode(ticket + "=")
+    if base64.urlsafe_b64encode(sealed).rstrip(b"=").decode("ascii") != ticket:
+        raise invalid
+    try:
+        actor, effective, grant, revision, expires = struct.unpack("!5Q", _playback_cipher().decrypt(sealed, binding))
+    except (InvalidTag, ValueError, struct.error):
+        raise invalid from None
+    now = int(time.time())
+    if not now < expires <= now + PLAYBACK_TTL:
+        raise invalid
     return actor, effective, grant, revision
 
 
@@ -127,10 +182,7 @@ async def course(session, user, response, *, issue_cookie):
     return {**catalog, "progress": _progress(await session.get(BallCourseProgress, user.id))}
 
 
-async def media_response(session, user, asset, expected_grant=None):
-    grant = await require_invited(session, user)
-    if expected_grant is not None and (grant.id, grant.revision) != expected_grant:
-        raise HTTPException(404, "Материал недоступен")
+def _asset_file(asset):
     _, _, approved = catalog_files()
     # Use only the server-authored path returned by the allowlist. The request
     # cannot select a path by concatenation or discover neighboring files.
@@ -143,6 +195,14 @@ async def media_response(session, user, asset, expected_grant=None):
         raise HTTPException(404, "Материал недоступен") from None
     if not stat.S_ISREG(info.st_mode) or path.resolve().parent != _directory():
         raise HTTPException(404, "Материал недоступен")
+    return path, info
+
+
+async def media_response(session, user, asset, expected_grant=None):
+    grant = await require_invited(session, user)
+    if expected_grant is not None and (grant.id, grant.revision) != expected_grant:
+        raise HTTPException(404, "Материал недоступен")
+    path, info = _asset_file(asset)
     return FileResponse(path, media_type=_MEDIA_TYPE[path.suffix], stat_result=info, headers=_PRIVATE)
 
 

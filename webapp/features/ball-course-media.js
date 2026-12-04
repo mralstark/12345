@@ -1,6 +1,13 @@
 import { api } from '../core/http.js';
 import { esc } from '../ui/format.js';
 import { modal } from '../ui/dialogs.js';
+import { tg } from '../platform/host.js';
+
+function usesApplePlayer() {
+  const ua = navigator.userAgent;
+  return tg?.platform === 'ios' || /iPhone|iPad|iPod/.test(ua) ||
+    (/AppleWebKit.*Safari/.test(ua) && !/Chrome|Chromium|Android|Edg\//.test(ua));
+}
 
 export function still(asset, alt, zoom = false) {
   if (!asset) return '';
@@ -71,7 +78,31 @@ export function bindMedia(root, current, onDenied, renew) {
     const trigger = container.querySelector('[data-play]');
     const status = container.querySelector('[role=status]');
     const cover = container.querySelector('.course-cover');
-    let activePlayer = null;
+    const asset = container.dataset.coursePlayer;
+    const nativeSrc = '/api/ball/course/media/' + encodeURIComponent(asset);
+    const ticketFirst = usesApplePlayer();
+    const start = Number(container.dataset.start), end = Number(container.dataset.end);
+    let activePlayer = null, ticket = null, ticketExpiresAt = 0, pendingTicket = null, lastPosition = start;
+    function requestTicket() {
+      if (!pendingTicket) pendingTicket = api('/ball/course/playback/' + encodeURIComponent(asset), {
+        cache:'no-store', signal:controller.signal,
+      }).then(lease => {
+        const url = new URL(lease.url, location.origin);
+        if (url.origin !== location.origin || url.pathname !== nativeSrc || url.username || url.password ||
+            url.hash || [...url.searchParams.keys()].join() !== 'ticket' || !url.searchParams.get('ticket') ||
+            !Number.isFinite(lease.expires_in) || lease.expires_in <= 0) {
+          throw new Error('Не удалось получить запись.');
+        }
+        ticketExpiresAt = Date.now() + lease.expires_in * 1000;
+        ticket = url.pathname + url.search;
+        return ticket;
+      }).finally(() => { pendingTicket = null; });
+      return pendingTicket;
+    }
+    // Load only a small access grant. The native player and video requests start on the user's tap.
+    if (ticketFirst) requestTicket().catch(error => {
+      if (live() && [401,403,404].includes(error.status)) onDenied(error);
+    });
     trigger.onclick = () => {
       trigger.disabled = true;
       status.textContent = 'Загружаем запись…';
@@ -81,14 +112,16 @@ export function bindMedia(root, current, onDenied, renew) {
       activePlayer = media;
       media.controls = true; media.playsInline = true; media.preload = 'auto';
       media.setAttribute('aria-label', trigger.textContent.trim());
-      const start = Number(container.dataset.start), end = Number(container.dataset.end);
       const replay = () => {
         media.currentTime = start;
         media.play().catch(() => {});
       };
       let loop = false;
-      media.onloadedmetadata = () => { if (start > 0) media.currentTime = start; };
+      media.onloadedmetadata = () => {
+        if (lastPosition > 0 && lastPosition < media.duration) media.currentTime = lastPosition;
+      };
       media.addEventListener('timeupdate', () => {
+        if (!media.error && media.currentTime > 0) lastPosition = media.currentTime;
         if (!end || media.paused) return;
         if (media.currentTime < start - .1) media.currentTime = start;
         if (media.currentTime >= end) {
@@ -115,9 +148,7 @@ export function bindMedia(root, current, onDenied, renew) {
         };
         media.after(tools);
       }
-      const asset = container.dataset.coursePlayer;
-      const nativeSrc = '/api/ball/course/media/' + encodeURIComponent(asset);
-      let retries = 0, recovering = false;
+      let triedTicket = false, triedBlob = false, recovering = false;
       const connected = () => live() && container.isConnected && activePlayer === media;
       const startPlayer = src => {
         if (!connected()) return;
@@ -129,22 +160,22 @@ export function bindMedia(root, current, onDenied, renew) {
         });
       };
       const failed = () => {
-        activePlayer = null; media.onerror = null; media.remove(); tools?.remove();
+        activePlayer = null; ticket = null; media.onerror = null; media.remove(); tools?.remove();
         cover.hidden = false; trigger.disabled = false;
         status.textContent = 'Запись не загрузилась. Проверьте соединение и нажмите ещё раз.';
       };
       media.onerror = async () => {
         if (!connected() || recovering) return;
+        // A failed system WebKit player is discarded; retry creates a fresh native element.
+        if (ticketFirst) { failed(); return; }
         recovering = true;
         try {
-          if (retries === 0) {
-            retries++;
-            // A long-open lesson can outlive the private streaming cookie.
-            await renew(true);
-            if (connected()) startPlayer(nativeSrc);
-          } else if (retries === 1) {
-            retries++;
-            // Embedded clients which reject cookies may still use the host's Authorization header.
+          if (!triedTicket || (!triedBlob && Date.now() >= ticketExpiresAt)) {
+            triedTicket = true;
+            // Some system players use a separate cookie jar. Give only this file a short-lived URL.
+            startPlayer(await requestTicket());
+          } else if (!triedBlob) {
+            triedBlob = true;
             const blobUrl = await getAsset(asset);
             if (connected()) startPlayer(blobUrl);
           } else failed();
@@ -158,7 +189,16 @@ export function bindMedia(root, current, onDenied, renew) {
       media.addEventListener('loadedmetadata', () => { status.textContent = ''; });
       media.addEventListener('playing', () => { status.textContent = ''; });
       // Assign and play within the tap itself so iOS retains user activation.
-      // Renew early for the next Range requests, and retry after renewal on expiry.
+      // Renew the ordinary media cookie early when returning to a long-open lesson.
+      if (ticketFirst) {
+        if (ticket && Date.now() + 85_000 < ticketExpiresAt) startPlayer(ticket);
+        else requestTicket().then(startPlayer).catch(error => {
+          if (!connected()) return;
+          if ([401,403,404].includes(error.status)) onDenied(error);
+          failed();
+        });
+        return;
+      }
       const refresh = renew(false);
       if (refresh) refresh.catch(error => {
         if (connected() && [401,403,404].includes(error.status)) onDenied(error);

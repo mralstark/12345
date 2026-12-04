@@ -3,8 +3,10 @@ import asyncio
 import json
 
 import pytest
+from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
 
+from api.main import app
 from database.models import BallCourseProgress, BallParticipant
 from tests.conftest import login
 from tests.test_ball import participants  # noqa: F401 — shared synthetic participant fixture
@@ -152,3 +154,48 @@ async def test_native_video_cookie_scope_integrity_expiry_and_actor_priority(cli
     assert (await client.get(path)).status_code == 404
     assert (await client.get(COURSE, headers=header)).status_code == 200
     assert (await client.get(path)).status_code == 200
+
+
+async def test_native_ticket_only_streams_issued_file_for_source_client_and_active_grant(
+    client, library, session, participants, invited, monkeypatch,
+):
+    target, other = participants["corporant"], participants["academist"]
+    header = {"Authorization": "tma " + build_init_data(user=json.dumps({"id": target.telegram_id}))}
+    issue = COURSE + "/playback/section.mp4"
+    assert (await client.get(issue)).status_code == 401
+    for asset in ("poster.jpg", "unknown.mp4", "catalog.json"):
+        assert (await client.get(COURSE + "/playback/" + asset, headers=header)).status_code == 404
+    load = await client.get(issue, headers=header)
+    assert load.status_code == 200 and "no-store" in load.headers["cache-control"]
+    assert load.json()["expires_in"] == ball_course.PLAYBACK_TTL
+    url = load.json()["url"]
+    assert not client.cookies
+    assert (await client.get(url, headers={"Range": "bytes=3-5"})).content == b"345"
+    assert (await client.head(url)).status_code == 200
+    assert (await client.get(url.replace("section.mp4", "full.mp4"))).status_code == 401
+    assert (await client.get(url.replace("section.mp4", "poster.jpg"))).status_code == 404
+    assert (await client.get(url + "x")).status_code == 401
+    assert (await client.get(url, headers={"Authorization": "invalid"})).status_code == 401
+    session.add(BallParticipant(user_id=other.id, invited=True))
+    await session.commit()
+    different = {"Authorization": "tma " + build_init_data(user=json.dumps({"id": other.telegram_id}))}
+    assert (await client.get(url, headers=different)).status_code == 404
+    foreign_peer = ASGITransport(app=app, client=("192.0.2.34", 12345))
+    async with AsyncClient(transport=foreign_peer, base_url="http://test") as foreign:
+        assert (await foreign.get(url, headers={"X-Forwarded-For": "127.0.0.1",
+                                               "X-Real-IP": "127.0.0.1"})).status_code == 401
+    assert (await client.get(url, headers={"X-Forwarded-For": "192.0.2.34"})).status_code == 200
+    with monkeypatch.context() as patch:
+        from types import SimpleNamespace
+        after = int(ball_course.time.time()) + ball_course.PLAYBACK_TTL + 1
+        patch.setattr(ball_course, "time", SimpleNamespace(time=lambda: after))
+        assert (await client.get(url)).status_code == 401
+    invited.invited = False
+    invited.revision += 1
+    await session.commit()
+    assert (await client.get(url, headers={"Range": "bytes=1-2"})).status_code == 404
+    assert (await client.get(issue, headers=header)).status_code == 404
+    invited.invited = True
+    invited.revision += 1
+    await session.commit()
+    assert (await client.get(url)).status_code == 404
