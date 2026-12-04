@@ -59,7 +59,7 @@ async def test_pause_preserves_invitation_materials_and_history_until_reenabled(
     assert (await client.get(f"/api/ball/admin/participants/{target.id}/history")).status_code == 403
     login(target)
     assert (await client.get("/api/me")).json()["ball"] == {"invited": True, "can_manage": False}
-    assert (await client.get("/api/ball/preparation")).json()["url"] == ball_access.MATERIALS_URL
+    assert (await client.get("/api/ball/preparation")).json() == {"title": "Подготовка к балу"}
     login(participants["academist"])
     assert "ball" not in (await client.get("/api/me")).json()
     assert (await client.get("/api/ball/preparation")).status_code == 404

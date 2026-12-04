@@ -1,0 +1,952 @@
+/* Conversation directory, short-lived per-account drafts and accessible dialogs. */
+(() => {
+  'use strict';
+  const kinds = {
+    direct: 'Личный чат',
+    group: 'Группа',
+    region: 'Регион',
+    cell: 'Вузовская ячейка',
+    task: 'Задача',
+    announcements: 'Объявления'
+  };
+  const icons = {
+    compose: 'M13 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-7 M12 14l-3 1 1-3 9-9 2 2z',
+    search: 'M20 20l-5-5 M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0',
+    back: 'M15 5l-7 7 7 7',
+    more: 'M5 12h.01 M12 12h.01 M19 12h.01',
+    send: 'M5 12l14-8-4 16-4-6-6-2z M11 14l8-10',
+    file: 'M8 13l6-6a2 2 0 0 1 3 3l-7 7a4 4 0 0 1-6-6l9-9',
+    mic: 'M9 10V6a3 3 0 0 1 6 0v4a3 3 0 0 1-6 0 M5 10a7 7 0 0 0 14 0 M12 17v4 M9 21h6',
+    close: 'M6 6l12 12 M18 6L6 18',
+    down: 'M5 9l7 7 7-7',
+    chat: 'M4 5h16v12H9l-5 4V5z',
+    settings: 'M4 7h7m4 0h5 M4 17h3m4 0h9 M11 4v6 M7 14v6',
+    people:
+      'M5 20v-2a5 5 0 0 1 10 0v2 M10 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M17 5a4 4 0 0 1 0 7m1 2a5 5 0 0 1 3 5'
+  };
+  function el(tag, cls, text) {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+  function markedText(text, ranges, excerpt = false) {
+    if (!excerpt && !ranges?.length) return text;
+    // The search API returns Unicode character positions, including for emoji.
+    const characters = Array.from(text);
+    const first = ranges?.[0]?.[0] || 0;
+    const start = excerpt ? Math.max(0, Math.min(first - 48, characters.length - 280)) : 0;
+    const end = excerpt ? Math.min(characters.length, start + 280) : characters.length;
+    const result = document.createDocumentFragment();
+    if (start) result.append('…');
+    let offset = start;
+    for (const [left, right] of ranges || []) {
+      if (left >= end) break;
+      if (left > offset) result.append(characters.slice(offset, left).join(''));
+      offset = Math.min(right, end);
+      result.append(el('mark', 'chat-match', characters.slice(left, offset).join('')));
+    }
+    if (offset < end) result.append(characters.slice(offset, end).join(''));
+    if (end < characters.length) result.append('…');
+    return result;
+  }
+  function icon(name) {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('aria-hidden', 'true');
+    const path = document.createElementNS(svg.namespaceURI, 'path');
+    path.setAttribute('d', icons[name]);
+    svg.append(path);
+    return svg;
+  }
+  function button(label, fn, options = {}) {
+    const node = el('button', options.className || 'chat-button');
+    node.type = 'button';
+    if (options.icon) node.append(icon(options.icon));
+    if (options.iconOnly) {
+      node.title = label;
+      node.setAttribute('aria-label', label);
+    } else node.append(document.createTextNode(label));
+    node.onclick = async () => {
+      if (node.getAttribute('aria-busy') === 'true' || node.disabled) return;
+      node.setAttribute('aria-busy', 'true');
+      try {
+        await fn(node);
+      } catch (error) {
+        if (error.name !== 'AbortError' && node.isConnected) {
+          const target = node.closest('.chat-dialog, .chat-room, .chat-list')?.querySelector('[data-status]');
+          if (target) {
+            target.textContent = error.message || 'Не удалось выполнить действие. Повторите ещё раз.';
+            target.hidden = false;
+          }
+        }
+      } finally {
+        node.removeAttribute('aria-busy');
+      }
+    };
+    return node;
+  }
+  let fieldSerial = 0;
+  function field(label, control) {
+    const wrap = el('label', 'chat-field');
+    const caption = el('span', '', label);
+    caption.id = 'chat-field-label-' + (++fieldSerial);
+    control.setAttribute('aria-labelledby', caption.id);
+    wrap.append(caption, control);
+    return wrap;
+  }
+  function input(type, placeholder) {
+    const i = el('input');
+    i.type = type;
+    if (placeholder) i.placeholder = placeholder;
+    return i;
+  }
+  function select(options, value) {
+    const control = el('select');
+    for (const [val, name] of options) {
+      const item = el('option', '', name);
+      item.value = val;
+      control.append(item);
+    }
+    if (value !== undefined && value !== null) control.value = String(value);
+    return control;
+  }
+  function status() {
+    const n = el('p', 'chat-status');
+    n.dataset.status = '';
+    n.setAttribute('role', 'status');
+    return n;
+  }
+  const viewKit = {el, markedText, button, field, input, select, status, icon, kinds};
+  const volatileDrafts = new Map();
+  // File objects are never written to browser storage. A same-document back/forward
+  // keeps the selection; reloading lets the author choose the file again.
+  const selections = new Map();
+  const ttl = 12 * 60 * 60 * 1000;
+  function drafts(ctx) {
+    const owner = ctx.actor;
+    const selectionKey = (id) => owner + ':' + id;
+    for (const [key, item] of selections) if (item.at < Date.now() - ttl) selections.delete(key);
+    function read() {
+      let data;
+      try {
+        data = JSON.parse(sessionStorage.getItem(ctx.key));
+      } catch (_) {}
+      if (volatileDrafts.has(owner)) data = volatileDrafts.get(owner);
+      if (!data || data.owner !== owner || !data.rooms) data = {owner, rooms: {}};
+      Object.keys(data.rooms).forEach((id) => {
+        if (data.rooms[id].at < Date.now() - ttl) delete data.rooms[id];
+      });
+      return data;
+    }
+    function persist(data) {
+      if (!ctx.current()) return;
+      volatileDrafts.set(owner, data);
+      try {
+        if (Object.keys(data.rooms).length) sessionStorage.setItem(ctx.key, JSON.stringify(data));
+        else sessionStorage.removeItem(ctx.key);
+      } catch (_) {
+        /* Within this document the draft still survives navigation. */
+      }
+    }
+    const initial = read();
+    persist(initial);
+    return {
+      get(id) {
+        return read().rooms[id] || {text: '', mentions: [], files: []};
+      },
+      set(id, draft) {
+        const data = read();
+        data.rooms[id] = {...draft, at: Date.now()};
+        persist(data);
+      },
+      remove(id) {
+        const data = read();
+        delete data.rooms[id];
+        selections.delete(selectionKey(id));
+        persist(data);
+      },
+      file(id) {
+        return selections.get(selectionKey(id));
+      },
+      select(id, file, kind) {
+        if (file) selections.set(selectionKey(id), {file, kind, at: Date.now()});
+        else selections.delete(selectionKey(id));
+      },
+      ids() {
+        const ids = new Set(Object.keys(read().rooms).map(Number));
+        const prefix = owner + ':';
+        for (const key of selections.keys()) {
+          if (key.startsWith(prefix)) ids.add(Number(key.slice(prefix.length)));
+        }
+        return ids;
+      },
+      reconcile(ids) {
+        const data = read();
+        this.ids().forEach((id) => {
+          if (!ids.has(id)) {
+            delete data.rooms[id];
+            selections.delete(selectionKey(id));
+          }
+        });
+        persist(data);
+      }
+    };
+  }
+  function mount(root, ctx) {
+    const life = new AbortController(),
+      signal = life.signal,
+      draftStore = drafts(ctx);
+    let active = null,
+      room = null,
+      generation = 0,
+      releaseBack = null,
+      timer = null,
+      dialog = null;
+    let listItems = [],
+      archive = false,
+      fingerprint = '',
+      pull = 0,
+      retryCount = 0,
+      initialLink = ctx.link,
+      roomReturn = null,
+      searchRooms = null;
+    root.className = 'chat-workspace';
+    const list = el('section', 'chat-list');
+    list.setAttribute('aria-label', 'Разговоры');
+    const listHead = el('header', 'chat-heading'),
+      title = el('h1', '', 'Чаты'),
+      tools = el('div', 'chat-tools');
+    const actions = button('Новый чат', newChat, {icon: 'compose', iconOnly: true});
+    tools.append(
+      button('Поиск по сообщениям', () => search(), {icon: 'search', iconOnly: true}),
+      actions,
+      button('Настройки чатов', directorySettings, {icon: 'settings', iconOnly: true})
+    );
+    listHead.append(title, tools);
+    const filter = input('search', 'Найти чат');
+    filter.setAttribute('aria-label', 'Фильтр по названию чата');
+    const group = el('div', 'chat-switch');
+    group.setAttribute('aria-label', 'Список разговоров');
+    const currentBtn = button('Входящие', () => chooseArchive(false)),
+      archivedBtn = button('Архив', () => chooseArchive(true));
+    group.append(currentBtn, archivedBtn);
+    const listStatus = status(),
+      rows = el('div', 'chat-rows'),
+      details = el('section', 'chat-details');
+    details.setAttribute('aria-label', 'Разговор');
+    list.append(listHead, filter, group, listStatus, rows);
+    root.append(list, details);
+    function valid() {
+      return !signal.aborted && root.isConnected && ctx.current();
+    }
+    function emptyDetail() {
+      details.replaceChildren(el('p', 'chat-centered', 'Выберите разговор'));
+    }
+    emptyDetail();
+    function sheet(title, build) {
+      const local = new AbortController();
+      ctx.modal(title, '<div class="chat-dialog"></div>', (node) => {
+        const content = node.querySelector('.chat-dialog'),
+          msg = status();
+        content.append(msg);
+        dialog = content;
+        Promise.resolve()
+          .then(() => build(content, msg, local.signal))
+          .catch((err) => {
+            if (!local.signal.aborted) msg.textContent = err.message;
+          });
+        ctx.onModalClose(() => {
+          local.abort();
+          if (dialog === content) dialog = null;
+        });
+      });
+    }
+    function api(path, options = {}) {
+      return ctx.api(path, {signal, ...options});
+    }
+    function chooseArchive(next) {
+      archive = next;
+      paintList();
+    }
+    function paintList() {
+      if (!valid()) return;
+      currentBtn.setAttribute('aria-pressed', String(!archive));
+      archivedBtn.setAttribute('aria-pressed', String(archive));
+      const q = filter.value.trim().toLocaleLowerCase('ru'),
+        focused = rows.contains(document.activeElement) && document.activeElement?.dataset.room;
+      const matches = listItems.filter(
+        (r) =>
+          Boolean(r.archived) === archive &&
+          String(r.title || '')
+            .toLocaleLowerCase('ru')
+            .includes(q)
+      );
+      matches.sort((a, b) => Number(b.pinned) - Number(a.pinned));
+      rows.replaceChildren();
+      if (!matches.length) {
+        rows.append(
+          el(
+            'p',
+            'chat-empty',
+            q ? 'Такого чата нет' : archive ? 'В архиве пока пусто' : 'Переписок пока нет'
+          )
+        );
+        if (!q && !archive) rows.append(button('Начать разговор', newChat, {icon: 'compose'}));
+      }
+      for (const r of matches) {
+        const row = button('', () => openRoom(r), {className: 'chat-row'});
+        row.dataset.room = r.id;
+        row.setAttribute('aria-current', String(r.id === room?.id));
+        const name = r.title || kinds[r.kind] || 'Разговор',
+          caption = el('span', 'chat-row-body');
+        const avatar = el(
+          'span',
+          'chat-avatar',
+          name
+            .split(/\s+/)
+            .slice(0, 2)
+            .map((p) => p[0] || '')
+            .join('')
+            .toLocaleUpperCase('ru')
+        );
+        avatar.setAttribute('aria-hidden', 'true');
+        const subtitle = [
+          r.pinned ? 'Закреплён' : '',
+          r.state === 'pending'
+            ? 'Приглашение'
+            : r.awaiting_acceptance
+              ? 'Ожидает принятия'
+              : r.last_preview || kinds[r.kind]
+        ]
+          .filter(Boolean)
+          .join(' · ');
+        caption.append(el('strong', '', name), el('small', '', subtitle));
+        row.append(avatar, caption);
+        const when = r.last_activity_at && new Date(r.last_activity_at);
+        if (when && Number.isFinite(when.getTime())) {
+          const today = when.toDateString() === new Date().toDateString();
+          const t = el(
+            'time',
+            'chat-row-time',
+            new Intl.DateTimeFormat(
+              'ru-RU',
+              today ? {hour: '2-digit', minute: '2-digit'} : {day: 'numeric', month: 'short'}
+            ).format(when)
+          );
+          t.dateTime = when.toISOString();
+          row.append(t);
+        }
+        if (r.unread) {
+          const n = el('span', 'chat-badge', r.unread > 99 ? '99+' : r.unread);
+          n.setAttribute('aria-label', 'Непрочитанных ' + r.unread);
+          row.append(n);
+        }
+        rows.append(row);
+      }
+      if (focused) rows.querySelector('[data-room="' + Number(focused) + '"]')?.focus({preventScroll: true});
+    }
+    filter.oninput = paintList;
+    function clearRoom(purge = false) {
+      initialLink = null;
+      generation++;
+      if (purge && room) draftStore.remove(room.id);
+      active?.dispose();
+      active = null;
+      room = null;
+      releaseBack?.();
+      releaseBack = null;
+      root.classList.remove('chat-open');
+      emptyDetail();
+      paintList();
+      roomReturn = null;
+    }
+    function back() {
+      const old = room?.id,
+        callback = roomReturn;
+      clearRoom();
+      if (callback) {
+        callback().catch((e) => {
+          if (valid()) listStatus.textContent = e.message;
+        });
+        return;
+      }
+      rows.querySelector('[data-room="' + Number(old) + '"]')?.focus({preventScroll: true});
+    }
+    function revoked(text) {
+      if (!valid()) return;
+      if (dialog) ctx.closeModal(true);
+      clearRoom(true);
+      listStatus.textContent = text || 'Доступ к разговору закрыт.';
+    }
+    async function refreshList() {
+      const id = ++pull;
+      const [inbox, archived] = await Promise.all([
+        api('/conversations'),
+        api('/conversations?archived=true')
+      ]);
+      if (!valid() || id !== pull) return;
+      const items = [...(inbox.items || []), ...(archived.items || [])],
+        mark = JSON.stringify(items);
+      const readable = new Set(items.filter(r => r.state === 'active' && !r.awaiting_acceptance).map(r => r.id));
+      const openId = room?.id;
+      let updated = openId && items.find(r => r.id === openId);
+      // A person may open a hidden conversation from a search result or an old bookmark.
+      if (openId && !updated) {
+        try {
+          updated = await api('/conversations/' + openId);
+          if (updated.state === 'active' && !updated.awaiting_acceptance) readable.add(openId);
+        } catch (e) {
+          if (e.status !== 404 && e.status !== 403) throw e;
+        }
+      }
+      const localIds = new Set([...draftStore.ids(), ...(searchRooms || [])]);
+      const unlisted = [...localIds].filter(cid => cid !== openId && !readable.has(cid));
+      for (let i = 0; i < unlisted.length; i += 50) {
+        const grants = await api('/conversations/check-access', {
+          method: 'POST', body: {ids: unlisted.slice(i, i + 50)}
+        });
+        for (const cid of grants.ids) readable.add(cid);
+      }
+      if (!valid() || id !== pull || openId !== room?.id) return;
+      if (searchRooms && [...searchRooms].some(cid => localIds.has(cid) && !readable.has(cid))) {
+        ctx.closeModal(true);
+        listStatus.textContent = 'Доступ к результату поиска изменился.';
+      }
+      listItems = items;
+      draftStore.reconcile(readable);
+      if (room && !updated) revoked();
+      else if (updated && active) {
+        room = updated;
+        active.update(updated);
+      }
+      if (mark !== fingerprint) {
+        fingerprint = mark;
+        paintList();
+      }
+      ctx.unread((inbox.items || []).reduce((sum, r) => sum + Number(r.unread || 0), 0));
+    }
+    async function openRoom(target, around, returnAction, searchHit) {
+      if (!valid()) return;
+      clearRoom();
+      room = target;
+      roomReturn = returnAction;
+      root.classList.add('chat-open');
+      paintList();
+      releaseBack = ctx.pushBackLayer(back);
+      const current = ++generation;
+      active = window.CabinetMessengerRoom({
+        ...ctx,
+        ...viewKit,
+        sheet,
+        api,
+        drafts: draftStore,
+        room,
+        searchHit,
+        root: details,
+        back,
+        backLabel: returnAction ? 'Назад к задаче' : 'К списку чатов',
+        search,
+        valid: () => valid() && current === generation,
+        refreshList,
+        revoked
+      });
+      await active.start(around);
+    }
+    async function resolveLink(link, searchHit) {
+      const before = generation;
+      let target;
+      if (link.kind) target = await api('/conversations', {method: 'POST', body: link});
+      else target = listItems.find((r) => r.id === link.id) || (await api('/conversations/' + link.id));
+      if (!valid()) return;
+      if (link.kind) await refreshList();
+      if (!valid() || generation !== before) return;
+      const returnAction = link.kind === 'task'
+        ? () => ctx.task(link.context_id)
+        : target.id === room?.id ? roomReturn : null;
+      await openRoom(target, link.message_id, returnAction, searchHit);
+    }
+    async function createRoom(body) {
+      const next = await api('/conversations', {method: 'POST', body});
+      if (!valid() || !dialog) return;
+      ctx.closeModal(true);
+      await refreshList();
+      await openRoom(next);
+    }
+    function newChat() {
+      sheet('Новый чат', async (container, msg, scope) => {
+        const allowed = [
+          ['direct', 'Личный чат'],
+          ['code', 'По коду приглашения'],
+          ['group', 'Группа']
+        ];
+        const contexts = (await api('/contexts', {signal: scope})).items || [];
+        if (scope.aborted || !valid()) return;
+        if (contexts.some((c) => c.kind === 'region')) allowed.push(['region', 'Чат региона']);
+        if (contexts.some((c) => c.kind === 'cell')) allowed.push(['cell', 'Чат вузовской ячейки']);
+        const kind = select(allowed),
+          panel = el('div', 'chat-form');
+        container.append(field('Вид разговора', kind), panel);
+        let queryVersion = 0,
+          debounce;
+        scope.addEventListener('abort', () => clearTimeout(debounce), {once: true});
+        function rebuild() {
+          clearTimeout(debounce);
+          ++queryVersion;
+          panel.replaceChildren();
+          msg.textContent = '';
+          if (kind.value === 'code') {
+            const code = input('text');
+            code.autocomplete = 'off';
+            code.maxLength = 160;
+            panel.append(
+              field('Код от собеседника', code),
+              button(
+                'Запросить переписку',
+                () => {
+                  if (!code.value.trim()) throw new Error('Вставьте код приглашения.');
+                  return createRoom({kind: 'direct', invite_code: code.value.trim()});
+                },
+                {className: 'chat-primary'}
+              )
+            );
+            return;
+          }
+          if (!['direct', 'group'].includes(kind.value)) {
+            const choices = contexts.filter((c) => c.kind === kind.value).map((c) => [c.id, c.title]);
+            const context = select(choices);
+            panel.append(
+              field('Область', context),
+              button('Открыть разговор', () =>
+                createRoom({kind: kind.value, context_id: Number(context.value)})
+              )
+            );
+            return;
+          }
+          const title = input('text');
+          title.maxLength = 120;
+          const people = el('div', 'chat-options'),
+            q = input('search', 'Имя или фамилия'),
+            selected = new Map();
+          const selections = el('div', 'chat-tags');
+          const isGroup = kind.value === 'group';
+          if (isGroup) panel.append(field('Название группы', title));
+          panel.append(field('Участники', q), selections, people);
+          function choices() {
+            selections.replaceChildren();
+            for (const [id, name] of selected)
+              selections.append(
+                button(
+                  name + ' ×',
+                  () => {
+                    selected.delete(id);
+                    choices();
+                    load();
+                  },
+                  {className: 'chat-chip'}
+                )
+              );
+          }
+          async function load() {
+            const token = ++queryVersion;
+            msg.textContent = 'Ищем участников…';
+            try {
+              const data = await api('/contacts?q=' + encodeURIComponent(q.value.trim()), {signal: scope});
+              if (!valid() || scope.aborted || token !== queryVersion) return;
+              msg.textContent = '';
+              people.replaceChildren();
+              for (const person of data.items || [])
+                if (person.id !== ctx.actor && !selected.has(person.id)) {
+                  people.append(
+                    button(
+                      person.name,
+                      () =>
+                        isGroup
+                          ? (selected.set(person.id, person.name), choices(), load())
+                          : createRoom({kind: 'direct', user_id: person.id}),
+                      {className: 'chat-option'}
+                    )
+                  );
+                }
+              if (!people.childElementCount) people.append(el('p', 'chat-empty', 'Участники не найдены'));
+            } catch (e) {
+              if (!scope.aborted && token === queryVersion) msg.textContent = e.message;
+            }
+          }
+          q.oninput = () => {
+            ++queryVersion;
+            clearTimeout(debounce);
+            debounce = setTimeout(load, 220);
+          };
+          if (isGroup)
+            panel.append(
+              button(
+                'Создать группу',
+                () => {
+                  if (!title.value.trim()) {
+                    title.focus();
+                    throw new Error('Введите название группы.');
+                  }
+                  return createRoom({
+                    kind: 'group',
+                    title: title.value.trim(),
+                    member_ids: [...selected.keys()]
+                  });
+                },
+                {className: 'chat-primary'}
+              )
+            );
+          void load();
+        }
+        kind.onchange = rebuild;
+        rebuild();
+      });
+    }
+    function directorySettings() {
+      sheet('Настройки чатов', async (container, msg, scope) => {
+        const conf = await api('/contact-settings', {signal: scope});
+        if (scope.aborted) return;
+        const allow = input('checkbox');
+        allow.checked = Boolean(conf.allow_requests);
+        container.append(field('Принимать запросы на переписку', allow));
+        allow.onchange = async () => {
+          const value = allow.checked;
+          allow.disabled = true;
+          try {
+            await api('/contact-settings', {method: 'PATCH', body: {allow_requests: value}, signal: scope});
+            if (!scope.aborted) msg.textContent = 'Настройка сохранена.';
+          } catch (e) {
+            if (!scope.aborted) {
+              allow.checked = !value;
+              msg.textContent = e.message;
+            }
+          } finally {
+            allow.disabled = false;
+          }
+        };
+        container.append(
+          button('Получить код для нового собеседника', async () => {
+            const invitation = await api('/invite-code', {method: 'POST', signal: scope});
+            if (scope.aborted) return;
+            const code = input('text');
+            code.value = invitation.code;
+            code.readOnly = true;
+            const existing = container.querySelector('[data-code]');
+            existing?.remove();
+            const block = el('div', 'chat-form');
+            block.dataset.code = '';
+            block.append(
+              field('Одноразовый код на 24 часа', code),
+              el(
+                'p',
+                'chat-muted',
+                'Передайте код лично тому, от кого ждёте запрос. Подтверждение придёт сюда.'
+              )
+            );
+            container.append(block);
+            code.focus();
+            code.select();
+          })
+        );
+        container.append(
+          button('Заблокированные собеседники', () =>
+            sheet('Заблокированные', async (box, msg, scope) => {
+              const result = await api('/blocks', {signal: scope});
+              if (scope.aborted) return;
+              if (!result.items?.length) msg.textContent = 'Вы никого не заблокировали.';
+              for (const person of result.items || [])
+                box.append(
+                  button('Разблокировать · ' + person.name, async () => {
+                    await api('/blocks/' + person.id, {method: 'DELETE'});
+                    if (valid() && !scope.aborted) {
+                      ctx.closeModal(true);
+                      await refreshList();
+                    }
+                  })
+                );
+            })
+          )
+        );
+        if (ctx.me.role === 'superuser' || ctx.me.roles?.includes('superuser'))
+          container.append(
+            button('Жалобы на сообщения', () =>
+              sheet('Жалобы на сообщения', async (box, msg, scope) => {
+                const result = await api('/reports', {signal: scope});
+                if (scope.aborted) return;
+                if (!result.items?.length) msg.textContent = 'Открытых жалоб нет.';
+                for (const report of result.items || []) {
+                  const item = el('article', 'chat-report');
+                  item.append(
+                    el('strong', '', 'Жалоба № ' + report.id),
+                    el('p', '', report.reason),
+                    el('blockquote', '', report.excerpt || 'Сообщение удалено'),
+                    button('Закрыть жалобу', async () => {
+                      await api('/reports/' + report.id + '/resolve', {method: 'POST'});
+                      if (!scope.aborted) {
+                        item.remove();
+                        msg.textContent = 'Жалоба закрыта.';
+                      }
+                    })
+                  );
+                  box.append(item);
+                }
+              })
+            )
+          );
+      });
+    }
+    function search(onlyRoom) {
+      sheet('Поиск по сообщениям', async (container, msg, scope) => {
+        const shownRooms = new Set();
+        searchRooms = shownRooms;
+        scope.addEventListener('abort', () => {
+          if (searchRooms === shownRooms) searchRooms = null;
+        }, {once: true});
+        const q = input('search', 'Слово или фраза'),
+          form = el('form', 'chat-form'),
+          extra = el('details'),
+          summary = el('summary', '', 'Фильтры');
+        const author = select([['', 'Все авторы']]),
+          since = input('date'),
+          until = input('date'),
+          file = input('checkbox');
+        extra.append(
+          summary,
+          field('Автор', author),
+          field('С даты', since),
+          field('По дату', until),
+          field('С вложениями', file)
+        );
+        const submit = el('button', 'chat-primary', 'Найти');
+        submit.type = 'submit';
+        form.append(field('Текст сообщения', q), extra, submit);
+        const results = el('div', 'chat-options');
+        container.append(form, results);
+        if (onlyRoom) {
+          const calendar = el('details');
+          const day = input('date');
+          day.required = true;
+          calendar.append(el('summary', '', 'Перейти к дате'), field('День переписки', day));
+          calendar.append(button('Открыть начало дня', async () => {
+            if (!day.reportValidity()) return;
+            const start = new Date(day.value + 'T00:00:00');
+            const end = new Date(start);
+            end.setDate(end.getDate() + 1);
+            const params = new URLSearchParams({start: start.toISOString(), end: end.toISOString()});
+            const data = await api('/conversations/' + onlyRoom + '/day?' + params, {signal: scope});
+            if (scope.aborted || !valid()) return;
+            if (!data.message_id) {
+              msg.textContent = 'За этот день сообщений нет.';
+              return;
+            }
+            ctx.closeModal(true);
+            await resolveLink({id: onlyRoom, message_id: data.message_id});
+          }));
+          container.insertBefore(calendar, form);
+        }
+        q.focus();
+        let nextAuthor = 0;
+        const moreAuthors = button('Ещё авторы', loadAuthors);
+        moreAuthors.hidden = true;
+        author.parentElement.after(moreAuthors);
+        async function loadAuthors() {
+          const params = new URLSearchParams({after: String(nextAuthor)});
+          if (onlyRoom) params.set('conversation_id', onlyRoom);
+          moreAuthors.disabled = true;
+          try {
+            const data = await api('/search/authors?' + params, {signal: scope});
+            if (scope.aborted) return;
+            for (const person of data.items) {
+              const label = person.id === ctx.actor ? 'Я · ' + person.name : person.name;
+              const option = el('option', '', label);
+              option.value = person.id;
+              author.append(option);
+            }
+            nextAuthor = data.next_after;
+            moreAuthors.hidden = nextAuthor === null;
+            moreAuthors.textContent = 'Ещё авторы';
+          } catch (error) {
+            if (scope.aborted) return;
+            moreAuthors.hidden = false;
+            moreAuthors.textContent = 'Повторить загрузку авторов';
+            msg.textContent = error.message;
+          } finally {
+            moreAuthors.disabled = false;
+          }
+        }
+        extra.addEventListener('toggle', () => {
+          if (extra.open && nextAuthor === 0 && !moreAuthors.disabled) void loadAuthors();
+        });
+        let token = 0,
+          cursor = null,
+          lastQuery = '';
+        async function run(more) {
+          if (!q.value.trim() && !since.value && !until.value && !file.checked && !author.value) {
+            msg.textContent = 'Введите текст или выберите фильтр.';
+            return;
+          }
+          if (since.value && until.value && since.value > until.value) {
+            msg.textContent = 'Проверьте диапазон дат.';
+            return;
+          }
+          const current = ++token;
+          const params = new URLSearchParams();
+          const end = until.value ? new Date(until.value + 'T23:59:59.999') : null,
+            start = since.value ? new Date(since.value + 'T00:00:00') : null;
+          for (const [key, value] of Object.entries({
+            q: q.value.trim(),
+            from_date: start?.toISOString(),
+            to_date: end?.toISOString(),
+            author_id: author.value,
+            conversation_id: onlyRoom,
+            has_file: file.checked ? 'true' : ''
+          }))
+            if (value) params.set(key, value);
+          const query = params.toString();
+          if (more && query === lastQuery && cursor) params.set('before', cursor);
+          else {
+            cursor = null;
+            results.replaceChildren();
+            shownRooms.clear();
+          }
+          lastQuery = query;
+          submit.disabled = true;
+          msg.textContent = 'Ищем…';
+          try {
+            const data = await api('/search?' + params, {signal: scope});
+            if (scope.aborted || current !== token) return;
+            results.querySelector('[data-next]')?.remove();
+            msg.textContent = '';
+            for (const m of data.items || []) {
+              shownRooms.add(m.conversation_id);
+              const author = m.author_name || 'Участник';
+              const plainText = m.text || 'Вложение';
+              const excerpt = el('span');
+              excerpt.append(markedText(plainText, m.match_ranges, true));
+              const entry = button(
+                '',
+                async () => {
+                  ctx.closeModal(true);
+                  await resolveLink({id: m.conversation_id, message_id: m.id}, {
+                    id: m.id, version: m.version, ranges: m.match_ranges
+                  });
+                },
+                {className: 'chat-option'}
+              );
+              entry.setAttribute('aria-label', author + ' · ' + excerpt.textContent);
+              entry.append(el('strong', '', author), excerpt);
+              results.append(entry);
+            }
+            cursor = data.next_before ?? data.next_cursor;
+            if (cursor) {
+              const moreBtn = button('Показать ещё', () => run(true));
+              moreBtn.dataset.next = '';
+              results.append(moreBtn);
+            }
+            if (!results.childElementCount) msg.textContent = 'Сообщения не найдены.';
+          } catch (e) {
+            if (!scope.aborted && current === token) msg.textContent = e.message;
+          } finally {
+            if (!scope.aborted && current === token) submit.disabled = false;
+          }
+        }
+        form.onsubmit = (e) => {
+          e.preventDefault();
+          void run(false);
+        };
+      });
+    }
+    async function tick() {
+      clearTimeout(timer);
+      if (!valid()) return;
+      let completedPoll = false;
+      if (!document.hidden && navigator.onLine !== false) {
+        try {
+          if (!active || active.listDue()) await refreshList();
+          if (!valid()) return;
+          if (initialLink) {
+            const link = initialLink, before = generation;
+            initialLink = null;
+            try {
+              await resolveLink(link);
+              if (valid()) listStatus.textContent = '';
+            } catch (e) {
+              const temporary = !e.status || e.status === 408 || e.status === 429 || e.status >= 500;
+              if (valid() && generation === before && temporary) initialLink = link;
+              throw e;
+            }
+          }
+          if (active) completedPoll = await active.sync();
+          retryCount = 0;
+        } catch (e) {
+          if (!valid()) return;
+          retryCount++;
+          if ([401, 403].includes(e.status)) {
+            revoked();
+            listItems = [];
+            fingerprint = '';
+            draftStore.reconcile(new Set());
+            paintList();
+          }
+          listStatus.textContent = e.message;
+        }
+      }
+      if (valid()) {
+        const delay = completedPoll ? 120 : active ? 850 : 4500;
+        timer = setTimeout(tick, delay * Math.min(8, 2 ** retryCount) + Math.random() * 120);
+      }
+    }
+    function wake() {
+      if (!document.hidden && !signal.aborted) {
+        clearTimeout(timer);
+        timer = setTimeout(tick, 120);
+      }
+    }
+    document.addEventListener('visibilitychange', wake, {signal});
+    window.addEventListener('online', wake, {signal});
+    const vv = window.visualViewport;
+    function layout() {
+      const bounds = root.getBoundingClientRect(),
+        dock = document.getElementById('tabs')?.getBoundingClientRect();
+      const visibleTop = vv?.offsetTop || 0,
+        visibleBottom = visibleTop + (vv?.height || innerHeight);
+      // Desktop navigation sits beside the conversation. Only a dock crossing this
+      // column can cover the composer at the bottom of the visible viewport.
+      const across = dock && dock.width > 0 && dock.right > bounds.left + 8 && dock.left < bounds.right - 8;
+      const end =
+        across && dock.top > Math.max(bounds.top, visibleTop)
+          ? Math.min(dock.top, visibleBottom)
+          : visibleBottom;
+      root.style.setProperty(
+        '--chat-height',
+        Math.max(150, Math.floor(end - Math.max(bounds.top, visibleTop) - 10)) + 'px'
+      );
+    }
+    vv?.addEventListener('resize', layout, {signal});
+    vv?.addEventListener('scroll', layout, {signal});
+    window.addEventListener('resize', layout, {signal});
+    layout();
+    const observer = window.ResizeObserver ? new ResizeObserver(layout) : null;
+    for (const n of [document.getElementById('tabs'), document.querySelector('.topbar')])
+      if (n) observer?.observe(n);
+    void tick();
+    return {
+      dispose() {
+        clearTimeout(timer);
+        observer?.disconnect();
+        life.abort();
+        active?.dispose();
+        releaseBack?.();
+        if (dialog?.isConnected) ctx.closeModal(true);
+        root.replaceChildren();
+      }
+    };
+  }
+  window.CabinetMessenger = {
+    mount,
+    clearMemory() {
+      volatileDrafts.clear();
+      selections.clear();
+    }
+  };
+})();

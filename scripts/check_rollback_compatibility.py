@@ -31,7 +31,7 @@ def archive_supports_web_identities(path):
         return source is not None and b'resolve_user_by_id' in source.read()
 
 
-async def safe_to_restore(path):
+async def safe_to_restore(path, *, before_messaging_inventory=False):
     filters_drafts = archive_filters_drafts(path)
     supports_web = archive_supports_web_identities(path)
     async with engine.connect() as conn:
@@ -44,7 +44,12 @@ async def safe_to_restore(path):
             # Having encryption helpers is insufficient: an older reader may
             # reject the new authenticated inventory after an additive release.
             state = (await conn.execute(text("SELECT schema_hash FROM data_encryption_state WHERE id=1"))).scalar_one_or_none()
-            if state != archive_encryption_schema(path):
+            wanted = archive_encryption_schema(path)
+            if before_messaging_inventory:
+                from database.encryption_state import PRE_MESSAGING_HASH, schema_hash
+                if wanted != PRE_MESSAGING_HASH or state != schema_hash():
+                    return False
+            elif state != wanted:
                 return False
         if not supports_web and {'external_identities','users'} <= tables:
             web_users = await conn.scalar(text("SELECT count(*) FROM external_identities e JOIN users u ON u.id=e.user_id WHERE u.telegram_id IS NULL"))
@@ -78,7 +83,9 @@ def archive_encryption_schema(path):
 
 async def main():
     try:
-        safe = await safe_to_restore(sys.argv[1])
+        preflight = sys.argv[1:2] == ["--pre-messaging"]
+        safe = await safe_to_restore(sys.argv[2] if preflight else sys.argv[1],
+                                     before_messaging_inventory=preflight)
     except Exception:
         safe = False
     finally:

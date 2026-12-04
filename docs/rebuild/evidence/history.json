@@ -1,0 +1,320 @@
+{
+  "revision": "be03b53a62e73cf5d4c00d8103e2d91c1d3029ed",
+  "workingTreeModified": true,
+  "platform": "win32",
+  "fixtureMessages": 10000,
+  "needlePosition": 401,
+  "viewport": {
+    "width": 390,
+    "height": 844
+  },
+  "samples": [
+    {
+      "label": "latest",
+      "rows": 40,
+      "transcriptNodes": 365,
+      "documentNodes": 513,
+      "usedJsHeapBytes": 2215868,
+      "totalJsHeapBytes": 2940928
+    },
+    {
+      "label": "earlier-1",
+      "rows": 80,
+      "transcriptNodes": 725,
+      "documentNodes": 873,
+      "usedJsHeapBytes": 2830076,
+      "totalJsHeapBytes": 3260416
+    },
+    {
+      "label": "earlier-2",
+      "rows": 90,
+      "transcriptNodes": 815,
+      "documentNodes": 963,
+      "usedJsHeapBytes": 2883200,
+      "totalJsHeapBytes": 3260416
+    },
+    {
+      "label": "earlier-3",
+      "rows": 90,
+      "transcriptNodes": 815,
+      "documentNodes": 963,
+      "usedJsHeapBytes": 2894084,
+      "totalJsHeapBytes": 3260416
+    },
+    {
+      "label": "earlier-4",
+      "rows": 90,
+      "transcriptNodes": 815,
+      "documentNodes": 963,
+      "usedJsHeapBytes": 2919024,
+      "totalJsHeapBytes": 3522560
+    },
+    {
+      "label": "earlier-5",
+      "rows": 90,
+      "transcriptNodes": 815,
+      "documentNodes": 963,
+      "usedJsHeapBytes": 2940040,
+      "totalJsHeapBytes": 3522560
+    },
+    {
+      "label": "earlier-6",
+      "rows": 90,
+      "transcriptNodes": 815,
+      "documentNodes": 963,
+      "usedJsHeapBytes": 2960248,
+      "totalJsHeapBytes": 3522560
+    },
+    {
+      "label": "earlier-7",
+      "rows": 90,
+      "transcriptNodes": 815,
+      "documentNodes": 963,
+      "usedJsHeapBytes": 2983080,
+      "totalJsHeapBytes": 3784704
+    },
+    {
+      "label": "earlier-8",
+      "rows": 90,
+      "transcriptNodes": 815,
+      "documentNodes": 963,
+      "usedJsHeapBytes": 2985328,
+      "totalJsHeapBytes": 3784704
+    },
+    {
+      "label": "earlier-9",
+      "rows": 90,
+      "transcriptNodes": 815,
+      "documentNodes": 963,
+      "usedJsHeapBytes": 3004712,
+      "totalJsHeapBytes": 3784704
+    },
+    {
+      "label": "earlier-10",
+      "rows": 90,
+      "transcriptNodes": 815,
+      "documentNodes": 963,
+      "usedJsHeapBytes": 3028488,
+      "totalJsHeapBytes": 3784704
+    },
+    {
+      "label": "earlier-11",
+      "rows": 90,
+      "transcriptNodes": 815,
+      "documentNodes": 963,
+      "usedJsHeapBytes": 3030432,
+      "totalJsHeapBytes": 3784704
+    },
+    {
+      "label": "earlier-12",
+      "rows": 90,
+      "transcriptNodes": 815,
+      "documentNodes": 963,
+      "usedJsHeapBytes": 3031524,
+      "totalJsHeapBytes": 3784704
+    },
+    {
+      "label": "after-archived-result",
+      "rows": 90,
+      "transcriptNodes": 815,
+      "documentNodes": 961,
+      "usedJsHeapBytes": 3197180,
+      "totalJsHeapBytes": 4046848
+    },
+    {
+      "label": "returned-to-latest",
+      "rows": 40,
+      "transcriptNodes": 365,
+      "documentNodes": 511,
+      "usedJsHeapBytes": 3124040,
+      "totalJsHeapBytes": 3784704
+    }
+  ],
+  "timings": {
+    "openLatestMs": 629,
+    "searchToResultMs": 902,
+    "openResultMs": 242
+  },
+  "pageRequests": [
+    {
+      "direction": "latest",
+      "first": 9961,
+      "last": 10000,
+      "rows": 40
+    },
+    {
+      "direction": "before",
+      "first": 9921,
+      "last": 9960,
+      "rows": 40
+    },
+    {
+      "direction": "before",
+      "first": 9881,
+      "last": 9920,
+      "rows": 40
+    },
+    {
+      "direction": "before",
+      "first": 9841,
+      "last": 9880,
+      "rows": 40
+    },
+    {
+      "direction": "before",
+      "first": 9801,
+      "last": 9840,
+      "rows": 40
+    },
+    {
+      "direction": "before",
+      "first": 9761,
+      "last": 9800,
+      "rows": 40
+    },
+    {
+      "direction": "before",
+      "first": 9721,
+      "last": 9760,
+      "rows": 40
+    },
+    {
+      "direction": "before",
+      "first": 9681,
+      "last": 9720,
+      "rows": 40
+    },
+    {
+      "direction": "before",
+      "first": 9641,
+      "last": 9680,
+      "rows": 40
+    },
+    {
+      "direction": "before",
+      "first": 9601,
+      "last": 9640,
+      "rows": 40
+    },
+    {
+      "direction": "before",
+      "first": 9561,
+      "last": 9600,
+      "rows": 40
+    },
+    {
+      "direction": "before",
+      "first": 9521,
+      "last": 9560,
+      "rows": 40
+    },
+    {
+      "direction": "before",
+      "first": 9481,
+      "last": 9520,
+      "rows": 40
+    },
+    {
+      "direction": "around",
+      "first": 382,
+      "last": 421,
+      "rows": 40
+    },
+    {
+      "direction": "before",
+      "first": 342,
+      "last": 381,
+      "rows": 40
+    },
+    {
+      "direction": "after",
+      "first": 422,
+      "last": 461,
+      "rows": 40
+    },
+    {
+      "direction": "latest",
+      "first": 9961,
+      "last": 10000,
+      "rows": 40
+    }
+  ],
+  "errors": [],
+  "browser": "158.0.4370.45",
+  "historyResponses": [
+    {
+      "query": "?limit=40",
+      "status": 200
+    },
+    {
+      "query": "?limit=40&before=9961",
+      "status": 200
+    },
+    {
+      "query": "?limit=40&before=9921",
+      "status": 200
+    },
+    {
+      "query": "?limit=40&before=9881",
+      "status": 200
+    },
+    {
+      "query": "?limit=40&before=9841",
+      "status": 200
+    },
+    {
+      "query": "?limit=40&before=9801",
+      "status": 200
+    },
+    {
+      "query": "?limit=40&before=9761",
+      "status": 200
+    },
+    {
+      "query": "?limit=40&before=9721",
+      "status": 200
+    },
+    {
+      "query": "?limit=40&before=9681",
+      "status": 200
+    },
+    {
+      "query": "?limit=40&before=9641",
+      "status": 200
+    },
+    {
+      "query": "?limit=40&before=9601",
+      "status": 200
+    },
+    {
+      "query": "?limit=40&before=9561",
+      "status": 200
+    },
+    {
+      "query": "?limit=40&before=9521",
+      "status": 200
+    },
+    {
+      "query": "?limit=90&after=9480",
+      "status": 200
+    },
+    {
+      "query": "?limit=40&around=401",
+      "status": 200
+    },
+    {
+      "query": "?limit=40&before=382",
+      "status": 200
+    },
+    {
+      "query": "?limit=40&after=421",
+      "status": 200
+    },
+    {
+      "query": "?limit=40",
+      "status": 200
+    }
+  ],
+  "afterWarmupHeapGrowthBytes": 137440,
+  "status": "passed"
+}

@@ -1,0 +1,207 @@
+/* Run via python -m scripts.qa_cabinet_roles; the fixture provides short-lived synthetic cookies. */
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const {performance} = require('node:perf_hooks');
+const {launchBrowser, findAxe} = require('./ui_test_runtime.cjs');
+const output = process.argv[2];
+const origin = process.env.CABINET_QA_ORIGIN;
+if (new URL(origin).hostname !== '127.0.0.1') throw Error('This runner requires a loopback test API');
+
+async function ready(page) {
+  await page.waitForFunction(()=>{ const view=document.querySelector('#view');
+    return view && view.children.length>0 && view.getAttribute('aria-busy')!=='true' && !view.querySelector('.section-refresh,.section-skeleton,.loader'); });
+}
+
+async function destination(page, id, label) {
+  const button = page.locator('#tabs button[data-tab="' + id + '"]');
+  if (await button.isVisible()) return button.click();
+  await page.locator('#tabMore').click();
+  await page.getByRole('dialog').getByRole('button', {name:new RegExp(label)}).first().click();
+}
+
+async function start(browser, account, width, scale=1) {
+  const context = await browser.newContext({viewport:{width,height:844}, hasTouch:width<600,
+    reducedMotion:'reduce', locale:'ru-RU', deviceScaleFactor:1});
+  await context.addCookies([{name:account.name,value:account.value,url:origin,httpOnly:true,sameSite:'Strict'}]);
+  await context.route('**/*', route => new URL(route.request().url()).origin === origin
+    ? route.continue() : route.abort('blockedbyclient'));
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  const cdp=browser.browserType().name()==='chromium' ? await context.newCDPSession(page) : null;
+  if(cdp) await cdp.send('Performance.enable');
+  const started = performance.now();
+  const [identity] = await Promise.all([page.waitForResponse(r=>r.url()===origin+'/api/me'),page.goto(origin)]);
+  const me = await identity.json();
+  assert.equal(me.id, account.id); assert.equal(me.role, account.role);
+  await page.locator('#tabs .tab--active').waitFor();
+  await ready(page);
+  const firstMs = Math.round(performance.now()-started);
+  const metrics=cdp ? (await cdp.send('Performance.getMetrics')).metrics : [];
+  const jsMs=cdp ? Math.round((metrics.find(m=>m.name==='ScriptDuration')?.value || 0)*1000) : null;
+  if (scale!==1) await page.evaluate(f=>{document.documentElement.style.fontSize=f+'%';},scale*100);
+  await page.evaluate(()=>document.fonts.ready);
+  return {context,page,errors,firstMs,jsMs};
+}
+
+async function checkGallery(page, picture) {
+  await page.goto(origin + '/audit/components');
+  const selectTheme = page.getByLabel('Тема', {exact:true});
+  await selectTheme.selectOption('system');
+  await page.emulateMedia({colorScheme:'light'});
+  await page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
+  await page.emulateMedia({colorScheme:'dark'});
+  await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
+  const listState = page.getByLabel('Состояние списка');
+  const assigned = page.getByRole('button', {name:'Я поручил'});
+  await assigned.click();
+  assert.equal(await assigned.getAttribute('aria-pressed'), 'true');
+  await page.getByRole('cell', {name:'Подготовить протокол'}).waitFor();
+  await page.getByLabel('Только незавершённые').check();
+  await page.getByText('Нет поручений с выбранными фильтрами.').waitFor();
+  await page.getByLabel('Только незавершённые').uncheck();
+  await listState.selectOption('error');
+  await page.getByRole('button', {name:'Повторить загрузку'}).click();
+  assert.equal(await page.locator('#task-list').getAttribute('aria-busy'), 'true');
+  await page.getByRole('table', {name:'Поручения'}).waitFor();
+  await page.getByRole('button', {name:'Мне', exact:true}).click();
+  await page.getByLabel('Дата встречи').fill('2026-12-06');
+  await page.getByText('6 декабря · Встреч нет').waitFor();
+  await page.getByRole('button', {name:'Вернуть на доработку'}).click();
+  assert.equal(await page.getByRole('alert').innerText(), 'Укажите, что исполнителю нужно исправить.');
+  const reason = page.getByLabel('Что исправить');
+  assert.equal(await reason.getAttribute('aria-invalid'), 'true');
+  assert.equal(await reason.evaluate(el => el === document.activeElement), true);
+  await reason.fill('Добавьте дату встречи');
+  await page.getByRole('button', {name:'Вернуть на доработку'}).click();
+  await page.getByText('Учебная задача возвращена на доработку.').waitFor();
+
+  const tab = name => page.getByRole('tab', {name});
+  await tab('Работа').focus();
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await tab('Разговор').getAttribute('aria-selected'), 'true');
+  const send = page.getByRole('button', {name:'Отправить', exact:true});
+  assert.equal(await send.isDisabled(), true);
+  const menu = page.getByText('Действия с разговором', {exact:true});
+  await menu.click();
+  await page.getByRole('button', {name:'Отметить прочитанным'}).click();
+  await page.getByText('Разговор отмечен прочитанным.').waitFor();
+  const attach = page.getByRole('button', {name:'Вложение', exact:true});
+  await attach.click();
+  await page.getByRole('dialog', {name:'Вложение'}).waitFor();
+  await page.keyboard.press('Escape');
+  assert.equal(await attach.evaluate(el => el === document.activeElement), true);
+  await attach.click();
+  await page.getByLabel('Файл', {exact:true}).setInputFiles({name:'Программа.txt',mimeType:'text/plain',buffer:Buffer.from('Пример')});
+  await page.getByRole('button', {name:'Прикрепить'}).click();
+  await page.getByText('Прикреплено: Программа.txt').waitFor();
+  await page.getByLabel('Текст сообщения').fill('Предлагаю обсудить программу.');
+  await send.click();
+  await page.getByRole('list', {name:'Сообщения'}).getByText(/Предлагаю обсудить программу.*Вложение: Программа.txt/s).waitFor();
+  assert.equal(await send.isDisabled(), true);
+  await page.getByLabel('Текст сообщения').fill('Черновик');
+  await page.getByRole('button', {name:'Очистить черновик'}).click();
+  assert.equal(await page.getByLabel('Текст сообщения').inputValue(), '');
+
+  const auditUrl = origin + '/audit-fixtures/axe.js';
+  await page.route(auditUrl, route => route.fulfill({path:findAxe(), contentType:'text/javascript'}), {times:1});
+  await page.addScriptTag({url:auditUrl});
+  const checks = [];
+  for (const width of [320, 390, 1280]) {
+    const theme = width === 390 ? 'dark' : 'light';
+    await selectTheme.selectOption(theme);
+    await page.setViewportSize({width,height:844});
+    for (const [section, label] of [['work','Работа'], ['chat','Разговор']]) {
+      await tab(label).click();
+      await page.evaluate(() => window.scrollTo(0, 0));
+      if (section === 'work') {
+        const overflowingCells = await page.getByRole('table').locator('th:visible, td:visible')
+          .evaluateAll(cells => cells.filter(cell => cell.scrollWidth > cell.clientWidth + 1).map(cell => cell.textContent));
+        assert.deepEqual(overflowingCells, [], 'gallery table ' + width);
+      }
+      const violations = await page.evaluate(async () =>
+        (await axe.run(document, {runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa']}}))
+          .violations.map(v => ({id:v.id, nodes:v.nodes.map(n => n.target)})));
+      assert.deepEqual(violations, [], 'gallery ' + section + ' ' + width);
+      const name = section === 'work' ? 'components-' + theme + '-' + width : 'components-chat-' + theme + '-' + width;
+      await picture(page,name,true);
+      checks.push({width,theme,section,violations});
+    }
+  }
+  return checks;
+}
+
+async function main() {
+  const chunks=[];
+  for await (const chunk of process.stdin) chunks.push(chunk);
+  const accounts=JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  const browser = await launchBrowser(process.env.PRODUCT_BROWSER || 'chromium');
+  const results={revision:process.env.CABINET_QA_REVISION,browser:browser.version(),roles:[],samples:[]};
+  async function picture(page,name,fullPage=false) {
+    const overflow = await page.evaluate(()=>document.documentElement.scrollWidth - innerWidth);
+    assert.ok(overflow<=1,name+' horizontal overflow '+overflow);
+    await page.screenshot({path:path.join(output,name+'.png'),animations:'disabled',fullPage});
+  }
+  try {
+    for(let i=0;i<3;i++) {
+      const {context,page,firstMs,errors,jsMs}=await start(browser,accounts.participant,390);
+      try {
+        await page.getByRole('button',{name:'Поиск по всем публикациям'}).click();
+        const from=performance.now();
+        await page.getByRole('searchbox',{name:'Поиск по ленте'}).fill('секретаря');
+        await page.locator('#feedArchive button').filter({hasText:'Как вести протокол встречи'}).first().waitFor();
+        const searchMs=Math.round(performance.now()-from);
+        const timing=await page.evaluate(()=>{const entries=performance.getEntriesByType('resource').filter(x=>new URL(x.name).pathname.endsWith('.js'));
+          return {scriptRequests:entries.length,scriptTransferBytes:entries.reduce((a,x)=>a+x.transferSize,0)};});
+        results.samples.push({firstMs,jsMs,searchMs,...timing}); assert.deepEqual(errors,[]);
+      } finally {await context.close();}
+    }
+    if (!process.argv.includes('--measure-only')) {
+      for(const [role,account] of Object.entries(accounts)) {
+        const {context,page,errors}=await start(browser,account,role==='superuser'?1280:role==='corporant'?320:390,role==='corporant'?1.25:1);
+        try {
+          await picture(page,role+'-entry');
+          if(role==='participant') {
+            await destination(page,'tasks','Задачи');
+            await page.getByText('Подготовить вопросы к встрече',{exact:true}).click();
+            await page.getByRole('button',{name:'Взять в работу'}).waitFor();
+            await picture(page,'participant-task');
+            await page.getByRole('button',{name:'Закрыть',exact:true}).last().click();
+            await destination(page,'character','Академия');
+            await page.getByRole('button',{name:'Как подготовиться к встрече',exact:true}).waitFor();
+            const file=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/downloads/prepare');
+            await page.getByRole('button',{name:/Скачать PDF/}).click();
+            assert.equal((await file).status(),200);
+            const signed=await page.getByRole('link',{name:'Скачать файл'}).getAttribute('href');
+            const pdf=await context.request.get(signed);
+            assert.equal(pdf.status(),200); assert.equal((await pdf.body()).subarray(0,5).toString(),'%PDF-');
+            await page.getByRole('button',{name:'Вернуться',exact:true}).click();
+            await destination(page,'profile','Профиль');
+            await page.getByRole('button',{name:'Изменить профиль'}).waitFor();
+            await picture(page,'participant-profile');
+          } else if(['leader','federal','coordinator','cell-leader','superuser'].includes(role)){
+            await page.locator('#cabinetSwitch').click();
+            const sheet=page.getByRole('dialog'); await sheet.waitFor();
+            assert.ok(await sheet.locator('[data-cabinet]').count()>=2);
+            await picture(page,role+'-contexts');
+            const org=sheet.locator('[data-cabinet]').filter({hasText:/Москва|Управлен|ячейк/i}).first();
+            const switched=performance.now();
+            await org.click();
+            await sheet.waitFor({state:'hidden'});
+            await ready(page);
+            (results.switchMs ||= {})[role]=Math.round(performance.now()-switched);
+            await picture(page,role+'-work');
+          }
+          if (role === 'corporant') results.gallery = await checkGallery(page, picture);
+          assert.deepEqual(errors,[],role+' JS errors');
+          results.roles.push({fixture:role,baseRole:account.role,passed:true});
+        } finally {await context.close();}
+      }
+    }
+    results.status='passed';
+  }catch(e){results.status='failed';results.error=e.message;throw e;}
+  finally {await browser.close();await fs.writeFile(path.join(output,'cabinet-results.json'),JSON.stringify(results,null,2));}
+  console.log(results.status,results.roles.length,'roles',JSON.stringify(results.samples));
+}
+main().catch(e=>{console.error(e.message);process.exitCode=1;});

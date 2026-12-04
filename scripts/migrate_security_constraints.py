@@ -52,7 +52,8 @@ async def migrate() -> None:
             await conn.execute(
                 text(
                     "SELECT telegram_id, count(*) AS copies FROM membership_applications "
-                    "WHERE state = 'pending' GROUP BY telegram_id HAVING count(*) > 1 LIMIT 1"
+                    "WHERE state = 'pending' AND telegram_id IS NOT NULL "
+                    "GROUP BY telegram_id HAVING count(*) > 1 LIMIT 1"
                 )
             )
         ).first()

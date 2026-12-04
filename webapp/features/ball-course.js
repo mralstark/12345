@@ -1,0 +1,340 @@
+import { tabIcon } from '../app.js';
+import { api } from '../core/http.js';
+import { esc } from '../ui/format.js';
+import { closeModal, syncTelegramBack } from '../ui/dialogs.js';
+import { bindMedia, player, still } from './ball-course-media.js';
+
+function time(seconds) {
+  const whole = Math.max(0, Math.floor(seconds));
+  return Math.floor(whole / 60) + ':' + String(whole % 60).padStart(2, '0');
+}
+function button(action, label, value = '', cls = 'btn btn--ghost') {
+  return '<button class="' + cls + '" type="button" data-course-action="' + action + '" data-value="' +
+    esc(value) + '">' + esc(label) + '</button>';
+}
+function row(action, id, label, hint, image = '', marker = '') {
+  return '<button type="button" class="course-row" data-course-action="' + action + '" data-value="' + esc(id) + '">' +
+    (image ? '<span class="course-thumb">' + still(image, '') + '</span>' : '') +
+    '<span class="course-row-copy"><strong>' + esc(label) + '</strong>' +
+    (hint ? '<small>' + esc(hint) + '</small>' : '') + '</span>' +
+    (marker ? '<span class="course-mark">' + esc(marker) + '</span>' : '') + tabIcon('chevron') + '</button>';
+}
+function back(label) {
+  return '<button type="button" class="course-back" data-course-action="back" data-course-back>' +
+    tabIcon('arrowLeft') + '<span>' + esc(label) + '</span></button>';
+}
+function heading(kicker, title, summary) {
+  return '<header class="course-heading">' + (kicker ? '<p>' + esc(kicker) + '</p>' : '') +
+    '<h2 tabindex="-1">' + esc(title) + '</h2>' + (summary ? '<p class="course-summary">' + esc(summary) + '</p>' : '') + '</header>';
+}
+
+export function openCourse(root, course, isCurrent, leaveCourse) {
+  let progress = course.progress;
+  let screen = 'catalog', dance = null, chapter = null, question = null, chosen = null;
+  let previousQuiz = null, pending = Promise.resolve(), clearMedia = () => {}, disposed = false;
+  let generation = 0, checking = null;
+  let refreshedAt = Date.now(), rehearsalIndex = 0;
+  const pair = course.dances.slice(0,2).map(item => item.id);
+  const view = root.closest('#view');
+  const live = () => !disposed && root.isConnected && isCurrent();
+  const matches = (list, danceId, itemId) => progress[list].some(entry =>
+    entry.dance_id === danceId && entry.item_id === itemId);
+  const danceById = id => course.dances.find(item => item.id === id);
+  const persistedChapter = item => progress.resume?.dance_id === item.id &&
+    item.chapters.find(step => step.id === progress.resume.chapter_id);
+
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    clearMedia();
+    observer.disconnect();
+    document.removeEventListener('visibilitychange', checkOnReturn);
+    window.removeEventListener('pageshow', checkOnReturn);
+    syncTelegramBack();
+  }
+  function revoke() {
+    if (!live()) return;
+    if (document.querySelector('.modal .course-zoomed')) closeModal();
+    dispose();
+    root.replaceChildren();
+    leaveCourse();
+  }
+  function renew(force) {
+    if (!live() || (!force && Date.now() - refreshedAt < 8 * 60 * 1000)) return null;
+    if (checking) return checking;
+    checking = api('/ball/course').then(fresh => {
+      refreshedAt = Date.now();
+      if (live() && fresh.progress.revision > progress.revision) {
+        progress = fresh.progress;
+        if (screen === 'catalog') render(false);
+        else updateMarks();
+      }
+    }).finally(() => { checking = null; });
+    return checking;
+  }
+  function checkOnReturn() {
+    if (!live() || document.visibilityState === 'hidden') return;
+    renew(true)?.catch(error => { if ([401,403,404].includes(error.status)) revoke(); });
+  }
+  const observer = new MutationObserver(() => { if (!live()) dispose(); });
+  observer.observe(view, {childList:true});
+  document.addEventListener('visibilitychange', checkOnReturn);
+  window.addEventListener('pageshow', checkOnReturn);
+
+  // Only accept the server's receipt. Concurrent changes on another device are merged by re-reading once.
+  function save(action, danceId, itemId, value = true) {
+    const change = () => api('/ball/course/progress', {method:'PUT', body:{
+      action, dance_id:danceId, item_id:itemId, value, revision:progress.revision,
+    }});
+    const task = pending.then(async () => {
+      if (!live()) return;
+      try { progress = await change(); }
+      catch (error) {
+        if (error.status !== 409 || !live()) throw error;
+        progress = (await api('/ball/course')).progress;
+        if (live()) progress = await change();
+      }
+      if (live()) updateMarks();
+    });
+    pending = task.catch(() => {});
+    return task;
+  }
+  function reportSaveError(error, retry, screenGeneration) {
+    if (!live()) return;
+    if ([401,403,404].includes(error.status)) { checkOnReturn(); }
+    if (screenGeneration !== generation) return;
+    const status = root.querySelector('.course-save-status');
+    status.innerHTML = '<p>Не удалось сохранить отметку.</p>' + button('retry-save','Повторить сохранение');
+    status.querySelector('button').onclick = event => {
+      event.stopPropagation();
+      status.replaceChildren();
+      retry();
+    };
+  }
+  function remember(danceId, chapterId) {
+    if (progress.resume?.dance_id === danceId && progress.resume?.chapter_id === chapterId) return;
+    const seq = generation;
+    const attempt = () => save('resume',danceId,chapterId).catch(error => reportSaveError(error,attempt,seq));
+    attempt();
+  }
+  function openDance(id, resume = false) {
+    dance = danceById(id);
+    if (!dance) return;
+    const saved = persistedChapter(dance);
+    if (resume && saved) { openChapter(saved.id); return; }
+    chapter = null; screen = 'dance'; render();
+    if (!saved) remember(dance.id,null);
+  }
+  function openChapter(id) {
+    chapter = dance.chapters.find(item => item.id === id);
+    if (!chapter) return;
+    screen = 'chapter'; render();
+    remember(dance.id,chapter.id);
+  }
+  function openQuestion(id, fromChapter = false) {
+    question = dance.questions.find(item => item.id === id);
+    if (!question) return;
+    if (screen !== 'quiz') previousQuiz = fromChapter ? chapter.id : null;
+    chosen = null; screen = 'quiz'; render();
+  }
+  function returnUp() {
+    if (screen === 'mini-stage') {
+      if (rehearsalIndex === 0) screen = 'mini';
+      else rehearsalIndex = 0;
+      render(); return;
+    }
+    if (screen === 'mini-done') { screen = 'mini-stage'; render(); return; }
+    if (screen === 'quiz' && previousQuiz) { openChapter(previousQuiz); previousQuiz = null; return; }
+    if (['chapter','quiz','finish'].includes(screen)) { screen = 'dance'; render(); }
+    else { screen = 'catalog'; render(); }
+  }
+
+  function catalog() {
+    const resumeDance = danceById(progress.resume?.dance_id);
+    const resumeStep = resumeDance && persistedChapter(resumeDance);
+    const resumeRow = resumeDance ? '<div class="course-resume"><span>Продолжить репетицию</span>' +
+      row('resume',resumeDance.id,resumeDance.title,resumeStep?.title || 'Полный показ и разбор') + '</div>' : '';
+    const entries = course.dances.map(item => {
+      const count = item.chapters.filter(step => matches('practiced',item.id,step.id)).length;
+      return row('dance',item.id,item.title,time(item.duration) + ' · ' + (count ? 'Отрепетировано ' + count + ' из ' + item.chapters.length : 'Полный показ и разбор'),item.poster);
+    }).join('');
+    const saved = progress.review.map(entry => {
+      const item = danceById(entry.dance_id), step = item?.chapters.find(c => c.id === entry.item_id);
+      return step ? row('saved',item.id + '/' + step.id,step.title,item.title) : '';
+    }).join('');
+    return heading('','Танцы к балу','') + resumeRow + '<div class="course-list">' + entries + '</div>' +
+      (saved ? '<h3>Хочу повторить</h3><div class="course-list">' + saved + '</div>' : '') +
+      (pair.length === 2 ? '<h3>После разбора</h3><div class="course-list">' +
+        row('mini','','Парная репетиция','Пройти два танца подряд') + '</div>' : '');
+  }
+  function rehearsal() {
+    if (screen === 'mini') {
+      const field = (slot,label) => '<label class="field"><span>' + label + '</span><select ' +
+        (slot === 0 ? 'data-mini-first' : 'data-mini-second') + '>' + course.dances.map(item =>
+          '<option value="' + esc(item.id) + '"' + (item.id === pair[slot] ? ' selected' : '') + '>' +
+          esc(item.title) + '</option>').join('') + '</select></label>';
+      return back('Все танцы') + heading('','Парная репетиция','Выберите два танца. Уберите телефон и попробуйте исполнить их по памяти. Начало каждого можно подсмотреть.') +
+        '<div class="course-pair">' + field(0,'Сначала') + field(1,'Затем') + '</div>' +
+        '<p class="course-setup-error" role="status"></p><div class="course-next">' + button('mini-start','Начать репетицию','','btn') + '</div>';
+    }
+    if (screen === 'mini-done') {
+      return back('Ко второму танцу') + heading('','Репетиция завершена','Какое движение хочется повторить? Откройте танец, чтобы вернуться к сложной части.') +
+        '<div class="course-list">' + pair.map(id => row('dance',id,danceById(id).title,'К разбору')).join('') + '</div>' +
+        '<div class="course-next">' + button('catalog','Все танцы','','btn') + '</div>';
+    }
+    const item = danceById(pair[rehearsalIndex]), first = item.chapters[0];
+    return back(rehearsalIndex ? 'К первому танцу' : 'К выбору танцев') +
+      heading('Танец ' + (rehearsalIndex + 1) + ' из 2',item.title,
+        rehearsalIndex ? 'Займите исходное положение второго танца. Договоритесь о вступлении и попробуйте пройти танец вместе.' :
+        'Вспомните, как вы стоите в начале. Если репетируете одни, оставьте место для партнёра и пройдите свою партию.') +
+      (first ? player({asset:first.clip || item.video,poster:first.still || item.poster,alt:first.still_alt,
+        label:'Вспомнить начало',start:first.clip ? 0 : first.start,end:first.clip ? 0 : first.end,fragment:true}) : '') +
+      (item.audio ? player({asset:item.audio,label:'Включить музыку',audio:true}) : '') +
+      '<div class="course-next">' + (rehearsalIndex ? button('mini-end','Завершить репетицию','','btn') :
+        button('mini-next','Ко второму танцу','','btn')) + '</div>';
+  }
+  function danceOverview() {
+    const steps = dance.chapters.map(item => row('chapter',item.id,item.title,
+      time(item.start) + ' – ' + time(item.end), '',
+      matches('practiced',dance.id,item.id) ? 'Пройдено' : matches('review',dance.id,item.id) ? 'Повторить' : '')).join('');
+    const passed = dance.questions.filter(item => matches('completed',dance.id,item.id)).length;
+    const quiz = dance.questions.length ? '<h3>Самопроверка</h3><div class="course-list">' +
+      row('start-quiz','',passed === dance.questions.length ? 'Повторить карточки' : 'Проверить движения',
+          'Разобрано ' + passed + ' из ' + dance.questions.length) + '</div>' : '';
+    return back('Все танцы') + heading('',dance.title,dance.summary) +
+      player({asset:dance.video,poster:dance.poster,label:'Смотреть танец целиком'}) +
+      (dance.audio ? player({asset:dance.audio,label:'Танцевать под музыку',audio:true}) : '') +
+      '<h3>Разобрать по частям</h3><div class="course-list">' + steps + '</div>' + quiz;
+  }
+  function chapterView() {
+    const i = dance.chapters.indexOf(chapter);
+    const related = dance.questions.find(item => item.chapter_id === chapter.id);
+    return back(dance.title) + heading('Фрагмент ' + (i + 1) + ' из ' + dance.chapters.length,chapter.title,'') +
+      player({asset:chapter.clip || dance.video,poster:chapter.still || dance.poster,alt:chapter.still_alt,
+        label:'Смотреть фрагмент',start:chapter.clip ? 0 : chapter.start,end:chapter.clip ? 0 : chapter.end,fragment:true}) +
+      '<div class="course-instruction"><p>' + esc(chapter.tip) + '</p><h3>На репетиции</h3><p>' + esc(chapter.practice) + '</p></div>' +
+      '<div class="course-marks">' + button('practiced','Отметить репетицию') + button('review','Хочу повторить') + '</div>' +
+      (related ? button('related','Проверить себя',related.id,'btn btn--ghost course-check') : '') +
+      '<div class="course-next">' + (i + 1 < dance.chapters.length ? button('chapter','Следующий фрагмент',dance.chapters[i+1].id,'btn') :
+        dance.questions.length ? button('start-quiz','К самопроверке','','btn') : button('back','К танцу','','btn')) + '</div>';
+  }
+  function updateMarks() {
+    if (!live() || screen !== 'chapter') return;
+    const remembered = {practiced:['Отметить репетицию','Отрепетировано'],review:['Хочу повторить','В повторении']};
+    for (const [action,labels] of Object.entries(remembered)) {
+      const control = root.querySelector('[data-course-action="' + action + '"]');
+      if (!control) continue;
+      const pressed = matches(action,dance.id,chapter.id);
+      control.setAttribute('aria-pressed',String(pressed));
+      control.textContent = labels[Number(pressed)];
+    }
+  }
+  function quiz() {
+    const index = dance.questions.indexOf(question);
+    const options = question.options.map((option,i) => '<div class="course-option">' +
+      still(option.image,option.alt || option.label,true) +
+      button('answer',option.label,i,'course-choice') + '</div>').join('');
+    return back(previousQuiz ? 'К фрагменту' : dance.title) +
+      heading('Карточка ' + (index + 1) + ' из ' + dance.questions.length,question.prompt,'') +
+      (question.clip ? player({asset:question.clip,label:'Посмотреть движение',fragment:true}) +
+        (question.clip_label ? '<p class="course-caption">' + esc(question.clip_label) + '</p>' : '') : '') +
+      '<div class="course-options">' + options + '</div><div class="course-answer" aria-live="polite"></div>';
+  }
+  function choose(index) {
+    if (chosen !== null) return;
+    chosen = index;
+    const correct = index === question.answer;
+    root.querySelectorAll('[data-course-action="answer"]').forEach((el,i) => {
+      el.disabled = true;
+      if (i === question.answer || i === chosen) {
+        el.classList.add(i === question.answer ? 'is-correct' : 'is-chosen');
+        el.insertAdjacentHTML('beforeend','<small>' + (i === question.answer ? 'Верный ответ' : 'Ваш ответ') + '</small>');
+      }
+    });
+    const panel = root.querySelector('.course-answer');
+    const i = dance.questions.indexOf(question);
+    const next = dance.questions[i+1];
+    panel.innerHTML = '<h3 tabindex="-1">' + (correct ? 'Верно' : 'Посмотрите ещё раз') + '</h3><p>' + esc(question.feedback) +
+      '</p><h4>Попробуйте в движении</h4><p>' + esc(question.practice) + '</p><div class="course-next">' +
+      (previousQuiz ? button('back','К фрагменту','','btn') : next ? button('question','Следующая карточка',next.id,'btn') :
+        button('finish','К итогам','','btn')) + button('retry','Попробовать снова') + '</div>';
+    panel.querySelector('h3').focus();
+    if (correct && !matches('completed',dance.id,question.id)) {
+      const seq = generation, danceId = dance.id, id = question.id;
+      const attempt = () => save('completed',danceId,id).catch(error => reportSaveError(error,attempt,seq));
+      attempt();
+    }
+  }
+  function finish() {
+    const remaining = dance.questions.filter(item => !matches('completed',dance.id,item.id));
+    return back(dance.title) + heading(dance.title,'Самопроверка','Разобрано ' +
+      (dance.questions.length - remaining.length) + ' из ' + dance.questions.length) +
+      (remaining.length ? '<h3>Вернуться к движению</h3><div class="course-list">' +
+        remaining.map(item => row('question',item.id,item.prompt,'')).join('') + '</div>' : '<p>Теперь попробуйте пройти танец по памяти вместе с партнёром.</p>') +
+      '<div class="course-next">' + button('back','К танцу','','btn') + '</div>';
+  }
+  function render(focus = true) {
+    generation++;
+    clearMedia();
+    const body = screen.startsWith('mini') ? rehearsal() : screen === 'catalog' ? catalog() : screen === 'dance' ? danceOverview() :
+      screen === 'chapter' ? chapterView() : screen === 'quiz' ? quiz() : finish();
+    root.innerHTML = body + '<div class="course-save-status" role="status"></div>';
+    clearMedia = bindMedia(root, live, error => { if (error.status === 404) checkOnReturn(); else revoke(); }, renew);
+    updateMarks(); syncTelegramBack();
+    if (focus) {
+      root.querySelector('h2').focus({preventScroll:true});
+      root.scrollIntoView({block:'start'});
+    }
+  }
+  root.onchange = event => {
+    if (screen !== 'mini' || !event.target.matches('[data-mini-first],[data-mini-second]')) return;
+    pair[event.target.hasAttribute('data-mini-first') ? 0 : 1] = event.target.value;
+    const same = pair[0] === pair[1];
+    root.querySelector('.course-setup-error').textContent = same ? 'Выберите два разных танца.' : '';
+    root.querySelector('[data-course-action="mini-start"]').disabled = same;
+  };
+  root.onclick = async event => {
+    const control = event.target.closest('[data-course-action]');
+    if (!live() || !control || control.disabled) return;
+    const action = control.dataset.courseAction, id = control.dataset.value;
+    switch (action) {
+      case 'back': returnUp(); break;
+      case 'catalog': screen = 'catalog'; render(); break;
+      case 'mini': screen = 'mini'; render(); break;
+      case 'mini-start': if (pair[0] !== pair[1]) { screen = 'mini-stage'; rehearsalIndex = 0; render(); } break;
+      case 'mini-next': rehearsalIndex = 1; render(); break;
+      case 'mini-end': screen = 'mini-done'; render(); break;
+      case 'dance': case 'resume': openDance(id,action === 'resume'); break;
+      case 'saved': {
+        const [danceId,chapterId] = id.split('/');
+        dance = danceById(danceId); openChapter(chapterId); break;
+      }
+      case 'chapter': openChapter(id); break;
+      case 'related': case 'question': openQuestion(id,action === 'related'); break;
+      case 'start-quiz': {
+        const start = dance.questions.find(item => !matches('completed',dance.id,item.id)) || dance.questions[0];
+        if (start) openQuestion(start.id);
+        break;
+      }
+      case 'answer': choose(Number(id)); break;
+      case 'retry': openQuestion(question.id); break;
+      case 'finish':
+        await pending;
+        if (live() && control.isConnected) { previousQuiz = null; screen = 'finish'; render(); }
+        break;
+      case 'review': case 'practiced': {
+        const seq = generation, danceId = dance.id, chapterId = chapter.id;
+        const value = !matches(action,danceId,chapterId);
+        const attempt = async () => {
+          control.disabled = true;
+          try { await save(action,danceId,chapterId,value); }
+          catch (error) { reportSaveError(error,attempt,seq); }
+          finally { control.disabled = false; }
+        };
+        await attempt();
+        break;
+      }
+    }
+  };
+  render(false);
+}

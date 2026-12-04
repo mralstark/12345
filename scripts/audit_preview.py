@@ -31,7 +31,7 @@ ACCOUNTS = {
 }
 
 
-def configure(directory: Path, role: str, port: int) -> None:
+def configure(directory: Path, role: str, port: int, course_media: Path | None = None) -> None:
     # The preview needs OS paths for fonts, libraries and temporary files.
     # Everything else, including application secrets or provider settings, is fresh.
     keep = {
@@ -55,6 +55,8 @@ def configure(directory: Path, role: str, port: int) -> None:
         PYTHON_DOTENV_DISABLED="1",
         PYTHONDONTWRITEBYTECODE="1",
     )
+    if course_media:
+        os.environ["BALL_COURSE_MEDIA_DIR"] = str(course_media)
     sys.dont_write_bytecode = True
     sys.path.insert(0, str(ROOT))
     # config calls load_dotenv() at import time. Older supported python-dotenv
@@ -133,11 +135,24 @@ async def seed(directory: Path) -> None:
     await engine.dispose()
 
 
-def serve(directory: Path, role: str, listener: socket.socket) -> None:
-    configure(directory, role, listener.getsockname()[1])
+def register_gallery(app) -> None:
+    from starlette.responses import FileResponse
+
+    @app.get("/audit/components", include_in_schema=False)
+    async def component_examples():
+        return FileResponse(ROOT / "docs/rebuild/components.html")
+
+    @app.get("/audit/components.js", include_in_schema=False)
+    async def component_controls():
+        return FileResponse(ROOT / "docs/rebuild/components.js", media_type="text/javascript")
+
+
+def serve(directory: Path, role: str, listener: socket.socket, course_media: Path | None = None) -> None:
+    configure(directory, role, listener.getsockname()[1], course_media)
     import uvicorn
     from api.main import app
 
+    register_gallery(app)
     server = uvicorn.Server(uvicorn.Config(app, host=HOST, proxy_headers=False, access_log=False))
     server.run(sockets=[listener])
 
@@ -147,7 +162,12 @@ def main() -> None:
     parser.add_argument("--role", nargs="+", choices=ACCOUNTS, default=["participant", "leader", "superuser"],
                         help="Аккаунты по порядку портов. По умолчанию participant leader superuser.")
     parser.add_argument("--port", type=int, default=8761, help="Первый порт на 127.0.0.1 (по умолчанию 8761).")
+    parser.add_argument("--ball-course-media", type=Path, help="Локальная папка закрытого курса с catalog.json и медиа")
     args = parser.parse_args()
+    if args.ball_course_media:
+        args.ball_course_media = args.ball_course_media.resolve()
+        if not (args.ball_course_media / "catalog.json").is_file():
+            parser.error("В указанной папке курса отсутствует catalog.json")
     if not 1 <= args.port <= 65536 - len(args.role) or len(set(args.role)) != len(args.role):
         parser.error("Нужны разные роли и свободные порты в диапазоне 1–65535.")
 
@@ -172,7 +192,9 @@ def main() -> None:
         workers = []
         try:
             for role, listener in zip(args.role, listeners):
-                worker = multiprocessing.get_context("spawn").Process(target=serve, args=(directory, role, listener))
+                worker = multiprocessing.get_context("spawn").Process(
+                    target=serve, args=(directory, role, listener, args.ball_course_media)
+                )
                 worker.start()
                 workers.append(worker)
                 print(f"{role}: http://{HOST}:{listener.getsockname()[1]}/", flush=True)

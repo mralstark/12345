@@ -8,7 +8,7 @@
 
 from datetime import date, datetime
 import re
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -48,6 +48,7 @@ class TaskIn(BaseModel):
 
 class StatusIn(BaseModel):
     status: str = Field(max_length=16)
+    review_note: str | None = Field(default=None, max_length=1000)
 
 
 @router.get("/assignees")
@@ -62,7 +63,8 @@ async def assignees(
                       for person in await correspondents(session, user)]}
 
 
-async def _event_task_items(session: AsyncSession, member_id: int, before: int | None, task_id: int | None = None) -> list[dict]:
+async def _event_task_items(session: AsyncSession, member_id: int, before: int | None, task_id: int | None = None,
+                            *, arrivals_only=False, ids=None) -> list[dict]:
     """Задачи мероприятий этого человека — в том же ящике, что и обычные.
 
     Раньше они приходили в «Академии», к заданиям про килу и книги, и мешали
@@ -82,6 +84,9 @@ async def _event_task_items(session: AsyncSession, member_id: int, before: int |
             )
             .where(EventTask.id < before if before is not None else True)
             .where(EventTask.id == task_id if task_id is not None else True)
+            .where(and_(EventTask.id.in_(ids), EventTask.status != EVENT_STATUS_DONE) if ids is not None else True)
+            .where(and_(EventTaskAssignee.is_read.is_(False), EventTaskAssignee.section_seen.is_(False),
+                        EventTask.status != EVENT_STATUS_DONE) if arrivals_only else True)
             .order_by(EventTask.id.desc())
             .limit(201)
         )
@@ -150,30 +155,56 @@ async def list_tasks(
     region_id: int | None = None,
     before_task: int | None = Query(default=None, ge=0),
     before_event: int | None = Query(default=None, ge=0),
+    arrivals_only: bool = False,
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
 ) -> dict:
+    return await _task_page(session, user, box, personal, cabinet, region_id,
+                            before_task, before_event, arrivals_only)
+
+
+@router.get("/queue-page")
+async def refresh_queue_page(
+    ids: Annotated[
+        list[Annotated[str, Field(pattern=r"^(event-)?[1-9][0-9]{0,17}$")]],
+        Query(min_length=1, max_length=100),
+    ],
+    box: str = "inbox", personal: bool = False,
+    cabinet: str | None = None, region_id: int | None = None,
+    user: User = Depends(get_current_user), session: AsyncSession = Depends(get_db),
+) -> dict:
+    """Re-read visible rows by ID after a section visit, with current mailbox authorization."""
+    return await _task_page(session, user, box, personal, cabinet, region_id, ids=ids)
+
+
+async def _task_page(session, user, box, personal, cabinet, region_id, before_task=None,
+                     before_event=None, arrivals_only=False, ids=None):
     if box not in ("inbox", "outbox") or cabinet not in (None, "management"):
         raise HTTPException(400, "Неизвестный ящик задач")
     if personal and box != "inbox":
         raise HTTPException(400, "Личные задачи находятся во входящих")
     column = Task.to_user_id if box == "inbox" else Task.from_user_id
     stmt = select(Task).where(column == user.id)
+    if ids is not None:
+        stmt = stmt.where(Task.id.in_([int(reference) for reference in ids if reference.isdigit()]))
+        stmt = stmt.where(Task.status.in_(TASK_STATUSES_OPEN) if box == "inbox" else Task.status == "review")
     if cabinet == "management" and box == "inbox" and user.member_id is not None:
         stmt = stmt.where(Task.id < 0)  # Входящие доступны один раз, в личном кабинете.
     if region_id is not None:
         await require_view(session, user, region_id)
         stmt = stmt.join(User, User.id == Task.to_user_id).join(Member, Member.id == User.member_id).where(Member.region_id == region_id)
+    unread = (and_(Task.is_read.is_(False), Task.section_seen.is_(False), Task.status.in_(TASK_STATUSES_OPEN))
+              if box == "inbox" else
+              and_(Task.review_is_read.is_(False), Task.review_section_seen.is_(False), Task.status == "review"))
+    if arrivals_only:
+        stmt = stmt.where(unread)
     page_stmt = stmt.where(Task.id < before_task) if before_task is not None else stmt
     rows = (await session.scalars(page_stmt.order_by(Task.id.desc()).limit(201))).all()
     tasks = rows[:200]
     next_task = tasks[-1].id if len(rows) > 200 else 0
     next_event = 0
     older_arrivals = []
-    if next_task and before_task is None:
-        unread = (and_(Task.is_read.is_(False), Task.section_seen.is_(False), Task.status.in_(TASK_STATUSES_OPEN))
-                  if box == "inbox" else
-                  and_(Task.review_is_read.is_(False), Task.review_section_seen.is_(False), Task.status == "review"))
+    if next_task and before_task is None and not arrivals_only:
         # Only identifiers of older arrivals travel with the first page, never extra decrypted task bodies.
         older = await session.execute(stmt.with_only_columns(Task.id, Task.submitted_at).where(Task.id < next_task, unread))
         older_arrivals = [{"id": str(task_id), "submitted_at": stamp} for task_id, stamp in older]
@@ -196,11 +227,13 @@ async def list_tasks(
     # Поставленные мной — только обычные: задачи мероприятия живут на своём
     # мероприятии, и оттуда ими и управляют.
     if box == "inbox" and user.member_id is not None and cabinet != "management" and region_id is None:
-        event_rows = await _event_task_items(session, user.member_id, before_event)
+        event_ids = [int(i[6:]) for i in ids if i.startswith("event-")] if ids is not None else None
+        event_rows = await _event_task_items(session, user.member_id, before_event,
+                                            arrivals_only=arrivals_only, ids=event_ids)
         items += event_rows[:200]
         if len(event_rows) > 200:
             next_event = int(event_rows[199]["id"][6:])
-            if before_event is None:
+            if before_event is None and not arrivals_only:
                 older_events = await session.scalars(select(EventTask.id).join(EventTaskAssignee).where(
                     EventTaskAssignee.member_id == user.member_id, EventTaskAssignee.is_read.is_(False),
                     EventTaskAssignee.section_seen.is_(False), EventTask.id < next_event,
@@ -210,6 +243,8 @@ async def list_tasks(
         if item["kind"] == "event":
             item["is_unread"] = not item["is_read"] and item["status"] != "done"
 
+    if ids is not None:
+        return {"items": items}
     return {
         "items": items,
         "next_page": {"before_task": next_task, "before_event": next_event} if next_task or next_event else None,
@@ -393,7 +428,7 @@ async def set_status(
     task = await session.get(Task, task_id)
     if task is None:
         raise HTTPException(404, "Задача не найдена")
-    task = await change_status(session, task, user, payload.status)
+    task = await change_status(session, task, user, payload.status, review_note=payload.review_note)
     author = await session.get(User, task.from_user_id)
     assignee = await session.get(User, task.to_user_id)
     return task_dict(task, author=author, assignee=assignee)

@@ -1,7 +1,7 @@
 """Run release migrations, with the required offline upgrade for legacy encryption."""
 import importlib
 from pathlib import Path
-import re
+from scripts.release_migrations import STEPS
 
 import pytest
 from sqlalchemy import BigInteger, Date, MetaData, Text, select, text
@@ -13,14 +13,21 @@ from scripts.data_encryption import migrate_database
 from utils.data_crypto import DataEncryptionError
 
 
-@pytest.mark.parametrize('script', ['deploy/update_vps.py','deploy/deploy.sh','deploy/deploy.ps1','deploy/setup_server.sh'])
-async def test_deployment_upgrades_old_schema_before_catalog_orm(tmp_path, monkeypatch, script):
-    source=(Path(__file__).resolve().parents[1]/script).read_text(encoding='utf-8')
-    if script.endswith('update_vps.py'):
-        sequence=re.search(r'for migration in ([^;]+); do',source).group(1).split()
-    else:
-        sequence=re.findall(r'-m scripts\.(migrate_[a-z_]+)',source)
-    assert sequence
+def test_all_deploy_entries_share_the_upgrade_manifest():
+    root = Path(__file__).resolve().parents[1]
+    paths = {
+        "deploy/deploy.sh": "update_vps.py", "deploy/deploy.ps1": "update_vps.py",
+        "deploy/update_vps.py": "activate_release.sh",
+        "deploy/setup_server.sh": "-m scripts.release_migrations",
+        "deploy/activate_release.sh": "-m scripts.release_migrations",
+    }
+    for path, target in paths.items():
+        source = (root / path).read_text(encoding="utf-8")
+        assert target in source
+        assert "scripts.migrate_remove_mail" not in source
+
+
+async def test_deployment_upgrades_old_schema_before_catalog_orm(tmp_path, monkeypatch):
     old=create_async_engine(f"sqlite+aiosqlite:///{(tmp_path/'legacy.db').as_posix()}")
     factory=async_sessionmaker(old,expire_on_commit=False)
     try:
@@ -47,7 +54,7 @@ async def test_deployment_upgrades_old_schema_before_catalog_orm(tmp_path, monke
             await conn.execute(text('ALTER TABLE member_quest_progress DROP COLUMN personal_seen_token'))
         import database.db
         monkeypatch.setattr(database.db,'engine',old)
-        for name in sequence:
+        for name, options in STEPS:
             module=importlib.import_module('scripts.'+name)
             monkeypatch.setattr(module,'engine',old)
             if hasattr(module,'async_session'):
@@ -57,7 +64,7 @@ async def test_deployment_upgrades_old_schema_before_catalog_orm(tmp_path, monke
                 # encryption existed. A funding migration must not silently
                 # authenticate that legacy inventory or bless existing data.
                 with pytest.raises(DataEncryptionError):
-                    await module.migrate()
+                    await module.migrate(**options)
                 encrypted_url = f"sqlite+aiosqlite:///{(tmp_path/'encrypted.db').as_posix()}"
                 await migrate_database(str(old.url), encrypted_url)
                 await old.dispose()
@@ -65,7 +72,7 @@ async def test_deployment_upgrades_old_schema_before_catalog_orm(tmp_path, monke
                 factory = async_sessionmaker(old,expire_on_commit=False)
                 monkeypatch.setattr(database.db,'engine',old)
                 monkeypatch.setattr(module,'engine',old)
-            await module.migrate()
+            await module.migrate(**options)
         async with factory() as db:
             progress=(await db.execute(select(MemberQuestProgress))).scalar_one()
             post=(await db.execute(select(NewsPost))).scalar_one()

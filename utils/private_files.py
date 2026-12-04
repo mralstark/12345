@@ -2,6 +2,7 @@
 import asyncio
 import mimetypes
 import os
+import re
 from pathlib import Path
 from urllib.parse import quote
 
@@ -78,7 +79,8 @@ def read_private_file(path: Path) -> bytes:
 
 
 async def private_file_response(path: Path, *, media_type: str | None = None,
-                                filename: str | None = None, headers: dict | None = None) -> Response:
+                                filename: str | None = None, headers: dict | None = None,
+                                byte_range: str | None = None) -> Response:
     global _reserved_response_bytes, _responses_in_flight
     # Authenticate before HTTP headers. Keep the reservation until delivery ends,
     # so slow readers cannot accumulate unbounded decrypted response buffers.
@@ -111,8 +113,22 @@ async def private_file_response(path: Path, *, media_type: str | None = None,
         if filename and "Content-Disposition" not in response_headers:
             response_headers["Content-Disposition"] = "attachment; filename*=utf-8''" + quote(filename, safe="")
         raster_types = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".gif": "image/gif", ".webp": "image/webp"}
+        code = 200
+        if byte_range is not None:
+            length = len(payload)
+            match = re.fullmatch(r"bytes=([0-9]{0,20})-([0-9]{0,20})", byte_range)
+            if not match or not any(match.groups()):
+                raise HTTPException(416, "Неподдерживаемый диапазон", headers={"Content-Range": f"bytes */{length}"})
+            first, last = match.groups()
+            start = int(first) if first else max(0, length - int(last))
+            end = min(int(last), length - 1) if first and last else length - 1
+            if start > end:
+                raise HTTPException(416, "Диапазон вне файла", headers={"Content-Range": f"bytes */{length}"})
+            response_headers["Content-Range"] = f"bytes {start}-{end}/{length}"
+            payload = payload[start:end + 1]
+            code = 206
         return PrivateResponse(payload, reservation, media_type=media_type or raster_types.get(path.suffix.lower()) or mimetypes.guess_type(str(path))[0] or "application/octet-stream",
-                               headers=response_headers)
+                               headers=response_headers, status_code=code)
     except BaseException:
         _release_response(reservation)
         raise

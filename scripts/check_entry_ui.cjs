@@ -13,6 +13,7 @@ async function scenario(browser, name, options = {}) {
   const initData = 'auth_date=1&user=' + encodeURIComponent(JSON.stringify({ id: 123, first_name: 'Test' })) + '&hash=synthetic';
   let bridgeRequests = 0, externalRequests = 0, authenticatedRequests = 0;
   let hang = Boolean(options.hang);
+  let publishedVersion = 1;
   const modulesRequested = new Set();
   let coreRequests = 0;
   let pending = null, signedIn = false, statusOffline = false, starts = 0;
@@ -38,6 +39,7 @@ async function scenario(browser, name, options = {}) {
   }, { hang, denyStorage: Boolean(options.denyStorage), optionsHang: Boolean(options.optionsHang), bootstrapHang: Boolean(options.bootstrapHang) });
   await context.route('**/*', async route => {
     const url = new URL(route.request().url());
+    if (url.pathname.startsWith('/static/_release/1/')) url.pathname = url.pathname.replace('/static/_release/1/', '/static/');
     if (url.origin !== origin) { externalRequests++; return route.abort(); }
     if (url.pathname === '/api/auth/options') return route.fulfill({ json: { vk: false } });
     if (url.pathname === '/api/auth/browser/status') return statusOffline ? route.fulfill({status:503,body:'Offline'}) :
@@ -59,7 +61,7 @@ async function scenario(browser, name, options = {}) {
     }
     if (url.pathname === '/api/news') return route.fulfill({ json: { items: [], can_post: true, reaction_set: [] } });
     if (url.pathname.startsWith('/api/')) return route.fulfill({ json: {} });
-    if (url.pathname === '/webapp-version') return route.fulfill({ json: { version: 1 } });
+    if (url.pathname === '/webapp-version') return route.fulfill({ json: { version: publishedVersion } });
     if (options.noBootstrap && url.pathname === '/static/bootstrap.js') return route.abort();
     if (options.slowStyles && url.pathname === '/static/product-ui.css') {
       await new Promise(resolve => { options.releaseStyle = resolve; });
@@ -70,6 +72,7 @@ async function scenario(browser, name, options = {}) {
     }
     if (['/static/articles.js', '/static/funding.js', '/static/ball.js'].includes(url.pathname)) {
       modulesRequested.add(url.pathname);
+      if (options.rollout && publishedVersion === 2) return route.fulfill({status:409, body:''});
     }
     if (url.pathname === '/static/app.js') {
       coreRequests++;
@@ -84,8 +87,8 @@ async function scenario(browser, name, options = {}) {
     if (!file.startsWith(root + path.sep) || !fs.existsSync(file)) return route.fulfill({ status: 404 });
     let body = fs.readFileSync(file);
     if (relative === 'index.html') {
-      // Exercise the version-check storage path with a real script revision.
-      body = Buffer.from(body.toString().replace('data-app="/static/app.js"', 'data-app="/static/app.js?v=1"'));
+      // Simulate release delivery including relative imports, as on FastAPI.
+      body = Buffer.from(body.toString().replace('data-cabinet-release=""', 'data-cabinet-release="1"'));
     }
     const types = { '.html': 'text/html', '.js': 'application/javascript', '.css': 'text/css', '.png': 'image/png', '.jpg': 'image/jpeg', '.woff2': 'font/woff2' };
     return route.fulfill({ contentType: types[path.extname(file)] || 'application/octet-stream', body });
@@ -146,6 +149,25 @@ async function scenario(browser, name, options = {}) {
       await page.getByRole('button', { name: 'Попробовать снова' }).waitFor();
       assert(errors.includes('synthetic bridge failure'));
       assert.equal(authenticatedRequests, 0);
+    } else if (options.rollout) {
+      await page.locator('#addNews').click();
+      await page.getByRole('button', {name:'Новость', exact:true}).click();
+      const field = page.getByRole('dialog').locator('textarea').first();
+      const draft = 'Учебный черновик до обновления';
+      await field.fill(draft);
+      publishedVersion = 2;
+      const requestOldAsset = () => page.evaluate(() => window.CabinetModules.ensure('articles')
+        .then(() => false, () => true));
+      assert.equal(await requestOldAsset(), true);
+      const notice = page.locator('.release-notice');
+      await notice.getByRole('button', {name:'Позже'}).click();
+      assert.equal(await field.inputValue(), draft);
+      assert.equal(await requestOldAsset(), true);
+      page.once('dialog', dialog => dialog.dismiss());
+      await notice.getByRole('button', {name:'Обновить'}).click();
+      assert.equal(await field.inputValue(), draft);
+      assert.equal(coreRequests, 1);
+      assert.deepEqual(errors, []);
     } else if (options.browserEntry) {
       await page.getByRole('button', { name: 'Войти через Telegram' }).waitFor();
       assert.equal(bridgeRequests, 0);
@@ -186,6 +208,7 @@ async function scenario(browser, name, options = {}) {
     result.push(await scenario(browser, 'browser-entry', { browserEntry: true }));
     result.push(await scenario(browser, 'browser-resume', { browserEntry:true, approval:'resume' }));
     result.push(await scenario(browser, 'browser-expired', { browserEntry:true, approval:'expired' }));
+    result.push(await scenario(browser, 'release-with-open-draft', {rollout:true}));
     result.push(await scenario(browser, 'slow-workspace-styles', {slowStyles:true}));
     result.push(await scenario(browser, 'unavailable-start-script', {noBootstrap:true}));
     result.push(await scenario(browser, 'optional-request-stalled', { optionsHang: true }));

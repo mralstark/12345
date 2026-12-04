@@ -1,7 +1,7 @@
 (function () {
   'use strict';
 
-  function create({ api, esc, setView, on, modal, toast, fail, confirmAction, refreshMe, openLink }) {
+  function create({ api, esc, setView, on, modal, toast, fail, confirmAction, refreshMe }) {
     const filters = { status: 'invited', query: '', region: '', offset: 0 };
     let scope = null;
     let lastGeneration;
@@ -10,28 +10,6 @@
 
     function dateLabel(value) {
       return value ? new Date(value).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' }) : '';
-    }
-
-    async function materials() {
-      const data = await api('/ball/preparation');
-      const url = new URL(data.url);
-      if (url.origin !== 'https://disk.yandex.ru' || !url.pathname.startsWith('/d/')) {
-        throw new Error('Не удалось открыть материалы. Обратитесь к организатору.');
-      }
-      return '<section class="ball-preparation" aria-label="Подготовка к балу">' +
-        '<a class="card ball-materials" href="' + esc(url.href) + '" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" data-ball-materials>' +
-        '<div class="ball-materials__body"><h2>Танцы к балу</h2><p>Повторите шаги и фигуры перед репетицией. Видеозаписи собраны в одной папке.</p>' +
-        '<span class="ball-materials__action"><span aria-hidden="true">▶</span> Смотреть на Яндекс Диске</span></div>' +
-        '<img src="/static/intro-bg-ball.jpg" alt="" width="120" height="160" class="ball-materials__image"></a></section>';
-    }
-
-    function wireMaterials() {
-      const link = document.querySelector('[data-ball-materials]');
-      if (!link || !openLink) return;
-      link.onclick = event => {
-        if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-        try { openLink(link.href); event.preventDefault(); } catch (error) { /* Native anchor is the fallback. */ }
-      };
     }
 
     async function change(person, invited) {
@@ -120,7 +98,7 @@
       on('[data-ball-history]', 'click', event => showHistory(people.get(event.currentTarget.dataset.ballHistory)));
     }
 
-    return { materials, wireMaterials, renderManagement };
+    return { renderManagement };
   }
 
   window.BratstvoBall = { create };

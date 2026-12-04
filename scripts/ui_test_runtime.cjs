@@ -6,12 +6,12 @@ const bundledNode = path.join(os.homedir(), '.cache', 'codex-runtimes', 'codex-p
 const paths = [__dirname, bundledNode];
 const playwright = require(process.env.CABINET_PLAYWRIGHT_PATH || require.resolve('playwright', { paths }));
 
-function launchBrowser(engine = 'chromium') {
+function launchBrowser(engine = 'chromium', extraArgs = []) {
   if (engine === 'webkit') return playwright.webkit.launch({ headless: true });
   if (engine !== 'chromium') throw new Error('Unsupported browser: ' + engine);
   const channel = process.env.PLAYWRIGHT_CHROMIUM_CHANNEL ||
     (process.platform === 'win32' && !fs.existsSync(playwright.chromium.executablePath()) ? 'msedge' : undefined);
-  return playwright.chromium.launch({ headless: true, channel, args: ['--disable-gpu', '--renderer-process-limit=1'] });
+  return playwright.chromium.launch({ headless: true, channel, args: ['--disable-gpu', '--renderer-process-limit=1', ...extraArgs] });
 }
 
 function findAxe() {

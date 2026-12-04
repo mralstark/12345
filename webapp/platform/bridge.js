@@ -1,0 +1,199 @@
+import {
+  tg
+} from "./host.js";
+import {
+  motionPreference
+} from "../core/navigation.js";
+
+
+// The shared release bootstrap offers the update after a live session resumes.
+// Широкую вёрстку (styles.css .layout-desktop) включаем по ширине окна, а
+// не по кнопке в боте: спрашивать человека, с чего он сидит, было незачем —
+// окно и так это говорит. ?layout=desktop оставлен ради старых ссылок,
+// которые уже разосланы.
+const DESKTOP_MIN_WIDTH = 700;
+const forceDesktopLayout = new URLSearchParams(location.search).get('layout') === 'desktop';
+
+function applyLayoutWidth() {
+  // Разворот на весь экран сам меняет ширину окна, поэтому решаем не один
+  // раз при загрузке, а каждый раз заново.
+  document.documentElement.classList.toggle(
+    'layout-desktop', forceDesktopLayout || window.innerWidth >= DESKTOP_MIN_WIDTH
+  );
+}
+applyLayoutWidth();
+window.addEventListener('resize', applyLayoutWidth);
+if (navigator.deviceMemory && navigator.deviceMemory <= 2) document.documentElement.classList.add('lightweight-glass');
+
+const THEME_KEY = 'bratstvo_theme';
+const systemLight = window.matchMedia('(prefers-color-scheme: light)');
+let themeChoice = 'dark';
+try {
+  const saved = localStorage.getItem(THEME_KEY);
+  if (['system','dark','light'].includes(saved)) themeChoice = saved;
+} catch (_) { /* Private WebViews can disable storage. */ }
+function setThemeChoice(value) { themeChoice = value; }
+function applyTheme() {
+  const system = tg && tg.initData && ['dark','light'].includes(tg.colorScheme) ? tg.colorScheme : (systemLight.matches ? 'light' : 'dark');
+  const theme = themeChoice === 'system' ? system : themeChoice;
+  document.documentElement.dataset.theme = theme;
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.content = theme === 'light' ? '#f5f3ee' : '#101012';
+}
+applyTheme();
+systemLight.addEventListener?.('change', applyTheme);
+tg?.onEvent?.('themeChanged', applyTheme);
+
+// Show the greeting only during a real wait for the first screen.
+// Fast launches should not even request a full-screen photograph.
+const INTRO_BACKGROUNDS = [
+  { src: '/static/intro-bg-ball.jpg', quote: '«Кругом блеск, шум, говор, И прекрасные черты...»', author: 'Весенний Бал Академистов' },
+  { src: '/static/intro-bg-hangout.jpg', quote: '«Дружба да братство дороже всякого богатства»', author: 'Имперские салоны' },
+  { src: '/static/intro-bg-brat.jpg', quote: '«Единство духа в союзе мира»', author: 'Братский день' },
+  { src: '/static/intro-bg-sjezd.jpg', quote: '«Сердце разумного ищет знания»', author: 'Съезд Академистов Сибири' },
+];
+let greetingTimer = 0;
+
+function greetingWord() {
+  const hour = new Date().getHours();
+  if (hour < 6) return 'Доброй ночи';
+  if (hour < 12) return 'Доброе утро';
+  if (hour < 18) return 'Добрый день';
+  return 'Добрый вечер';
+}
+
+function firstName(fullName) {
+  // ФИО хранится «Фамилия Имя Отчество» — как и first_and_patronymic на
+  // сервере (utils/parser.py), только тут берём одно имя, без отчества.
+  const parts = (fullName || '').trim().split(/\s+/);
+  return parts.length >= 2 ? parts[1] : (parts[0] || '');
+}
+
+function showIntroGreeting(fullName) {
+  const intro = document.getElementById('intro');
+  if (!intro || intro.classList.contains('intro--hidden') || motionPreference.matches) return;
+  clearTimeout(greetingTimer);
+  greetingTimer = setTimeout(() => {
+    if (intro.classList.contains('intro--hidden')) return;
+    paintIntroGreeting(fullName);
+  }, 350);
+}
+
+function paintIntroGreeting(fullName) {
+  const bg = document.getElementById('introBg');
+  const greeting = document.getElementById('introGreetingWrap');
+  const text = document.getElementById('introGreeting');
+  const caption = document.getElementById('introCaptionWrap');
+  const quote = document.getElementById('introQuote');
+  const author = document.getElementById('introAuthor');
+  if (!bg || !greeting || !text || !caption || !quote || !author) return;
+
+  const pic = INTRO_BACKGROUNDS[Math.floor(Math.random() * INTRO_BACKGROUNDS.length)];
+  bg.style.backgroundImage = "url('" + pic.src + "')";
+  text.textContent = greetingWord() + ', ' + firstName(fullName);
+  quote.textContent = pic.quote;
+  // Подпись под цитатой не у всех кадров есть (см. INTRO_BACKGROUNDS) —
+  // просто прячем строку, если для этого кадра её не задали.
+  author.textContent = pic.author || '';
+  author.style.display = pic.author ? '' : 'none';
+
+  requestAnimationFrame(() => {
+    bg.classList.add('intro__bg--visible');
+    greeting.classList.add('intro__greeting--visible');
+    caption.classList.add('intro__caption--visible');
+  });
+}
+
+if (tg && tg.initData) {
+  tg.ready();
+  tg.expand();
+  // expand() тянется только до высоты контента и на Telegram Desktop почти
+  // не помогает — там Mini App может открыться совсем маленьким окном.
+  // requestFullscreen() (Bot API 8.0+) разворачивает по-настоящему, и теперь
+  // просим его везде. Раньше на телефоне его избегали: он уходит под
+  // нативную шапку Telegram («Закрыть», часы, стрелка), и та перекрывала
+  // нашу. Теперь шапка отступает на --top-inset (styles.css), где эта панель
+  // как раз и учтена, — перекрывать нечему.
+  try {
+    if (
+      typeof tg.requestFullscreen === 'function' &&
+      (!tg.isVersionAtLeast || tg.isVersionAtLeast('8.0'))
+    ) {
+      tg.requestFullscreen();
+    }
+  } catch (error) { /* клиент не поддерживает — остаёмся в обычном режиме */ }
+  // Разворот меняет ширину окна не мгновенно — пересчитываем вёрстку, когда
+  // Telegram сообщит новый размер.
+  if (typeof tg.onEvent === 'function') {
+    tg.onEvent('viewportChanged', applyLayoutWidth);
+    tg.onEvent('viewportChanged', () => revealFocusedField(false));
+    tg.onEvent('fullscreenChanged', applyLayoutWidth);
+  }
+}
+
+// Экранная клавиатура занимает нижнюю половину экрана, а «О себе» стоит в
+// конце длинной формы — набирать приходилось вслепую, не видя, что пишешь.
+// Подтягиваем поле дважды: сразу после фокуса (с задержкой на выезд
+// клавиатуры) и ещё раз, когда высота окна действительно убавилась. Один
+// источник ненадёжен: про изменение высоты разные клиенты сообщают
+// по-разному, а иногда не сообщают вовсе.
+let focusedField = null;
+let fieldRevealTimer = 0;
+const KEYBOARD_DELAY_MS = 320;
+
+function isTextField(node) {
+  return !!node && (node.tagName === 'TEXTAREA'
+    || (node.tagName === 'INPUT' && !['checkbox', 'radio', 'file', 'button'].includes(node.type)));
+}
+
+function revealFocusedField(animate = true) {
+  if (!focusedField || !focusedField.isConnected || document.activeElement !== focusedField) return;
+  const viewport = window.visualViewport;
+  if (viewport && Math.abs(viewport.scale - 1) >= .01) return;
+  const viewportTop = viewport ? viewport.offsetTop : 0;
+  let top = viewportTop + 12;
+  let bottom = viewportTop + (viewport ? viewport.height : window.innerHeight) - 12;
+  const scroller = focusedField.closest('.modal, .article-scroll');
+  if (scroller) {
+    const bounds = scroller.getBoundingClientRect();
+    top = Math.max(top, bounds.top + 12); bottom = Math.min(bottom, bounds.bottom - 12);
+  }
+  const header = scroller ? scroller.querySelector('.modal__header') : document.querySelector('.topbar');
+  if (header && ['sticky','fixed'].includes(getComputedStyle(header).position)) top = Math.max(top, header.getBoundingClientRect().bottom + 12);
+  const dock = !scroller && document.getElementById('tabs');
+  if (dock && dock.getClientRects().length && getComputedStyle(dock).getPropertyValue('--rail').trim() !== '1') bottom = Math.min(bottom, dock.getBoundingClientRect().top - 12);
+  const fieldBounds = focusedField.getBoundingClientRect();
+  if (fieldBounds.top >= top && fieldBounds.bottom <= bottom) return;
+  focusedField.scrollIntoView({ block: 'center', behavior: animate !== false && !window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'auto' });
+}
+
+document.addEventListener('focusin', (event) => {
+  focusedField = isTextField(event.target) ? event.target : null;
+  // Клавиатура выезжает не мгновенно: подтянуть поле сразу — значит
+  // подтянуть его туда, где через полсекунды будет клавиатура. Ждём.
+  clearTimeout(fieldRevealTimer);
+  if (focusedField) fieldRevealTimer = setTimeout(revealFocusedField, KEYBOARD_DELAY_MS);
+});
+document.addEventListener('focusout', () => { focusedField = null; clearTimeout(fieldRevealTimer); });
+
+// И ещё раз — когда место под полем действительно убавилось. Клиенты
+// сообщают об этом по-разному: visualViewport есть в браузере, а Telegram
+// шлёт свой viewportChanged (подписка ниже, где создаётся tg).
+if (window.visualViewport) {
+  const syncVisibleViewport = () => {
+    const viewport = window.visualViewport;
+    // Pinch zoom must remain browser-controlled; never resize a dialog to a magnified viewport.
+    const normalScale = Math.abs(viewport.scale - 1) < .01;
+    document.documentElement.style.setProperty('--visible-height', normalScale ? viewport.height + 'px' : '100dvh');
+    document.documentElement.style.setProperty('--visible-top', normalScale ? viewport.offsetTop + 'px' : '0px');
+  };
+  window.visualViewport.addEventListener('resize', () => { syncVisibleViewport(); revealFocusedField(false); });
+  window.visualViewport.addEventListener('scroll', syncVisibleViewport);
+  syncVisibleViewport();
+}
+window.addEventListener('resize', () => revealFocusedField(false));
+
+export {
+  THEME_KEY, applyTheme, greetingTimer, setThemeChoice, showIntroGreeting,
+  themeChoice
+};

@@ -166,7 +166,7 @@ async def migrate_database(source_url: str, target_url: str, source_storage: Pat
                         if (name, column.name) in deferred and value is not None:
                             staged.append((name, {pk.name: values[pk.name] for pk in table.primary_key}, column.name, value))
                             values[column.name] = None
-                    for field in ("avatar_path", "stored_path"):
+                    for field in ("avatar_path", "stored_path", "storage_key"):
                         if values.get(field):
                             files.add(values[field])
                     await destination.execute(table.insert().values(**values))

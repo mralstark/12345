@@ -10,6 +10,10 @@ LOOKUPS = {
     "subject": ("identity.vk-subject", "str"),
 }
 FIELDS = {
+    "messaging_conversations": "title",
+    "messaging_messages": "body request_digest",
+    "messaging_attachments": "filename",
+    "messaging_reports": "reason excerpt",
     "external_identities": "subject full_name verified_phone",
     "oauth_login_attempts": "code_verifier",
     "browser_sessions": "code",

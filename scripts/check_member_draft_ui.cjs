@@ -41,7 +41,7 @@ async function walkthrough(browser, telegram, width) {
     else if (url.pathname === '/api/me') result = {
       id: 21, full_name: 'Руководитель Учебного Региона', role: 'leader', roles: ['leader'],
       role_label: 'Руководитель региона', has_personal_cabinet: true, regions: [{ id: 1, name: 'Учебный регион' }],
-      editable_region_ids: [1], counters: {}, dictionaries: { member_statuses: statuses }
+      editable_region_ids: [1], counters: {regions: {1: {new_purchases: 2}}}, dictionaries: { member_statuses: statuses }
     };
     else if (url.pathname === '/api/news') result = { items: [], reaction_set: [] };
     else if (url.pathname === '/api/dashboard') result = { members: { by_status: [], total: people.length },
@@ -50,8 +50,9 @@ async function walkthrough(browser, telegram, width) {
     else if (url.pathname === '/api/members' && method === 'GET') {
       const { searchParams } = url;
       const items = people.filter(row => row.full_name.toLowerCase().includes((searchParams.get('q') || '').toLowerCase())
-        && (!searchParams.get('status') || row.status === searchParams.get('status')));
-      result = { items, total: people.length, counts: statuses.map(s => ({ status: s.value, label: s.label,
+        && (!searchParams.get('status') || row.status === searchParams.get('status'))
+        && (searchParams.get('new_purchases') !== 'true' || row.id === 2));
+      result = { items, new_purchases: 2, total: people.length, counts: statuses.map(s => ({ status: s.value, label: s.label,
         count: people.filter(p => p.status === s.value).length })) };
     } else if (url.pathname === '/api/members/31/shop-purchases' && method === 'GET') {
       const status = await new Promise(resolve => { releasePurchases = resolve; });
@@ -112,6 +113,16 @@ async function walkthrough(browser, telegram, width) {
     await page.locator('#cabinetSwitch').tap();
     await page.locator('[data-cabinet="region:1"]').tap();
     await page.locator('[data-tab="dashboard"]').waitFor();
+    const queued = page.locator('[data-work-queue="members"]');
+    await queued.waitFor();
+    assert.equal(await queued.locator('strong').innerText(), '2');
+    await queued.tap();
+    const purchasesList = page.getByRole('dialog');
+    await purchasesList.getByRole('heading', {name:'Новые покупки · 2'}).waitFor();
+    const purchaseMembers = await purchasesList.locator('[data-purchases-member]').allTextContents();
+    assert.deepEqual(purchaseMembers, [people[1].full_name]);
+    await page.locator('#modalCloseX').tap();
+    await page.locator('#tabs [data-tab="dashboard"]').tap();
     const rosterTab = page.locator('#tabs [data-tab="members"]');
     if (await rosterTab.count()) await rosterTab.tap();
     else {
@@ -209,7 +220,8 @@ async function walkthrough(browser, telegram, width) {
       assert.equal(await page.locator('#modal').count(), 0, 'Просмотр карточки не требует подтверждения');
     }
     assert.deepEqual(errors, []);
-    return { host, viewport, fontPercent: 125, keyboardViewportHeight: 470, checks, listScroll: { before: top, after: returnedTop },
+    return { host, viewport, fontPercent: 125, keyboardViewportHeight: 470, checks,
+      purchaseQueue: {newPurchases:2, visibleMembers:purchaseMembers.length}, listScroll: { before: top, after: returnedTop },
       requests: writes.map(w => w.method), restoredFocus, errors };
   } catch (error) {
     await screenshot('interrupted');

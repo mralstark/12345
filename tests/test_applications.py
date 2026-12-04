@@ -30,13 +30,20 @@ async def test_queue_cursor_survives_review_and_tied_timestamps(client, session,
     created = datetime(2026,1,1,10,0)
     apps = [MembershipApplication(region_id=world["moscow"].id, full_name=f"Участник {i}",
             telegram_id=700000+i, created_at=created) for i in range(101)]
+    session.add_all([
+        MembershipApplication(region_id=world["tula"].id, full_name="Другое отделение", telegram_id=700901),
+        MembershipApplication(region_id=world["moscow"].id, full_name="Рассмотренная заявка",
+                              telegram_id=700902, state=APPLICATION_STATE_REJECTED),
+    ])
     session.add_all(apps)
     await session.commit()
     url = "/api/applications/pending"
+    assert (await client.get("/api/me")).json()["counters"]["pending_applications"] == len(apps)
     first = (await client.get(url)).json()
     assert len(first["items"]) == 50 and first["has_more"]
     apps[0].state = APPLICATION_STATE_REJECTED
     await session.commit()
+    assert (await client.get("/api/me")).json()["counters"]["pending_applications"] == len(apps) - 1
     second = (await client.get(url,params={"after":first["next_after"]})).json()
     last = (await client.get(url,params={"after":second["next_after"]})).json()
     assert [a["id"] for page in [first,second,last] for a in page["items"]] == [a.id for a in apps]

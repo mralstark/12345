@@ -1,0 +1,14 @@
+{
+  "os": "Windows",
+  "new_release_ready": true,
+  "candidate_rejected": true,
+  "restored_reader_ready": true,
+  "restored_version": "B",
+  "rollback_of_active_release": "A",
+  "outdated_bundle_rejected": true,
+  "interrupted_rollback_resumed": true,
+  "writes_preserved": 2,
+  "double_restore_safe": true,
+  "config_preserved": true,
+  "scope": "real venv, filesystem and loopback HTTP; synthetic application; no system services"
+}

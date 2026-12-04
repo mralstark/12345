@@ -6,6 +6,7 @@ Telegram ID. Текущий production запускает один процес�
 """
 
 from collections import OrderedDict, deque
+import re
 from time import monotonic
 
 from fastapi import HTTPException, status
@@ -43,6 +44,7 @@ class SlidingWindowLimiter:
 
 
 _limiter = SlidingWindowLimiter()
+_CHAT_RECEIPT_PATH = re.compile(r"/api/messenger/conversations/[0-9]+/(?:read|delivered|presence)")
 
 
 def enforce_user_rate_limit(telegram_id: int | str, method: str, path: str) -> None:
@@ -51,6 +53,9 @@ def enforce_user_rate_limit(telegram_id: int | str, method: str, path: str) -> N
         scope, limit, window = "export", 6, 60
     elif method in {"GET", "HEAD", "OPTIONS"}:
         scope, limit, window = "read", 240, 60
+    elif method == "POST" and _CHAT_RECEIPT_PATH.fullmatch(path):
+        # Background receipts should not spend the person's budget for sending or editing.
+        scope, limit, window = "chat-receipt", 60, 60
     elif path.startswith("/api/register/"):
         scope, limit, window = "registration", 5, 60
     elif path == "/api/documents" or path.endswith("/avatar") or path == "/api/news" or (path.startswith("/api/news/articles/") and path.endswith("/photos")):
@@ -69,7 +74,7 @@ def enforce_user_rate_limit(telegram_id: int | str, method: str, path: str) -> N
         retry_after = _limiter.check("export-global", 0, 120, 60)
     if retry_after is None and scope == "read":
         retry_after = _limiter.check("read-global", 0, 3_000, 60)
-    if retry_after is None and scope == "write":
+    if retry_after is None and scope in {"write", "chat-receipt"}:
         retry_after = _limiter.check("write-global", 0, 1_200, 60)
     if retry_after is not None:
         raise HTTPException(

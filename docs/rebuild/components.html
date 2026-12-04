@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Компоненты кабинета · Учебный стенд</title>
+  <link rel="stylesheet" href="/static/styles.css">
+  <link rel="stylesheet" href="/static/styles/tokens.css">
+  <link rel="stylesheet" href="/static/product-ui.css">
+  <link rel="stylesheet" href="/static/messenger.css">
+  <style>
+    main { width: min(calc(100% - 32px), 56rem); margin: 24px auto 80px; position: relative; }
+    .gallery-head, .gallery-controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-12); }
+    .gallery-head { justify-content: space-between; margin-block-end: var(--space-16); }
+    .gallery-head h1 { font-family: var(--font-display, Forum, serif); font-weight: 400; line-height: 1.1; }
+    .gallery-grid { display: grid; align-items: start; gap: var(--space-16); margin-top: var(--space-16); }
+    @media (min-width: 860px) { .gallery-grid { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); } }
+    .gallery-card { margin: 0; min-width: 0; padding: clamp(14px, 3vw, 24px); }
+    .gallery-card h2, dialog h2 { font-size: 1.2rem; margin: 0; }
+    .gallery-stack { display: grid; gap: var(--space-12); }
+    .gallery-stack > *, .gallery-controls > * { min-width: 0; }
+    .gallery-stack :is(p, .field), .gallery-head .field { margin: 0; }
+    .gallery-controls input[type=checkbox] { width: 1.2rem; height: 1.2rem; min-height: 0; }
+    .gallery-check { display: inline-flex; gap: 8px; align-items: center; min-height: 44px; }
+    .gallery-controls button, .gallery-card .btn { width: auto; }
+    .gallery-card table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+    .gallery-card th, .gallery-card td { padding: .6rem .25rem; text-align: start; vertical-align: top; border-bottom: 1px solid var(--border); white-space: normal; overflow-wrap: anywhere; }
+    .gallery-card th:last-child { width: 40%; }
+    .gallery-card .badge { white-space: normal; color: var(--text); }
+    .gallery-card :is(details, ul, ol) { margin: 0; }
+    .gallery-card summary { width: fit-content; padding-block: .6rem; cursor: pointer; }
+    .gallery-card summary:focus-visible { outline: 2px solid var(--accent); }
+    .gallery-card [role=status], #file-name { overflow-wrap: anywhere; }
+    .gallery-error { color: var(--danger); }
+    dialog { background: var(--surface); color: var(--text); border: 0; border-radius: var(--radius); padding: 20px; width: min(90vw, 24rem); }
+    dialog::backdrop { background: #0009; }
+    main [hidden] { display: none; }
+    .gallery-person { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-12); }
+    .gallery-initials { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+    .gallery-transcript { max-height: 24rem; overflow: auto; }
+    .gallery-tab[aria-selected=true] { font-weight: 700; text-decoration: underline; text-underline-offset: .25em; }
+  </style>
+</head>
+<body class="product-ui">
+<main>
+  <header class="gallery-head">
+    <h1>Компоненты кабинета</h1>
+    <div class="field"><label for="theme">Тема</label>
+      <select id="theme"><option value="dark">Тёмная</option><option value="light">Светлая</option><option value="system">Системная</option></select>
+    </div>
+  </header>
+  <div class="chips gallery-controls" role="tablist" aria-label="Примеры кабинета">
+    <button class="chip chip--active gallery-tab" id="work-tab" role="tab" aria-selected="true" aria-controls="work">Работа</button>
+    <button class="chip gallery-tab" id="chat-tab" role="tab" aria-selected="false" aria-controls="chat" tabindex="-1">Разговор</button>
+  </div>
+  <div id="work" role="tabpanel" aria-labelledby="work-tab" class="gallery-grid">
+    <section class="card gallery-card gallery-stack" aria-labelledby="tasks-title">
+      <h2 id="tasks-title">Поручения</h2>
+      <div class="chips gallery-controls" role="group" aria-label="Чьи поручения">
+        <button type="button" class="chip chip--active" aria-pressed="true" data-choice="mine">Мне</button>
+        <button type="button" class="chip" aria-pressed="false" data-choice="assigned">Я поручил</button>
+      </div>
+      <label class="gallery-check"><input id="unfinished" type="checkbox"> Только незавершённые</label>
+      <div class="field"><label for="list-state">Состояние списка</label>
+        <select id="list-state"><option value="ready">Загружен</option><option value="loading">Загрузка</option><option value="error">Ошибка связи</option></select>
+      </div>
+      <div id="task-list" aria-busy="false">
+        <table aria-labelledby="tasks-title">
+          <thead><tr><th scope="col">Поручение</th><th scope="col">Состояние</th></tr></thead>
+          <tbody>
+            <tr data-owner="mine"><td>Согласовать программу встречи регионального отделения с руководителями вузовских ячеек</td><td><span class="badge badge--in_progress">В работе</span></td></tr>
+            <tr data-owner="mine" data-done><td>Разослать повестку</td><td><span class="badge badge--done">Принято</span></td></tr>
+            <tr data-owner="assigned" data-done><td>Подготовить протокол</td><td><span class="badge badge--done">Принято</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p role="status" id="list-status"></p>
+      <button type="button" id="retry-list" class="btn btn--ghost" hidden>Повторить загрузку</button>
+    </section>
+    <section class="card gallery-card gallery-stack" aria-labelledby="schedule-title">
+      <h2 id="schedule-title">Календарь встречи</h2>
+      <label class="field">Дата встречи<input id="meeting-date" type="date" value="2026-12-05"></label>
+      <p role="status" id="agenda">5 декабря в 12:00 · Обсуждение программы</p>
+    </section>
+    <section class="card gallery-card gallery-stack" aria-labelledby="review-title">
+      <h2 id="review-title">Возврат задачи</h2>
+      <form id="review" class="gallery-stack" novalidate>
+        <label class="field">Что исправить<textarea id="reason" required maxlength="1000" aria-describedby="reason-error"></textarea></label>
+        <p id="reason-error" class="gallery-error" role="alert"></p>
+        <div class="gallery-controls"><button class="btn" type="submit">Вернуть на доработку</button></div>
+        <p role="status" id="review-status"></p>
+      </form>
+    </section>
+  </div>
+  <div id="chat" role="tabpanel" aria-labelledby="chat-tab" class="gallery-grid" hidden>
+    <section class="card gallery-card gallery-stack" aria-labelledby="thread-title">
+      <header class="gallery-person">
+        <span class="gallery-initials" aria-hidden="true">АТ</span>
+        <div><h2 id="thread-title">Анна Тестова</h2><p class="row__sub">Участник встречи</p></div>
+        <span class="badge badge--new" id="unread">1 непрочитанное</span>
+      </header>
+      <details id="chat-menu">
+        <summary>Действия с разговором</summary>
+        <button type="button" class="btn btn--ghost" id="mark-read">Отметить прочитанным</button>
+      </details>
+      <ol class="chat-lines gallery-transcript" aria-label="Сообщения">
+        <li class="chat-message"><div class="chat-bubble">
+          <strong class="chat-author">Анна</strong>
+          <p class="chat-body">Пришлите, пожалуйста, предложения к программе встречи. Если вопрос требует отдельного обсуждения, укажите, сколько времени на него заложить.</p>
+          <span class="chat-message-meta"><time datetime="2026-12-05T10:15">10:15</time></span>
+        </div></li>
+      </ol>
+      <p id="thread-status" role="status"></p>
+    </section>
+    <section class="card gallery-card gallery-stack" aria-labelledby="compose-title">
+      <h2 id="compose-title">Ответ</h2>
+      <form id="composer" class="gallery-stack">
+        <label class="field">Текст сообщения<textarea id="message" maxlength="10000" rows="3"></textarea></label>
+        <span id="file-name" role="status"></span>
+        <div class="gallery-controls">
+          <button type="button" class="btn btn--ghost" id="attachment">Вложение</button>
+          <button type="submit" class="btn" id="send" disabled aria-describedby="send-hint">Отправить</button>
+        </div>
+        <p id="send-hint" class="row__sub">Введите текст или добавьте файл.</p>
+        <button type="button" class="btn btn--danger" id="discard" hidden>Очистить черновик</button>
+      </form>
+    </section>
+  </div>
+  <dialog id="dialog" aria-labelledby="file-title">
+    <form method="dialog" class="gallery-stack">
+      <h2 id="file-title">Вложение</h2>
+      <label class="field">Файл<input type="file" id="file"></label>
+      <div class="gallery-controls"><button class="btn" value="attach" id="add-file" disabled>Прикрепить</button><button class="btn btn--ghost" value="cancel">Вернуться</button></div>
+    </form>
+  </dialog>
+</main>
+<script src="/audit/components.js" defer></script>
+</body>
+</html>

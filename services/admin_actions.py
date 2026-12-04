@@ -22,6 +22,7 @@ from database.models import (
     ROLE_PARTICIPANT,
     ROLE_SUPERUSER,
     BallAudit,
+    BallCourseProgress,
     BallParticipant,
     BirthdayNotice,
     BureauMember,
@@ -430,6 +431,8 @@ async def deactivate_user(session: AsyncSession, user_id: int) -> User:
     user = await session.get(User, user_id)
     if user is None:
         raise ValueError("Пользователь не найден")
+    from services.messaging.access import revoke_account
+    await revoke_account(session, user_id)
     user.is_active = False
     await session.commit()
     await session.refresh(user)
@@ -463,7 +466,23 @@ async def reactivate_user(session: AsyncSession, user_id: int) -> User:
 # перечень писался руками и отстал от схемы на пять таблиц. Считать ссылки
 # глазами оказалось нельзя — теперь их считает тест.
 EXCLUDE_HANDLES_USER_REFS = frozenset({
+    # cabinet_msg_user_delete removes private grants, preferences and deliveries.
+    "messaging_memberships.user_id",
+    "messaging_reactions.user_id",
+    "messaging_mentions.user_id",
+    "messaging_blocks.owner_id",
+    "messaging_blocks.user_id",
+    "messaging_contact_codes.user_id",
+    "messaging_contact_preferences.user_id",
+    "messaging_notification_deliveries.user_id",
+    "messaging_request_log.user_id",
+    # Shared messages, files and moderation records are retained with anonymized actors.
+    "messaging_messages.author_id",
+    "messaging_attachments.uploader_id",
+    "messaging_reports.reporter_id",
+    "messaging_reports.reviewer_id",
     "ball_participants.user_id",
+    "ball_course_progress.user_id",
     "ball_participants.updated_by_user_id",
     "ball_audits.participant_user_id",
     "ball_audits.actor_user_id",
@@ -557,6 +576,7 @@ async def exclude_member(
         # Уходит личное приглашение исключённого. Чужие приглашения и их история
         # сохраняются, даже если последнее изменение сделал этот пользователь.
         await session.execute(delete(BallAudit).where(BallAudit.participant_user_id == user.id))
+        await session.execute(delete(BallCourseProgress).where(BallCourseProgress.user_id == user.id))
         await session.execute(delete(BallParticipant).where(BallParticipant.user_id == user.id))
         await session.execute(update(BallAudit).where(
             BallAudit.actor_user_id == user.id).values(actor_user_id=None))

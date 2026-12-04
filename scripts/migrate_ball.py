@@ -5,7 +5,7 @@ import re
 from sqlalchemy import inspect
 
 from database.db import engine
-from database.models import BallAudit, BallParticipant
+from database.models import BallAudit, BallCourseProgress, BallParticipant
 
 
 def _relax_sqlite_actor(conn, table, column):
@@ -52,6 +52,7 @@ def _upgrade(conn):
                 _relax_sqlite_actor(conn, table.name, actor_column)
             else:
                 conn.exec_driver_sql(f"ALTER TABLE {table.name} ALTER COLUMN {actor_column} DROP NOT NULL")
+    BallCourseProgress.__table__.create(conn, checkfirst=True)
 
 
 async def migrate():

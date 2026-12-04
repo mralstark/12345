@@ -1,0 +1,174 @@
+{
+  "revision": "be03b53a62e73cf5d4c00d8103e2d91c1d3029ed",
+  "workingTreeModified": false,
+  "startedAt": "2026-12-03T19:58:09.776Z",
+  "environment": "linux",
+  "checks": [
+    "M01 · Личный чат и принятие запроса",
+    "M05/M08 · Два браузерных сеанса и получение сообщения",
+    "M07 · Ответ и реакция",
+    "M03/M09 · Потерянный ACK и перезагрузка",
+    "M12 · Документ и чтение адресатом",
+    "M12 · Отказ микрофона, отмена, запись и прослушивание",
+    "M06/M11 · Поиск, переход, правка и удаление",
+    "B06 · Поручение, обсуждение, возврат с причиной и приёмка",
+    "M02/M14 · Группа, отказ, согласие и исключение",
+    "M09/M10 · Офлайн-черновик, перезагрузка, смена учебной личности",
+    "M10/M16 · Приватное уведомление очищается при отказе доступа и выходе"
+  ],
+  "warnings": [],
+  "timings": {
+    "participant_first_open_ms": 529,
+    "leader_first_open_ms": 491,
+    "visibility": [
+      "visible",
+      "visible"
+    ],
+    "local_echo_ms": 3,
+    "ack_ms": 93,
+    "second_client_ms": 876
+  },
+  "browser": "151.0.7922.34",
+  "release": "11871952453799912332",
+  "microphone": {
+    "secure": true,
+    "permission": "granted",
+    "inputs": 3,
+    "formats": [
+      "audio/webm;codecs=opus",
+      "audio/mp4"
+    ],
+    "serverFormats": [
+      "audio/wav",
+      "audio/webm",
+      "audio/ogg",
+      "audio/mp4",
+      "audio/mpeg"
+    ]
+  },
+  "geometry": {
+    "320": {
+      "room": {
+        "top": 77,
+        "bottom": 746,
+        "left": 12,
+        "right": 308,
+        "height": 669
+      },
+      "header": {
+        "top": 77,
+        "bottom": 168.25,
+        "left": 12,
+        "right": 308,
+        "height": 91.25
+      },
+      "transcript": {
+        "top": 292.84375,
+        "bottom": 640.40625,
+        "left": 12,
+        "right": 308,
+        "height": 347.5625
+      },
+      "list": {
+        "top": 0,
+        "bottom": 0,
+        "left": 0,
+        "right": 0,
+        "height": 0
+      },
+      "composer": {
+        "top": 640.40625,
+        "bottom": 746,
+        "left": 12,
+        "right": 308,
+        "height": 105.59375
+      },
+      "send": true,
+      "input": true
+    },
+    "390": {
+      "room": {
+        "top": 77,
+        "bottom": 746,
+        "left": 16,
+        "right": 374,
+        "height": 669
+      },
+      "header": {
+        "top": 77,
+        "bottom": 148.03125,
+        "left": 16,
+        "right": 374,
+        "height": 71.03125
+      },
+      "transcript": {
+        "top": 251.625,
+        "bottom": 688.40625,
+        "left": 16,
+        "right": 374,
+        "height": 436.78125
+      },
+      "list": {
+        "top": 0,
+        "bottom": 0,
+        "left": 0,
+        "right": 0,
+        "height": 0
+      },
+      "composer": {
+        "top": 688.40625,
+        "bottom": 746,
+        "left": 16,
+        "right": 374,
+        "height": 57.59375
+      },
+      "send": true,
+      "input": true
+    },
+    "1280": {
+      "room": {
+        "top": 85,
+        "bottom": 834,
+        "left": 575.265625,
+        "right": 1242,
+        "height": 749
+      },
+      "header": {
+        "top": 85,
+        "bottom": 148.640625,
+        "left": 575.265625,
+        "right": 1242,
+        "height": 63.640625
+      },
+      "transcript": {
+        "top": 223.234375,
+        "bottom": 776.40625,
+        "left": 575.265625,
+        "right": 1242,
+        "height": 553.171875
+      },
+      "list": {
+        "top": 252.171875,
+        "bottom": 826,
+        "left": 242,
+        "right": 555.265625,
+        "height": 573.828125
+      },
+      "composer": {
+        "top": 776.40625,
+        "bottom": 834,
+        "left": 575.265625,
+        "right": 1242,
+        "height": 57.59375
+      },
+      "send": true,
+      "input": true
+    }
+  },
+  "axeByWidth": {
+    "320": [],
+    "390": [],
+    "1280": []
+  },
+  "status": "passed"
+}

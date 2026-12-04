@@ -23,6 +23,9 @@ async function scenario(browser, host, width) {
   const first = {id: 7, title, region_name: 'Учебный регион', description: 'Обсуждение прочитанной главы.', date: '2034-01-11',
     status: 'planned', status_label: 'Запланировано', tasks: [], members, attended_member_ids: [], total_attendees: null};
   const items = [first];
+  const past = {...first, id:3, date:'2020-01-11', title:'Прошлая встреча'};
+  const personalEvents = [past, first];
+  let seenEvent = 3;
   let handleWrite = null;
   if (host === 'telegram') await page.addInitScript(() => {
     window.Telegram = {WebApp: {initData:'synthetic', ready() {}, expand() {}, onEvent() {}, isVersionAtLeast() { return true; },
@@ -35,11 +38,20 @@ async function scenario(browser, host, width) {
     if (p.startsWith('/api/')) {
       const json = body => route.fulfill({json:body});
       if (p === '/api/me') return json({id: 5, role:'leader', roles:['leader'], role_label:'Руководитель региона', full_name:'Учебный Руководитель',
-        has_personal_cabinet:true, regions:[{id:1,name:'Учебный регион'}], editable_region_ids:[1], counters:{}});
+        has_personal_cabinet:true, regions:[{id:1,name:'Учебный регион'}], editable_region_ids:[1],
+        counters:{personal_events:personalEvents.filter(e=>e.id>seenEvent).length}});
       if (p === '/api/news') return json({items:[],reaction_set:[]});
       if (p === '/api/dashboard') return json({members:{by_status:[],total:2},finance:{balance:0},upcoming_events:[],birthdays:[],counters:{}});
       if (p === '/api/members') return json({items:members});
       if (p === '/api/cells' || p === '/api/tasks') return json({items:[]});
+      if (p === '/api/events/mine') return json({items:personalEvents, seen_cursor:personalEvents.at(-1).id});
+      if (p === '/api/me/seen' && req.postDataJSON().section === 'events') {
+        seenEvent = req.postDataJSON().cursor;
+        if (seenEvent === first.id && personalEvents.length === 2) {
+          personalEvents.push({...first,id:8,title:'Ещё одна предстоящая встреча'});
+        }
+        return json({ok:true});
+      }
       if (p === '/api/events' && req.method() === 'GET') return json({items});
       const match = p.match(/^\/api\/events\/(\d+)$/);
       if (match && req.method() === 'GET') return json(items.find(item => item.id === Number(match[1])));
@@ -76,6 +88,18 @@ async function scenario(browser, host, width) {
   const expectText = (selector, value) => page.waitForFunction(([selector,value]) => document.querySelector(selector)?.textContent.includes(value), [selector,value]);
   try {
     await page.goto(origin);
+    const queued = page.locator('[data-work-queue="myEvents"]');
+    await queued.tap();
+    await click('[data-my-scope="past"]');
+    await page.locator('#myEventList [data-my-event="3"]').waitFor();
+    await click('#tabs [data-tab="home"]');
+    await queued.waitFor();
+    assert.equal(await queued.locator('span').innerText(), 'Предстоящие события');
+    assert.equal(await queued.locator('strong').innerText(), 'Новых: 1');
+    await queued.tap();
+    await page.locator('[data-my-scope="upcoming"][aria-pressed="true"]').waitFor();
+    assert.deepEqual(await page.locator('#myEventList [data-my-event]').evaluateAll(nodes=>nodes.map(n=>n.dataset.myEvent)), ['7','8']);
+    check('Из рабочей очереди открыты предстоящие события', {newCount:1, upcomingRows:2});
     await click('#cabinetSwitch');
     await click('[data-cabinet="region:1"]');
     await page.locator('#view[data-screen="dashboard"]').waitFor();

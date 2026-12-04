@@ -5,6 +5,7 @@ Unknown template drift is deliberately left to sync_units.sh's existing guard.
 import hashlib
 from itertools import product
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -19,13 +20,44 @@ NEW_FRAME_COMMENT = ("# Встраивание в Telegram/VK ограничив
                      "    # Не добавляйте X-Frame-Options: DENY/SAMEORIGIN поверх этого списка.")
 OLD_ACCESS_LOG = '                    \'"$http_referer" "$http_user_agent"\';'
 NEW_ACCESS_LOG = "                    '$request_time';"
+OLD_NOSNIFF = "    add_header X-Content-Type-Options nosniff always;"
+PROXY_HEADERS = ("    proxy_hide_header X-Content-Type-Options;\n"
+                 "    proxy_hide_header Referrer-Policy;\n" + OLD_NOSNIFF)
+
+
+OLD_POLICY = '    add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;'
+_MESSAGING_SHA = "7700eadbafbca7a24957be7d787282bffd60a74588126be7d9eae763468b32ba"
 
 
 def migrated_config(template, stamp, installed):
+    existing = _migrate_legacy_features(template, stamp, installed)
+    if existing is not None:
+        return existing
+    block = re.search(r"(?ms)^    # BEGIN private messaging\n.*?^    # END private messaging$",template)
+    if not block or hashlib.sha256(block[0].encode()).hexdigest() != _MESSAGING_SHA:
+        return None
+    previous = template[:block.start()] + OLD_POLICY + template[block.end():]
+    if hashlib.sha256(previous.encode()).hexdigest() == stamp.strip():
+        candidate = installed
+    else:
+        candidate = _migrate_legacy_features(previous, stamp, installed)
+    if not candidate or candidate.count(OLD_POLICY) != 1 or "# BEGIN private messaging" in candidate:
+        return None
+    ports = set(re.findall(r"^\s*proxy_pass http://127\.0\.0\.1:(__PORT__|[0-9]{1,5});\s*$",candidate,re.M))
+    if len(ports) != 1:
+        return None
+    port = ports.pop()
+    if port != "__PORT__" and not 1<=int(port)<=65535:
+        return None
+    return candidate.replace(OLD_POLICY, block[0].replace("__PORT__",port))
+
+
+def _migrate_legacy_features(template, stamp, installed):
     if template.count(NEW) != 1:
         return None
     features = [((OLD, NEW), (OLD_COMMENT, NEW_COMMENT)),
-                ((OLD_FRAME_COMMENT, NEW_FRAME_COMMENT),), ((OLD_ACCESS_LOG, NEW_ACCESS_LOG),)]
+                ((OLD_FRAME_COMMENT, NEW_FRAME_COMMENT),), ((OLD_ACCESS_LOG, NEW_ACCESS_LOG),),
+                ((OLD_NOSNIFF, PROXY_HEADERS),)]
     # Enumerate exact known predecessors only. Changes to limits/TLS or any
     # other template bytes still invalidate the saved hash and block deployment.
     for mask in product((False, True), repeat=len(features)):
@@ -40,6 +72,8 @@ def migrated_config(template, stamp, installed):
         if hashlib.sha256(previous.encode()).hexdigest() != stamp.strip():
             continue
         if any(installed.count(old) != 1 for old, new in pairs):
+            return None
+        if (OLD_NOSNIFF, PROXY_HEADERS) in pairs and "proxy_hide_header" in installed:
             return None
         candidate = installed
         for old, new in pairs:

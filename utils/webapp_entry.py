@@ -1,27 +1,13 @@
 """Public entry URLs change with the UI release, including after bot restarts."""
 from functools import lru_cache
-import hashlib
+from utils.client_assets import asset_names, release_id
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 ASSET_ROOT = Path(__file__).resolve().parents[1] / 'webapp'
-ENTRY_ASSETS = ('index.html', 'bootstrap.js', 'app.js', 'styles.css', 'product-ui.css',
-                'articles.js', 'funding.js', 'ball.js', 'ball.css',
-                'vendor/telegram-web-app.js', 'entry-mark.webp',
-                'backgrounds/entry-graphite.webp', 'fonts/forum-entry-v1.woff2')
-
-
 @lru_cache(maxsize=1)
 def entry_revision():
-    digest = hashlib.sha256()
-    for name in ENTRY_ASSETS:
-        digest.update(name.encode())
-        try:
-            digest.update((ASSET_ROOT / name).read_bytes())
-        except OSError:
-            # Bot startup must remain available if interface files are missing.
-            digest.update(b'missing')
-    return digest.hexdigest()[:12]
+    return release_id(ASSET_ROOT, asset_names(ASSET_ROOT))
 
 
 def entry_url(base_url, **values):
