@@ -97,6 +97,18 @@ def test_nginx_validation_failure_restores_vhost_and_stamp(tmp_path):
     assert calls[1:] == [["nginx", "-t"], ["systemctl", "reload", "nginx"]]
 
 
+def test_proxy_owns_one_copy_of_each_shared_header_after_upgrade():
+    from deploy.migrate_nginx_article_uploads import OLD_NOSNIFF, PROXY_HEADERS
+    template = TEMPLATE.read_text(encoding="utf-8")
+    previous = template.replace(PROXY_HEADERS, OLD_NOSNIFF)
+    assert previous != template
+    tls = "\nssl_certificate /etc/letsencrypt/live/audit/fullchain.pem;\n"
+    stamp = hashlib.sha256(previous.encode()).hexdigest()
+    existing = previous.replace("__PORT__", "8000") + tls
+    assert migrated_config(template, stamp, existing) == template.replace("__PORT__", "8000") + tls
+    assert migrated_config(template, stamp, existing + "proxy_hide_header Referrer-Policy;") is None
+
+
 def test_messenger_upgrade_keeps_real_upstream_and_certbot_configuration():
     import re
     from deploy.migrate_nginx_article_uploads import OLD_POLICY

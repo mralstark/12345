@@ -20,6 +20,9 @@ NEW_FRAME_COMMENT = ("# Встраивание в Telegram/VK ограничив
                      "    # Не добавляйте X-Frame-Options: DENY/SAMEORIGIN поверх этого списка.")
 OLD_ACCESS_LOG = '                    \'"$http_referer" "$http_user_agent"\';'
 NEW_ACCESS_LOG = "                    '$request_time';"
+OLD_NOSNIFF = "    add_header X-Content-Type-Options nosniff always;"
+PROXY_HEADERS = ("    proxy_hide_header X-Content-Type-Options;\n"
+                 "    proxy_hide_header Referrer-Policy;\n" + OLD_NOSNIFF)
 
 
 OLD_POLICY = '    add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;'
@@ -53,7 +56,8 @@ def _migrate_legacy_features(template, stamp, installed):
     if template.count(NEW) != 1:
         return None
     features = [((OLD, NEW), (OLD_COMMENT, NEW_COMMENT)),
-                ((OLD_FRAME_COMMENT, NEW_FRAME_COMMENT),), ((OLD_ACCESS_LOG, NEW_ACCESS_LOG),)]
+                ((OLD_FRAME_COMMENT, NEW_FRAME_COMMENT),), ((OLD_ACCESS_LOG, NEW_ACCESS_LOG),),
+                ((OLD_NOSNIFF, PROXY_HEADERS),)]
     # Enumerate exact known predecessors only. Changes to limits/TLS or any
     # other template bytes still invalidate the saved hash and block deployment.
     for mask in product((False, True), repeat=len(features)):
@@ -68,6 +72,8 @@ def _migrate_legacy_features(template, stamp, installed):
         if hashlib.sha256(previous.encode()).hexdigest() != stamp.strip():
             continue
         if any(installed.count(old) != 1 for old, new in pairs):
+            return None
+        if (OLD_NOSNIFF, PROXY_HEADERS) in pairs and "proxy_hide_header" in installed:
             return None
         candidate = installed
         for old, new in pairs:

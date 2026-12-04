@@ -123,8 +123,21 @@ def check_active(app, bundle):
         raise RuntimeError("The selected release is not the active bundle")
 
 
+def probe_tls_context():
+    context = ssl.create_default_context()
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    return context
+
+
 def verify_http(host, port, attempts=8, expected_version=None, *, tls_context=None):
     """Connect only to loopback. HTTPS uses the real cabinet hostname for SNI and verification."""
+    if tls_context is not None and (
+        tls_context.minimum_version < ssl.TLSVersion.TLSv1_2
+        or tls_context.verify_mode != ssl.CERT_REQUIRED
+        or not tls_context.check_hostname
+    ):
+        raise ValueError("The release probe requires TLS 1.2+, certificate and hostname verification")
+
     def get(path):
         with closing(http.client.HTTPConnection("127.0.0.1", port, timeout=4)) as conn:
             if tls_context is not None:
@@ -182,7 +195,7 @@ if __name__ == "__main__":
         if args.tls_port:
             result = verify_http(
                 args.host, args.tls_port, expected_version=result["version"],
-                tls_context=ssl.create_default_context(),
+                tls_context=probe_tls_context(),
             )
         print(json.dumps(result))
     else:

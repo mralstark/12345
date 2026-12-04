@@ -11,7 +11,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
@@ -250,6 +250,11 @@ if LANDING_DIR.exists():
 if WEBAPP_DIR.exists():
     client_release = ClientRelease(WEBAPP_DIR)
     app.mount("/static", client_release, name="static")
+
+    @app.get("/favicon.ico", include_in_schema=False)
+    async def favicon() -> FileResponse:
+        return FileResponse(WEBAPP_DIR / "entry-mark.webp", media_type="image/webp",
+                            headers={"Cache-Control": "public, max-age=86400"})
 
     @app.get("/webapp-version")
     async def webapp_version() -> JSONResponse:

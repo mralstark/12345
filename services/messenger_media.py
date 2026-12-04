@@ -185,13 +185,17 @@ async def _body(request, maximum):
     return bytes(payload)
 
 
-def _file_path(aid):
-    if not re.fullmatch(r"[a-f0-9]{32}", aid):
+def _attachment_id(value: str) -> uuid.UUID:
+    if not re.fullmatch(r"[a-f0-9]{32}", value):
         raise missing()
+    return uuid.UUID(hex=value)
+
+
+def _file_path(attachment_id: uuid.UUID) -> Path:
     directory = config.STORAGE_DIR / "messaging"
     if directory.is_symlink() or directory.resolve().parent != config.STORAGE_DIR.resolve():
         raise missing()
-    path = directory / (aid + ".bin")
+    path = directory / (attachment_id.hex + ".bin")
     if path.is_symlink():
         raise missing()
     return path
@@ -238,8 +242,9 @@ async def upload(session, actor, cid, request, kind, encoded_name):
                 "Слишком много неотправленных вложений. Удалите лишние",
                 headers={"Retry-After": "60"},
             )
-        aid = uuid.uuid4().hex
-        path = _file_path(aid)
+        attachment_id = uuid.uuid4()
+        aid = attachment_id.hex
+        path = _file_path(attachment_id)
         track_upload(session, path)
         await _work(write_private_file, path, payload)
         filename = Path(name).stem[:140] + suffix
@@ -268,14 +273,18 @@ async def upload(session, actor, cid, request, kind, encoded_name):
 
 async def download(session, actor, cid, aid, byte_range):
     await access(session, actor, cid)
-    path = _file_path(aid)
-    obj = await session.get(Attachment, aid)
-    if not obj or obj.conversation_id != cid or obj.storage_key != f"messaging/{aid}.bin":
+    obj = await session.scalar(
+        select(Attachment).where(
+            Attachment.id == _attachment_id(aid).hex, Attachment.conversation_id == cid
+        )
+    )
+    if not obj or obj.storage_key != f"messaging/{obj.id}.bin":
         raise missing()
     if obj.message_id:
         await visible_message(session, actor, cid, obj.message_id)
     elif obj.uploader_id != actor.id or obj.created_at < now() - PENDING_TTL:
         raise missing()
+    path = _file_path(_attachment_id(obj.id))
     if not path.is_file():
         raise missing()
     disposition = "inline" if obj.kind in {"image", "voice"} else "attachment"
@@ -296,17 +305,20 @@ async def download(session, actor, cid, aid, byte_range):
 
 async def cancel(session, actor, cid, aid):
     await access(session, actor, cid, write=True)
-    path = _file_path(aid)
     result = await session.execute(
-        delete(Attachment).where(
-            Attachment.id == aid,
+        delete(Attachment)
+        .where(
+            Attachment.id == _attachment_id(aid).hex,
             Attachment.conversation_id == cid,
             Attachment.uploader_id == actor.id,
             Attachment.message_id.is_(None),
         )
+        .returning(Attachment.id)
     )
-    if not result.rowcount:
+    removed_id = result.scalar_one_or_none()
+    if removed_id is None:
         raise missing()
+    path = _file_path(_attachment_id(removed_id))
     await session.commit()
     path.unlink(missing_ok=True)
     return {"ok": True}
@@ -333,7 +345,7 @@ async def purge(session):
         await session.execute(delete(Attachment).where(Attachment.id.in_(ids)))
     await session.commit()
     for aid in ids:
-        _file_path(aid).unlink(missing_ok=True)
+        _file_path(_attachment_id(aid)).unlink(missing_ok=True)
     directory = config.STORAGE_DIR / "messaging"
     if not directory.is_dir() or directory.is_symlink():
         return
@@ -352,4 +364,4 @@ async def purge(session):
         chunk = candidates[index : index + 200]
         present = set(await session.scalars(select(Attachment.id).where(Attachment.id.in_(chunk))))
         for aid in set(chunk) - present:
-            _file_path(aid).unlink(missing_ok=True)
+            _file_path(_attachment_id(aid)).unlink(missing_ok=True)

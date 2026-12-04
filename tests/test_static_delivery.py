@@ -36,3 +36,9 @@ async def test_actual_frontend_assets_keep_security_headers(client):
         assert response.headers['Content-Encoding'] == 'gzip'
         assert response.headers['X-Content-Type-Options'] == 'nosniff'
         assert 'Content-Security-Policy' in response.headers
+
+
+async def test_default_browser_icon_serves_the_cabinet_mark(client):
+    icon = await client.get('/favicon.ico')
+    assert icon.status_code == 200 and icon.headers['content-type'] == 'image/webp'
+    assert icon.content[:4] == b'RIFF' and icon.content[8:12] == b'WEBP'

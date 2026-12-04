@@ -80,7 +80,13 @@ chgrp bratstvo "$bundle/previous-code.tar.gz"
 chmod 0640 "$bundle/previous-code.tar.gz"
 run_app() {
     systemd-run --quiet --wait --pipe --collect --property=User=bratstvo --property="WorkingDirectory=$app" \
-        --property=LoadCredential=data-keyring:/run/bratstvo-keys/data-keyring.json "$app/.venv/bin/python" "$@"
+        --property=LoadCredential=data-keyring:/run/bratstvo-keys/data-keyring.json \
+        --property=RuntimeDirectory=bratstvo-release-credential --property=RuntimeDirectoryMode=0700 \
+        /bin/bash -ec 'umask 077
+            install -m 0600 "$CREDENTIALS_DIRECTORY/data-keyring" "$RUNTIME_DIRECTORY/data-keyring.json"
+            export DATA_ENCRYPTION_KEY_FILE="$RUNTIME_DIRECTORY/data-keyring.json"
+            unset CREDENTIALS_DIRECTORY
+            exec "$@"' -- "$app/.venv/bin/python" "$@"
 }
 
 # Persist ownership of the old and new paths before the switch. No data backup

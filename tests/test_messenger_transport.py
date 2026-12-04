@@ -3,9 +3,10 @@ import io
 import secrets
 import subprocess
 import time
+import uuid
 import wave
 from datetime import timedelta
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 from urllib.parse import quote
 
 import pytest
@@ -112,14 +113,21 @@ async def test_file_roundtrip_ranges_isolation_and_withdrawal(client, world):
     path = config.STORAGE_DIR / "messaging" / (aid + ".bin")
     assert content not in path.read_bytes()
     url = address + "/attachments/" + aid
+    alternate_url = address + "/attachments/" + str(uuid.UUID(hex=aid))
+    assert (await client.get(alternate_url)).status_code == 404
+    assert (await client.delete(alternate_url)).status_code == 404
     login(world["coordinator"])
-    assert (await client.get(url)).status_code == 404
+    with patch("services.messenger_media._file_path") as storage_path:
+        assert (await client.get(url)).status_code == 404
+        assert (await client.delete(url)).status_code == 404
+        storage_path.assert_not_called()
     login(world["leader_moscow"])
     body = {"client_message_id": "pending-test-001", "attachment_ids": [aid], "text": "Файл"}
     headers = {"Idempotency-Key": "messenger-registration-001"}
     resp = await client.post(address + "/messages", json=body, headers=headers)
     assert resp.status_code == 200, resp.text
     message = resp.json()
+    assert (await client.delete(url)).status_code == 404
     assert (await client.post(address + "/messages", json=body, headers=headers)).json()[
         "id"
     ] == message["id"]
@@ -204,7 +212,10 @@ async def test_upload_validation_cancel_expiry_and_voice(client, world, monkeypa
     uploaded = await upload(client, address, "Фото.png", png.getvalue(), "image")
     assert uploaded.status_code == 200 and uploaded.json()["mime_type"].startswith("image/")
     imgurl = address + "/attachments/" + uploaded.json()["id"]
+    imgpath = config.STORAGE_DIR / "messaging" / (uploaded.json()["id"] + ".bin")
     assert (await client.delete(imgurl)).status_code == 200
+    assert not imgpath.exists()
+    assert (await client.delete(imgurl)).status_code == 404
     assert (await client.get(imgurl)).status_code == 404
     monkeypatch.setattr(config, "MESSENGER_VOICE_SECONDS", 1)
     short = await upload(client, address, "Голос.wav", wav_payload(), "voice")
