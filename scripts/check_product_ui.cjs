@@ -28,6 +28,9 @@ async function scenario(browser, role, membership, width, variant = 'content', o
   let statusChanges = 0;
   let taskBoxRequests = [];
   let taskResponseDelay = 0;
+  let failOlderTaskPage = false;
+  let olderTaskPageGate = null;
+  const taskSearchCursors = [];
   let statusResponseDelay = 0;
   const createdTasks = [];
   const taskSubmissionKeys = [];
@@ -116,6 +119,29 @@ async function scenario(browser, role, membership, width, variant = 'content', o
         for (let i = 0; i < 16; i++) body.items.push({ ...body.items[0], id: 20 + i, title: 'Учебная задача ' + (i + 1), is_unread: false, is_new_arrival: false });
       }
       body.items.unshift(...createdTasks);
+      if (options.taskSearch) {
+        const cursor = url.searchParams.get('before_task');
+        const fixture = (id, title, status) => ({...body.items[0], id, title, status, effective_status:status,
+          status_label:status === 'done' ? 'Выполнена' : 'В работе', is_unread:false, is_new_arrival:false});
+        if (cursor) {
+          taskSearchCursors.push([cursor, url.searchParams.get('before_event')]);
+          if (olderTaskPageGate) await olderTaskPageGate;
+        }
+        if (cursor === '80' && failOlderTaskPage) {
+          failOlderTaskPage = false;
+          return route.fulfill({status:503, json:{detail:'Учебный сбой загрузки'}});
+        }
+        if (cursor === '80') {
+          body.items = [fixture(70, 'Закрыть архив прошлой встречи', 'done'), fixture(60, 'Переслать конспект участникам', 'in_progress')];
+          body.next_page = {before_task:50, before_event:0};
+        } else if (cursor === '50') {
+          body.items = [fixture(40, 'Разобрать архив конспекта', 'in_progress')];
+          body.next_page = null;
+        } else {
+          body.items = [fixture(90, 'Подготовить конспект для общей встречи', 'in_progress')];
+          body.next_page = {before_task:80, before_event:0};
+        }
+      }
     } else if (url.pathname === '/api/tasks/1/status') {
       if (statusResponseDelay) await new Promise(resolve => setTimeout(resolve, statusResponseDelay));
       statusChanges++; taskStatus = route.request().postDataJSON().status; body = { ok: true };
@@ -327,6 +353,65 @@ async function scenario(browser, role, membership, width, variant = 'content', o
   }
 
   async function runMicroInteractions() {
+    if (options.taskSearch) {
+      await goTab('tasks');
+      await page.locator('[data-task="90"]').waitFor();
+      const input = page.locator('#taskSearch');
+      const active = page.locator('[data-task-filter="active"]');
+      const older = page.locator('#taskOlder');
+      const feedback = page.locator('#taskSearchFeedback');
+      failOlderTaskPage = true;
+      await input.fill('архив');
+      await feedback.filter({hasText:'Ищем в предыдущих задачах'}).waitFor();
+      await feedback.filter({hasText:'Не удалось загрузить предыдущие задачи'}).waitFor();
+      assert.equal(await page.getByText('Ничего не найдено',{exact:true}).count(), 0);
+      await page.getByRole('button',{name:'Повторить поиск'}).click();
+      await page.locator('[data-task="40"]').waitFor();
+      assert.equal(await active.getAttribute('aria-pressed'), 'true');
+      assert.equal(await page.locator('[data-task="70"]').count(), 0);
+      assert.deepEqual(taskSearchCursors, [['80','0'],['80','0'],['50','0']]);
+      await page.locator('[data-task-filter="all"]').click();
+      await page.locator('[data-task="70"]').waitFor();
+      await active.click();
+      await input.fill('');
+      await goTab('home');
+      await page.locator('#feedRecent').waitFor();
+      await goTab('tasks');
+      await page.locator('[data-task="90"]').waitFor();
+
+      let releasePage;
+      olderTaskPageGate = new Promise(resolve => { releasePage = resolve; });
+      const nextPageRequest = cursor => page.waitForRequest(request => new URL(request.url()).searchParams.get('before_task') === cursor);
+      const requested80 = nextPageRequest('80');
+      await input.fill('архив');
+      await requested80;
+      await input.fill('конспект');
+      await page.locator('[data-task="90"]').waitFor();
+      releasePage();
+      await page.locator('[data-task="60"]').waitFor();
+      assert.equal(await input.inputValue(), 'конспект');
+
+      olderTaskPageGate = new Promise(resolve => { releasePage = resolve; });
+      const requested50 = nextPageRequest('50');
+      await older.click();
+      await requested50;
+      const firstTask = page.locator('[data-task="90"]');
+      await firstTask.click();
+      await page.getByRole('heading', {name:'Подготовить конспект для общей встречи'}).waitFor();
+      releasePage();
+      await page.locator('[data-task="40"]').waitFor();
+      await page.evaluate(() => window.Telegram.WebApp.BackButton.callback());
+      await page.locator('#modal').waitFor({state:'hidden'});
+      assert(await firstTask.evaluate(node => document.activeElement === node));
+      await input.fill('без совпадений');
+      await page.getByText('Ничего не найдено',{exact:true}).waitFor();
+      await input.fill('');
+      assert.equal(await page.locator('[data-task="60"]').count(), 0);
+      await older.click();
+      await page.locator('[data-task="60"]').waitFor();
+      assert.equal(taskSearchCursors.length, 5);
+      return {mode:options.mode, taskSearchCursors, retry:true, keptFilter:true, backFocus:true};
+    }
     if (options.searchBack) {
       const browserBack = options.searchBack === 'browser';
       const hasBack = () => page.evaluate(web => web ? Boolean(history.state?.academistDetail) : window.Telegram.WebApp.BackButton.isVisible, browserBack);
@@ -750,6 +835,7 @@ async function scenario(browser, role, membership, width, variant = 'content', o
   try {
     if (microChecks) {
       for (const options of [
+        { mode:'task-search-older', width:390, searchBack:'telegram', taskSearch:true },
         { mode:'search-back-telegram', width:320, searchBack:'telegram' },
         { mode:'search-back-browser', width:390, searchBack:'browser' },
         { mode: 'motion', reducedMotion: 'no-preference' },

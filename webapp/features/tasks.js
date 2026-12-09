@@ -23,6 +23,8 @@ import {
   syncDateInputs
 } from "./cells.js";
 
+const TASK_SEARCH_PAGE_BATCH = 3;
+const TASK_SEARCH_DELAY = 250;
 
 function tasksScope() {
   return state.cabinetMode === 'personal' ? 'personal=true' : 'cabinet=management';
@@ -88,9 +90,13 @@ async function renderTasks(gen) {
       !data.items.some(task => String(task.id) === String(linkedRecord.item.id))) data.items.unshift(linkedRecord.item);
   const isActive = task => task.status !== 'done' && task.status !== 'cancelled';
   const activeCount = data.items.filter(isActive).length;
+  const searchTerm = () => preferences.query.trim().toLocaleLowerCase('ru').replace(/ё/g,'е');
+  let browseCount = data.items.length;
+  const browsePageSize = Math.max(200, browseCount);
+  const visibleSource = () => searchTerm() ? data.items : data.items.slice(0, browseCount);
   const shownItems = (status = preferences.status) => {
-    const query = preferences.query.trim().toLocaleLowerCase('ru').replace(/ё/g,'е');
-    return data.items.filter(task => (status === 'all' || isActive(task)) &&
+    const query = searchTerm();
+    return visibleSource().filter(task => (status === 'all' || isActive(task)) &&
       (!query || [task.title, task.text, task.from_name, task.to_name].filter(Boolean).join(' ').toLocaleLowerCase('ru').replace(/ё/g,'е').includes(query)));
   };
   async function acknowledgeList(items = data.items, older = data.older_arrivals || []) {
@@ -121,79 +127,165 @@ async function renderTasks(gen) {
     '<div class="field tasks-search"><label class="sr-only" for="taskSearch">Поиск задач</label><input id="taskSearch" type="search" maxlength="128" placeholder="Поиск задач" value="' + esc(preferences.query) + '" autocomplete="off"></div>' +
     (queue ? '' : '<div class="chips tasks-filters" aria-label="Статус задач"><button class="chip' + (preferences.status === 'active' ? ' chip--active' : '') + '" data-task-filter="active" aria-pressed="' + (preferences.status === 'active') + '">Активные <span class="tasks-segment-count">' + activeCount + '</span></button>' +
     '<button class="chip' + (preferences.status === 'all' ? ' chip--active' : '') + '" data-task-filter="all" aria-pressed="' + (preferences.status === 'all') + '">Все <span class="tasks-segment-count">' + data.items.length + '</span></button></div>') +
+    '<p class="task-search-feedback sr-only" id="taskSearchFeedback" role="status"></p>' +
     '<div class="card card--rows task-list" id="taskList" aria-label="Список задач"></div>' +
     '<button type="button" id="taskOlder" class="btn btn--ghost btn--block" hidden>Показать ещё</button></div>', gen);
+  const list = document.getElementById('taskList');
+  const search = document.getElementById('taskSearch');
+  const feedback = document.getElementById('taskSearchFeedback');
   const olderButton = document.getElementById('taskOlder');
-  olderButton.onclick = async () => {
-    olderButton.disabled = true;
-    const query = preferences.query;
-    const newQueueRows = [];
+  let pageRequest = null;
+  let pageRevision = 0;
+  let pageState = 'idle';
+  let searchTimer;
+  let renderedItems = [];
+  let emptyMarkup;
+  const isCurrent = revision => gen === viewGen && revision === pageRevision;
+
+  function loadNextPage() {
+    if (!pageRequest && data.next_page) {
+      pageRequest = api('/tasks?box=' + box + '&' + scope + arrivalFilter + '&' + new URLSearchParams(data.next_page))
+        .then(page => {
+          if (gen !== viewGen) throw STALE_RENDER;
+          data.items.push(...page.items);
+          data.next_page = page.next_page;
+          if (queue) {
+            rememberQueuePage();
+            acknowledgeList(page.items, []);
+          }
+          if (pageState !== 'loading') paintList();
+        }).finally(() => { pageRequest = null; });
+    }
+    return pageRequest;
+  }
+
+  async function loadOlder(revision) {
+    if (!isCurrent(revision)) return;
+    pageState = 'loading';
+    paintList();
     try {
-      do {
-        const page = await api('/tasks?box=' + box + '&' + scope + arrivalFilter + '&' + new URLSearchParams(data.next_page));
-        if (gen !== viewGen) return;
-        data.items.push(...page.items);
-        data.next_page = page.next_page;
-        if (queue) {
-          newQueueRows.push(...page.items);
-          rememberQueuePage();
+      if (searchTerm()) {
+        const found = shownItems().length;
+        for (let page = 0; page < TASK_SEARCH_PAGE_BATCH && data.next_page; page++) {
+          await loadNextPage();
+          if (!isCurrent(revision)) return;
+          if (shownItems().length > found) break;
         }
-      } while (data.next_page && query.trim() && preferences.query === query && !shownItems('all').length);
-      if (query.trim() && preferences.query === query && !shownItems().length && shownItems('all').length) selectStatus('all');
-      else paintList();
-      if (queue) await acknowledgeList(newQueueRows, []);
-    } catch (error) { if (gen === viewGen) fail(error); }
-    finally { olderButton.disabled = false; }
+      } else {
+        if (browseCount >= data.items.length) await loadNextPage();
+        if (!isCurrent(revision)) return;
+        browseCount = Math.min(data.items.length, browseCount + browsePageSize);
+      }
+      pageState = 'idle';
+    } catch {
+      if (!isCurrent(revision)) return;
+      pageState = 'error';
+    }
+    paintList();
+  }
+
+  function refreshSearch() {
+    clearTimeout(searchTimer);
+    const revision = ++pageRevision;
+    pageState = 'idle';
+    if (!queue && searchTerm() && data.next_page && !shownItems().length) {
+      pageState = 'loading';
+      searchTimer = setTimeout(() => loadOlder(revision), TASK_SEARCH_DELAY);
+    }
+    paintList();
+  }
+
+  olderButton.onclick = async () => {
+    if (pageState === 'loading') return;
+    const hadFocus = document.activeElement === olderButton;
+    const revision = ++pageRevision;
+    await loadOlder(revision);
+    if (hadFocus && isCurrent(revision) && document.activeElement === document.body) {
+      (olderButton.hidden ? list.querySelector('[data-task]') || search : olderButton).focus({preventScroll:true});
+    }
   };
 
   function paintList() {
     if (gen !== viewGen) return;
+    const query = searchTerm();
     const items = shownItems();
-    olderButton.hidden = !data.next_page;
-    olderButton.textContent = preferences.query.trim() ? 'Искать в предыдущих задачах' : 'Показать ещё';
+    const source = visibleSource();
+    const more = Boolean(data.next_page) || (!query && browseCount < data.items.length);
+    const loading = pageState === 'loading';
+    const failed = pageState === 'error';
+    olderButton.hidden = !more || loading;
+    olderButton.textContent = failed ? (query ? 'Повторить поиск' : 'Повторить загрузку') : query ? 'Искать дальше' : 'Показать ещё';
+    feedback.classList.toggle('sr-only', !loading && !failed);
+    const searchSummary = !query ? '' : items.length ? 'Найдено задач: ' + items.length :
+      more ? 'Совпадений пока нет. Можно продолжить поиск.' : 'Совпадений в выбранном фильтре нет.';
+    const feedbackText = loading ? (query ? 'Ищем в предыдущих задачах…' : 'Загружаем задачи…') :
+      failed ? 'Не удалось загрузить предыдущие задачи.' : searchSummary;
+    if (feedback.textContent !== feedbackText) feedback.textContent = feedbackText;
     const counts = view().querySelectorAll('.tasks-segment-count');
     if (!queue) {
-      counts[0].textContent = data.next_page ? '' : data.items.filter(isActive).length;
-      counts[1].textContent = data.items.length + (data.next_page ? '+' : '');
+      counts[0].textContent = more ? '' : source.filter(isActive).length;
+      counts[1].textContent = source.length + (more ? '+' : '');
     }
-    const list = document.getElementById('taskList');
-    const rows = items.map(task => '<button type="button" class="row row--clickable" data-task="' + esc(String(task.id)) + '">' +
+    list.hidden = !items.length && (loading || failed);
+    // Keep an open task's original row mounted when more matches arrive.
+    const append = renderedItems.length > 0 && renderedItems.every((item, index) => items[index] === item);
+    const rows = items.slice(append ? renderedItems.length : 0).map(task => '<button type="button" class="row row--clickable" data-task="' + esc(String(task.id)) + '">' +
       '<div class="row__main"><div class="row__title">' + (task.is_unread ? '<span class="task-unread" role="img" aria-label="Новая задача"></span>' : '') + esc(task.title) + '</div>' +
       '<div class="row__sub">' + esc(task.kind === 'event' ? task.from_name || 'Мероприятие' :
         (box === 'inbox' ? 'от ' + (task.from_name || '') : 'кому: ' + (task.to_name || ''))) +
       (task.deadline ? ' · <span class="nowrap">до ' + dateNum(task.deadline) + '</span>' : '') + '</div></div>' +
       '<div class="row__side row__side--tight"><span class="badge badge--' + esc(task.effective_status) + '">' + esc(task.status_label) + '</span></div></button>').join('');
-    list.innerHTML = rows || '<div class="empty task-empty"><h2>' +
-      (preferences.query.trim() ? 'Ничего не найдено' : queue ? (box === 'inbox' ? 'Новых задач нет' : 'Новых сдач на проверку нет') :
-        data.items.length && preferences.status === 'active' ? 'Нет активных задач' : 'Задач пока нет') + '</h2>' +
-      (preferences.query.trim() && preferences.status === 'active' && shownItems('all').length
-        ? '<button class="btn btn--ghost btn--small" id="taskShowAll">Искать во всех задачах</button>'
-        : preferences.query.trim() ? '<button class="btn btn--ghost btn--small" id="taskResetSearch">Сбросить поиск</button>' :
-        data.items.length && preferences.status === 'active' ? '<button class="btn btn--ghost btn--small" id="taskShowAll">Показать все</button>' : '') + '</div>';
-    on('[data-task]', 'click', async event => {
-      const task = data.items.find(item => String(item.id) === event.currentTarget.dataset.task);
+    if (items.length) {
+      if (append) {
+        if (rows) list.insertAdjacentHTML('beforeend', rows);
+      } else list.innerHTML = rows;
+      emptyMarkup = undefined;
+    } else {
+      let markup = '';
+      if (!list.hidden) {
+        const otherStatusHasMatches = query && preferences.status === 'active' && shownItems('all').length > 0;
+        const emptyTitle = query ? (more ? 'В просмотренных задачах совпадений нет' :
+          otherStatusHasMatches ? 'Среди активных задач совпадений нет' : 'Ничего не найдено') :
+          more ? 'На этой странице нет активных задач' : queue ? (box === 'inbox' ? 'Новых задач нет' : 'Новых сдач на проверку нет') :
+          source.length && preferences.status === 'active' ? 'Нет активных задач' : 'Задач пока нет';
+        const emptyAction = otherStatusHasMatches ? '<button class="btn btn--ghost btn--small" id="taskShowAll">Искать во всех задачах</button>' :
+          query && !more ? '<button class="btn btn--ghost btn--small" id="taskResetSearch">Сбросить поиск</button>' :
+          !query && source.length && preferences.status === 'active' ? '<button class="btn btn--ghost btn--small" id="taskShowAll">Показать все</button>' : '';
+        markup = '<div class="empty task-empty"><h2>' + emptyTitle + '</h2>' + emptyAction + '</div>';
+      }
+      if (emptyMarkup !== markup) {
+        list.innerHTML = markup;
+        emptyMarkup = markup;
+      }
+    }
+    renderedItems = items;
+  }
+  list.onclick = async (event) => {
+    const row = event.target.closest('[data-task]');
+    if (row) {
+      const task = data.items.find(item => String(item.id) === row.dataset.task);
       if (!task) return;
+      row.focus({preventScroll:true});
       taskCard(task);
       if (!task.is_unread || state.me.impersonated_by) return;
       try {
         await api('/tasks/seen', {method:'POST', body:{box, items:[{id:String(task.id), submitted_at:task.submitted_at || null}]}});
         task.is_unread = false;
-        if (gen === viewGen) paintList();
+        row.querySelector('.task-unread')?.remove();
       } catch (error) { if (gen === viewGen) fail(error); }
-    }, list);
-    const reset = document.getElementById('taskResetSearch');
-    if (reset) reset.onclick = () => { preferences.query = ''; document.getElementById('taskSearch').value = ''; paintList(); document.getElementById('taskSearch').focus(); };
-    const all = document.getElementById('taskShowAll');
-    if (all) all.onclick = () => selectStatus('all');
-    return items;
-  }
+    } else if (event.target.closest('#taskResetSearch')) {
+      preferences.query = search.value = '';
+      refreshSearch();
+      search.focus();
+    } else if (event.target.closest('#taskShowAll')) selectStatus('all');
+  };
   function selectStatus(status) {
     preferences.status = status;
     document.querySelectorAll('[data-task-filter]').forEach(button => {
       const selected = button.dataset.taskFilter === status;
       button.classList.toggle('chip--active', selected); button.setAttribute('aria-pressed', String(selected));
     });
-    paintList();
+    refreshSearch();
   }
   on('[data-box]', 'click', event => { state.tasksBox = event.currentTarget.dataset.box; preferences.box = state.tasksBox; startRender(renderTasks); });
   on('[data-task-filter]', 'click', event => selectStatus(event.currentTarget.dataset.taskFilter));
@@ -204,8 +296,7 @@ async function renderTasks(gen) {
     ordinary.query = '';
     startRender(renderTasks);
   };
-  // Filtering a loaded list never issues a request or replaces the input.
-  document.getElementById('taskSearch').oninput = event => { preferences.query = event.target.value; paintList(); };
+  search.oninput = () => { preferences.query = search.value; refreshSearch(); };
   const add = document.getElementById('addTask');
   if (add) add.onclick = () => taskForm().catch(fail);
   const linked = state.pendingTaskLink;
@@ -222,7 +313,7 @@ async function renderTasks(gen) {
       } catch (error) { if (gen === viewGen) fail(error); }
     }
   }
-  paintList();
+  refreshSearch();
   await acknowledgeList();
 }
 

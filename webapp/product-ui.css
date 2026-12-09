@@ -404,6 +404,10 @@ body.product-ui {
 .product-ui .tasks-search { margin: 0; }
 .product-ui .tasks-filters { margin: 0; }
 .product-ui .tasks-segment-count { opacity: .8; margin-left: 6px; font-variant-numeric: tabular-nums; }
+.product-ui .task-search-feedback:not(.sr-only) {
+  margin: 0; padding: 14px 16px; border-radius: 16px;
+  background: var(--glass-panel); color: var(--text); line-height: 1.45;
+}
 .product-ui .task-list { padding: 0 18px; }
 .product-ui .task-list .row { min-height: 84px; }
 .product-ui .task-list .row__side { flex: 0 0 auto; max-width: 50%; }
