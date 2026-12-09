@@ -37,15 +37,20 @@ class IdempotencyStore:
 
     async def execute(self, request: Request, call_next, *, authenticate, check_replay) -> Response:
         path = request.url.path
-        # Only these mutations have clients that retry through this store.
-        # Credential issuance, other public requests and durable receipts bypass it.
-        if request.method != "POST" or (path != "/api/events" and not _ARTICLE_WRITE.fullmatch(path)):
+        method = request.method
+        if (method not in {"POST", "PUT", "PATCH", "DELETE"}
+                or path.startswith(("/api/ball/", "/api/messenger/"))
+                or (method == "PATCH" and path == "/api/profile/me")):
             return await call_next(request)
         raw_key = request.headers.get("Idempotency-Key", "")
         if not raw_key:
             return await call_next(request)
         if not _KEY_RE.fullmatch(raw_key):
             return JSONResponse(status_code=400, content={"detail": "Некорректный ключ идемпотентности"})
+        # Header shape remains part of the write contract. Only these POST
+        # operations use the process cache for their result.
+        if method != "POST" or (path != "/api/events" and not _ARTICLE_WRITE.fullmatch(path)):
+            return await call_next(request)
         actor_id = await authenticate(request)
         if isinstance(actor_id, Response):
             return actor_id
