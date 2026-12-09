@@ -207,8 +207,8 @@ async function cellDetail(cellId, initialTab = 'members') {
     if (save) submitOnce(save, 'Сохраняю…', async () => {
       const url = document.getElementById('cellVk').value.trim() || null;
       try {
-        await api('/cells/' + cellId, { method: 'PATCH', body: { vk_url: url } });
-        cell.vk_url = url;
+        const updated = await api('/cells/' + cellId, { method: 'PATCH', body: { vk_url: url } });
+        cell.vk_url = updated.vk_url;
         editing = false;
         toast('Сохранено');
         draw();

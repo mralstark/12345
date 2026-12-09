@@ -3,13 +3,14 @@
 import os
 from pathlib import Path
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
 
 import pytest
 
-from deploy import initial_config
+from deploy import initial_config, runtime_trust
 from deploy.release_bundle import RUNTIME
 from deploy.update_vps import pack
 from scripts.data_encryption import generate_key
@@ -99,3 +100,30 @@ def test_archive_uses_exact_git_content_and_omits_local_data(tmp_path):
     (root / "config.py").write_text("uncommitted", encoding="utf-8")
     with pytest.raises(SystemExit, match="изменения"):
         pack(root, path)
+
+
+@pytest.mark.parametrize("foreign_uid,writable_by_group", [(True, False), (False, True)])
+def test_root_backup_refuses_mutable_previous_runtime(tmp_path, monkeypatch, foreign_uid, writable_by_group):
+    app = tmp_path / "app"
+    (app / ".venv").mkdir(parents=True)
+    (app / ".env").touch()
+    runtime = app / "deploy"
+    runtime.mkdir()
+    script = runtime / "backup.sh"
+    script.touch()
+    original_lstat = Path.lstat
+
+    def platform_permissions(path):
+        result = original_lstat(path)
+        if not path.is_relative_to(tmp_path):
+            return result
+        fields = list(result)
+        fields[0] = stat.S_IFMT(result.st_mode) | (0o755 if stat.S_ISDIR(result.st_mode) else 0o644)
+        fields[4] = int(path == script and foreign_uid)
+        if path == script and writable_by_group:
+            fields[0] |= 0o020
+        return os.stat_result(fields)
+
+    monkeypatch.setattr(Path, "lstat", platform_permissions)
+    with pytest.raises(ValueError, match="Untrusted runtime permissions: .*backup.sh"):
+        runtime_trust.verify_runtime(app, tmp_path / "app-releases", ("deploy",))

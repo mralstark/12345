@@ -5,7 +5,8 @@ from datetime import time as time_
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import select, update
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.auth import get_current_user, get_db
@@ -24,6 +25,7 @@ from database.models import (
     UniversityCell,
     User,
 )
+from services.event_mutations import reserve_event_write
 from services.recurring_events import RECURRENCE_RULES, materialize_event
 from utils.access import actor_cell, require_edit, require_same_cell, require_view
 from utils.balance_calc import get_event_fact, get_event_income
@@ -100,8 +102,11 @@ async def _own_member(user: User, session: AsyncSession) -> Member:
     if user.member_id is None:
         raise HTTPException(404, "У этого аккаунта нет личного кабинета — он не привязан к «Составу»")
     member = await session.get(Member, user.member_id)
-    if member is None:
-        raise HTTPException(404, "Запись в составе не найдена")
+    if member is None or not member.is_active:
+        raise HTTPException(404, "Календарь недоступен")
+    region = await session.get(Region, member.region_id)
+    if region is None or not region.is_active:
+        raise HTTPException(404, "Календарь недоступен")
     return member
 
 
@@ -342,7 +347,8 @@ async def update_event(
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
 ) -> dict:
-    event = await session.get(Event, event_id)
+    await reserve_event_write(session)
+    event = await session.get(Event, event_id, with_for_update=True)
     if event is None:
         raise HTTPException(404, "Мероприятие не найдено")
     await require_edit(session, user, event.region_id)
@@ -386,31 +392,57 @@ async def delete_event(
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
 ) -> dict:
-    event = await session.get(Event, event_id)
+    await reserve_event_write(session)
+    event = await session.get(Event, event_id, with_for_update=True)
     if event is None:
         raise HTTPException(404, "Мероприятие не найдено")
     await require_edit(session, user, event.region_id)
-    require_same_cell(await actor_cell(session, user), event.cell_id)
+    cell = await actor_cell(session, user)
+    require_same_cell(cell, event.cell_id)
 
-    # Операции, помеченные мероприятием, остаются в финансах — просто теряют метку.
-    tx_result = await session.execute(select(Transaction).where(Transaction.event_id == event.id))
-    for transaction in tx_result.scalars().all():
-        transaction.event_id = None
+    # Lock parents before their dependents: PostgreSQL also locks the referenced
+    # row when a new child or financial operation is attached by foreign key.
+    children = (await session.scalars(
+        select(Event).where(Event.recurrence_parent_id == event.id).order_by(Event.id).with_for_update()
+    )).all()
+    removed = [event]
+    detached = children
+    if with_series and event.is_recurring and children:
+        removed.extend(children)
+        # An occurrence may have become the template of its own series.
+        detached = (await session.scalars(
+            select(Event).where(Event.recurrence_parent_id.in_([child.id for child in children]))
+            .order_by(Event.id).with_for_update()
+        )).all()
 
-    if with_series and event.is_recurring:
-        children = await session.execute(select(Event).where(Event.recurrence_parent_id == event.id))
-        for child in children.scalars().all():
-            child_tx = await session.execute(select(Transaction).where(Transaction.event_id == child.id))
-            for transaction in child_tx.scalars().all():
-                transaction.event_id = None
-            await session.delete(child)
-    else:
-        # Одиночное удаление шаблона не должно осиротить порождённые записи.
-        children = await session.execute(select(Event).where(Event.recurrence_parent_id == event.id))
-        for child in children.scalars().all():
-            child.recurrence_parent_id = None
+    removed_ids = [item.id for item in removed]
+    try:
+        # A ledger edit may already hold its row while changing the event FK.
+        # Release our event locks on conflict instead of waiting in the opposite order.
+        transactions = (await session.execute(
+            select(Transaction.region_id, Transaction.cell_id)
+            .where(Transaction.event_id.in_(removed_ids)).order_by(Transaction.id).with_for_update(nowait=True)
+        )).all()
+    except DBAPIError as exc:
+        if getattr(exc.orig, "sqlstate", None) != "55P03":
+            raise
+        raise HTTPException(409, "Финансовая операция изменяется. Повторите удаление.") from None
 
-    await session.delete(event)
+    affected_scopes = {(item.region_id, item.cell_id) for item in (*removed, *detached)}
+    affected_scopes.update((row.region_id, row.cell_id) for row in transactions)
+    for region_id in {region_id for region_id, _ in affected_scopes} - {event.region_id}:
+        await require_edit(session, user, region_id)
+    for _, cell_id in affected_scopes:
+        require_same_cell(cell, cell_id)
+
+    # Linked ledger entries keep their amounts and history.
+    await session.execute(update(Transaction).where(Transaction.event_id.in_(removed_ids)).values(event_id=None))
+    # Detach internal references before deleting either side of the self-FK.
+    for item in (*detached, *removed[1:]):
+        item.recurrence_parent_id = None
+    await session.flush()
+    for item in removed:
+        await session.delete(item)
     await session.commit()
     return {"ok": True}
 
@@ -468,6 +500,7 @@ async def set_rsvp(
     отсутствие строки значит «не отвечал», True/False — «иду»/«не иду». Если
     участник отметился заранее, attendanceModal руководителя уже покажет его
     предзаполненным."""
+    await reserve_event_write(session)
     member = await _own_member(user, session)
     event = await session.get(Event, event_id, with_for_update=True)
     if event is None:

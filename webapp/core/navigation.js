@@ -71,7 +71,6 @@ else if (motionPreference.addListener) motionPreference.addListener(reduceMotion
 
 // Session-only positions contain no profile data and never leave memory.
 const screenPositions = new Map();
-const screenPreviews = new Map();
 const cabinetSections = new Map();
 let displayedScreenKey = null;
 let displayedScopeKey = null;
@@ -107,7 +106,8 @@ function settleScreenPosition() {
   if (pending.top !== null) window.scrollTo({top:pending.top, left:0, behavior:'instant'});
 }
 function rememberScreenPosition() {
-  if (!displayedScreenKey || scrollTrackingPaused || document.body.classList.contains('has-modal')) return;
+  if (!displayedScreenKey || scrollTrackingPaused || view().dataset.skeleton === 'true' ||
+      document.body.classList.contains('has-modal')) return;
   screenPositions.delete(displayedScreenKey);
   screenPositions.set(displayedScreenKey, Math.max(0, window.scrollY));
   if (screenPositions.size > 40) screenPositions.delete(screenPositions.keys().next().value);
@@ -121,8 +121,7 @@ function prepareScreenRender() {
   // waits for data. Only the actual DOM exchange pauses scroll bookkeeping.
   scrollTrackingPaused = false;
 }
-function restoreScreenPosition(key, gen, changed, afterRestore) {
-  const top = changed ? screenPositions.get(key) || 0 : null;
+function restoreScreenPosition(key, gen, top, afterRestore) {
   pendingScrollPosition = {key, gen, top};
   restoreFrame = requestAnimationFrame(() => {
     if (key !== displayedScreenKey || gen !== undefined && gen !== viewGen) return;
@@ -169,23 +168,14 @@ function showPageLoading() {
   const node = view();
   const destination = screenKey();
   if (displayedScreenKey !== destination) {
-    if (node.querySelector('[data-academy-section="ball"]')) screenPreviews.delete(displayedScreenKey);
-    else if (displayedScreenKey && node.dataset.screen !== 'messenger' && node.dataset.preview !== 'true' && node.getAttribute('aria-busy') !== 'true') {
-      const snapshot = node.cloneNode(true);
-      snapshot.querySelectorAll(':scope > .screen-heading, :scope > .management-guide').forEach(item => item.remove());
-      snapshot.querySelectorAll('[id]').forEach(item => item.removeAttribute('id'));
-      screenPreviews.delete(displayedScreenKey);
-      screenPreviews.set(displayedScreenKey, snapshot.innerHTML);
-      if (screenPreviews.size > 12) screenPreviews.delete(screenPreviews.keys().next().value);
-    }
-    const cached = screenPreviews.get(destination);
-    const placeholder = '<div class="section-skeleton" aria-hidden="true"><span></span><span></span><span></span></div>';
-    setView('<div class="section-refresh" role="status">' + (cached ? 'Обновляем…' : 'Загружаем…') + '</div>' +
-      (cached ? '<div class="section-preview" inert aria-hidden="true">' + cached + '</div>' : placeholder), viewGen);
-    node.dataset.preview = 'true';
+    // Only the fresh server response may fill a private screen.
+    setView('<div class="section-refresh" role="status">Загружаем…</div>' +
+      '<div class="section-skeleton" aria-hidden="true"><span></span><span></span><span></span></div>',
+    viewGen, {skeleton:true});
+    return;
   }
   node.setAttribute('aria-busy', 'true');
-  if (node.dataset.preview === 'true') return;
+  if (node.dataset.skeleton === 'true') return;
   if (!displayedScreenKey || !node.children.length) {
     node.innerHTML = '<div class="screen-loading" role="status"><span class="screen-loading__spinner" aria-hidden="true"></span><span>Загрузка…</span></div>';
     return;
@@ -363,7 +353,7 @@ function associateFieldLabels(root) {
   });
 }
 
-function setView(html, gen) {
+function setView(html, gen, {skeleton = false} = {}) {
   if (gen !== undefined && gen !== viewGen) throw STALE_RENDER;
   if (disconnectFeed) { disconnectFeed(); disconnectFeed = null; }
   disposeMessengerScreen();
@@ -373,27 +363,36 @@ function setView(html, gen) {
   const changed = lastRenderedTab !== state.tab || lastRenderedCabinet !== cabinet;
   const from = tabDirection(lastRenderedTab, state.tab);
   const nextScreenKey = screenKey();
+  const nextScopeKey = screenScopeKey();
   if (!scrollTrackingPaused) rememberScreenPosition();
   const screenChanged = displayedScreenKey !== nextScreenKey;
+  let restoreTop = null;
+  if (skeleton) restoreTop = 0;
+  else if (screenChanged || node.dataset.skeleton === 'true') restoreTop = screenPositions.get(nextScreenKey) || 0;
   const returnViewFocus = screenChanged && node.contains(document.activeElement);
   clearPageLoading();
-  const canSlide = changed && displayedScreenKey && node.children.length &&
+  const canSlide = changed && displayedScreenKey && displayedScopeKey === nextScopeKey && node.children.length &&
     !motionPreference.matches && !pageSuspended && document.visibilityState !== 'hidden' && typeof node.animate === 'function';
   const ghost = canSlide && node.dataset.screen !== 'messenger' && !node.querySelector('.ball-course') ? makePageGhost(node) : null;
   scrollTrackingPaused = true;
   displayedScreenKey = nextScreenKey;
-  displayedScopeKey = screenScopeKey();
-  pendingScreenKey = null;
+  displayedScopeKey = nextScopeKey;
+  if (!skeleton) pendingScreenKey = null;
   lastRenderedTab = state.tab;
   lastRenderedCabinet = cabinet;
-  node.removeAttribute('aria-busy');
-  delete node.dataset.preview;
+  if (skeleton) {
+    node.dataset.skeleton = 'true';
+    node.setAttribute('aria-busy', 'true');
+  } else {
+    delete node.dataset.skeleton;
+    node.removeAttribute('aria-busy');
+  }
   node.dataset.screen = state.tab || '';
   syncTelegramBack();
   const section = state.me && gen !== undefined && tabsConfig().find((item) => item.id === state.tab);
   const hasOwnHeading = ['profile', 'person', 'academyManage', 'reports', 'messenger'].includes(state.tab);
   const sectionTitle = section?.label || (state.tab === 'funding' ? 'Финансирование' : '');
-  node.innerHTML = (sectionTitle && !hasOwnHeading
+  node.innerHTML = skeleton ? html : (sectionTitle && !hasOwnHeading
     ? '<header class="screen-heading"><h1>' + esc(sectionTitle) + '</h1></header>' : '') + managementGuide() + html;
   associateFieldLabels(node);
   on('[data-section-go]', 'click', event => goSection(event.currentTarget.dataset.sectionGo), node);
@@ -403,7 +402,7 @@ function setView(html, gen) {
   node.classList.remove('view--enter', 'view--from-right', 'view--from-left');
   node.style.animation = 'none';
   const startMotion = ghost ? beginPageTransition(node, ghost, from) : null;
-  restoreScreenPosition(nextScreenKey, gen, screenChanged, () => {
+  restoreScreenPosition(nextScreenKey, gen, restoreTop, () => {
     if (returnViewFocus && document.activeElement === document.body && !document.body.classList.contains('has-modal')) {
       if (!node.hasAttribute('tabindex')) node.tabIndex = -1;
       node.focus({preventScroll:true});
@@ -450,7 +449,7 @@ export {
   PAGE_DURATION, STALE_RENDER, animateSurface, associateFieldLabels, cabinetSections,
   displayedScreenKey, finishPageTransition, loadScreenModule, motionPreference, on, pageTransition,
   pendingSectionAction, pendingViewInert, registerFeedCleanup, rememberSectionAction,
-  requestNavigation, screenKey, screenPreviews, screenScopeKey, setView, showPageLoading,
+  requestNavigation, screenKey, screenScopeKey, setView, showPageLoading,
   startRender, stopMotion,
   viewGen
 };

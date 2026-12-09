@@ -7,8 +7,9 @@ POST /{cell_id}/leader ниже) — руководитель региона в�
 (handlers/create_account.py, удалён при переходе на самостоятельную
 регистрацию, план «Снизу вверх», §4)."""
 
-from urllib.parse import urlparse
+import re
 from typing import Literal
+from urllib.parse import urlsplit, urlunsplit
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, field_validator
@@ -36,6 +37,30 @@ from utils.tz import today as tz_today
 
 router = APIRouter(prefix="/cells", tags=["cells"])
 
+_VK_AUTHORITY = re.compile(
+    r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?[.])*vk[.]com[.]?(?::443)?",
+    re.ASCII | re.IGNORECASE,
+)
+_VK_URL_ERROR = "Ссылка должна вести на HTTPS-страницу vk.com"
+
+
+def _validated_vk_url(value: str | None) -> str | None:
+    href = (value or "").strip()
+    if not href:
+        return None
+    # Some URL grammars treat a backslash as a path separator. Accept only
+    # unambiguous HTTPS authorities and use the canonical host for navigation.
+    if len(href) > 255 or "\\" in href or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in href):
+        raise ValueError(_VK_URL_ERROR)
+    try:
+        parts = urlsplit(href)
+    except ValueError as exc:
+        raise ValueError(_VK_URL_ERROR) from exc
+    if parts.scheme != "https" or not _VK_AUTHORITY.fullmatch(parts.netloc):
+        raise ValueError(_VK_URL_ERROR)
+    host = parts.hostname.lower().rstrip(".")
+    return urlunsplit(("https", host, parts.path, parts.query, parts.fragment))
+
 
 class CellPatch(BaseModel):
     formation_status: Literal["registered", "administration_support", "forming"] | None = None
@@ -47,19 +72,7 @@ class CellPatch(BaseModel):
     @field_validator("vk_url")
     @classmethod
     def validate_vk_url(cls, value: str | None) -> str | None:
-        if value is None or not value.strip():
-            return value
-        value = value.strip()
-        parsed = urlparse(value)
-        hostname = (parsed.hostname or "").lower().rstrip(".")
-        if (
-            parsed.scheme != "https"
-            or parsed.username is not None
-            or parsed.password is not None
-            or not (hostname == "vk.com" or hostname.endswith(".vk.com"))
-        ):
-            raise ValueError("Ссылка должна вести на HTTPS-страницу vk.com")
-        return value
+        return _validated_vk_url(value)
 
 
 def _require_region_leader(user: User) -> None:
@@ -80,6 +93,10 @@ async def validate_region_cell(session: AsyncSession, region_id: int, cell_id: i
 
 
 async def _cell_brief(session: AsyncSession, cell: UniversityCell) -> dict:
+    try:
+        vk_url = _validated_vk_url(cell.vk_url)
+    except ValueError:
+        vk_url = None
     leader = await session.get(User, cell.leader_user_id) if cell.leader_user_id else None
     members_total = (
         await session.execute(
@@ -103,7 +120,7 @@ async def _cell_brief(session: AsyncSession, cell: UniversityCell) -> dict:
         "name": cell.name,
         "genitive_name": cell.genitive_name,
         "leader_name": leader.full_name if leader else None,
-        "vk_url": cell.vk_url,
+        "vk_url": vk_url,
         "allocated_budget": cell.allocated_budget,
         "fact_expense": expense,
         "members_total": members_total,

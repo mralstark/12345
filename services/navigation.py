@@ -1,7 +1,7 @@
 """Сохранение прочтения разделов; курсор подтверждает только уже полученные записи."""
 from sqlalchemy import func, select
 
-from database.models import Event, Member, NewsPost, SectionRead, User
+from database.models import Event, Member, NewsPost, Region, SectionRead, User
 from utils.access import AccessDenied, actor_cell, require_view
 from utils.tz import today
 
@@ -17,6 +17,8 @@ async def scope_query(session, user: User, section: str, region_id: int | None =
         if member is None or not member.is_active:
             raise AccessDenied("Личный кабинет недоступен")
         region_id = member.region_id
+        if not await session.scalar(select(Region.is_active).where(Region.id == region_id)):
+            raise AccessDenied("Календарь недоступен")
         scope_id = -region_id  # Личный просмотр не гасит события кабинета управления.
     else:
         await require_view(session, user, region_id)
@@ -31,7 +33,12 @@ async def scope_query(session, user: User, section: str, region_id: int | None =
 
 
 async def unseen_count(session, user, section, region_id=None) -> int:
-    query, scope = await scope_query(session, user, section, region_id)
+    try:
+        query, scope = await scope_query(session, user, section, region_id)
+    except AccessDenied:
+        if section == "events" and region_id is None:
+            return 0
+        raise
     seen = (await session.execute(select(SectionRead.last_item_id).where(
         SectionRead.user_id == user.id, SectionRead.section == section, SectionRead.scope_id == scope,
     ))).scalar_one_or_none() or 0

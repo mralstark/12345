@@ -3,12 +3,13 @@ import asyncio
 from fastapi import APIRouter, HTTPException, Request, Response
 from sqlalchemy import delete
 
+from api.auth import get_current_user
 from api.rate_limit import _limiter
 from config import IS_PRODUCTION
 from database.db import async_session
 from database.models import BrowserSession, OAuthLoginAttempt
 from services.browser_login import (
-    APPROVAL_TTL, COOKIE_NAME, SESSION_TTL, browser_pending_approval, create_session,
+    APPROVAL_TTL, BROWSER_ACTOR_HEADER, COOKIE_NAME, SESSION_TTL, browser_pending_approval, create_session,
     digest, same_origin, session_user,
 )
 from utils.notify import get_notifier_bot
@@ -56,6 +57,8 @@ async def status(request: Request) -> dict:
 @router.post("/logout")
 async def logout(request: Request, response: Response) -> dict:
     same_origin(request)
+    if BROWSER_ACTOR_HEADER in request.headers:
+        await get_current_user(request, authorization="")
     from services.vk_login import BINDING_COOKIE
     async with async_session() as session:
         await session.execute(delete(BrowserSession).where(

@@ -92,12 +92,15 @@ function forgetOldEntry() {
 if (browserHistory) forgetOldEntry();
 let consumingEntry = false;
 let syncQueued = false;
+let historySuspended = false;
+function suspendBrowserBack() { historySuspended = true; }
+
 function syncBrowserHistory() {
-  if (!browserHistory || syncQueued) return;
+  if (!browserHistory || historySuspended || syncQueued) return;
   syncQueued = true;
   queueMicrotask(() => {
     syncQueued = false;
-    if (consumingEntry) return;
+    if (historySuspended || consumingEntry) return;
     const needsBack = Boolean(currentBackAction());
     const hasEntry = history.state?.[historyFlag] === documentHistoryId;
     try {
@@ -110,6 +113,7 @@ function syncBrowserHistory() {
   });
 }
 if (browserHistory) window.addEventListener('popstate', () => {
+  if (historySuspended) return;
   if (consumingEntry) { consumingEntry = false; syncBrowserHistory(); return; }
   // A previous forward entry can outlive the detail that created it.
   if (history.state?.[historyFlag]) { forgetOldEntry(); syncBrowserHistory(); return; }
@@ -414,6 +418,6 @@ function confirmAction(ask, onYes) {
 export {
   closeModal, confirmAction, isCurrentDialog, isUiCheckpointCurrent, modal,
   modalBackgroundState, modalCleanups, onModalClose, pendingUiCheckpoint, protectDraft,
-  pushBackLayer, submitOnce,
+  pushBackLayer, submitOnce, suspendBrowserBack,
   syncTelegramBack
 };

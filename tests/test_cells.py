@@ -355,6 +355,34 @@ async def test_cell_vk_url_accepts_only_https_vk(client, world):
     assert valid.status_code == 200
     assert valid.json()["vk_url"] == "https://vk.com/community"
 
+    for invalid in ("not a URL", "https://example.test/club", "https://vk.com/two words", "https://vk.com:8443/club"):
+        response = await client.patch(f"/api/cells/{world['mgimo'].id}", json={"vk_url": invalid})
+        assert response.status_code == 422
+
+    cleaned = await client.patch(
+        f"/api/cells/{world['mgimo'].id}",
+        json={"vk_url": "https://M.VK.COM:443/community?tab=about"},
+    )
+    assert cleaned.status_code == 200
+    assert cleaned.json()["vk_url"] == "https://m.vk.com/community?tab=about"
+
+
+async def test_cell_hides_historical_vk_link_that_fails_the_current_policy(client, session, world):
+    cell = world["mgimo"]
+    await _add_member(session, cell.region_id, cell.id, "Test Member")
+    cell.vk_url = "https://example.test/community"
+    await session.commit()
+    login(world["leader_moscow"])
+
+    detail = await client.get(f"/api/cells/{cell.id}")
+    assert detail.status_code == 200 and detail.json()["vk_url"] is None
+    listing = await client.get("/api/cells", params={"region_id": cell.region_id})
+    assert listing.status_code == 200
+    assert next(item for item in listing.json()["items"] if item["id"] == cell.id)["vk_url"] is None
+
+    await session.refresh(cell)
+    assert cell.vk_url == "https://example.test/community"
+
 
 # --- Назначение руководителя ячейки (POST /cells/{id}/leader) --------------
 # Перенесено из бывших кнопок бота (handlers/create_account.py, удалён) в

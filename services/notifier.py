@@ -198,9 +198,10 @@ async def check_event_reminders(bot: Bot) -> int:
         # берём оба дня, точное решение даёт starts_at ниже.
         events = (
             await session.execute(
-                select(Event).where(
+                select(Event).join(Region, Region.id == Event.region_id).where(
                     Event.date.in_([today, today + timedelta(days=1)]),
                     Event.status == EVENT_STATUS_PLANNED,
+                    Region.is_active.is_(True),
                 )
             )
         ).scalars().all()

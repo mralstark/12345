@@ -22,7 +22,7 @@ from database.models import (
 from services.education import bump_courses
 from services.finance import create_transaction, ensure_default_categories, find_category_by_hint
 from services.notifier import check_birthdays, check_deadlines, check_event_reminders, check_overdue
-from services.recurring_events import materialize_event
+from services.recurring_events import materialize_all, materialize_event
 from services.tasks import create_task, effective_status
 from utils.balance_calc import get_balance, get_event_fact
 from utils.tz import now as tz_now
@@ -274,3 +274,36 @@ async def test_task_notification_targets_are_users(session, world):
     assert isinstance(task, Task)
     author = await session.get(User, task.from_user_id)
     assert author.id == world["coordinator"].id
+
+
+async def test_archived_events_resume_scheduled_work_after_restore(
+    session, world, monkeypatch, accepted_telegram_delivery,
+):
+    region = world["moscow"]
+    moment = tz_now().replace(hour=10, minute=0, second=0, microsecond=0)
+    tomorrow = moment.date() + timedelta(days=1)
+    member = Member(region_id=region.id, full_name="Учебный участник")
+    template = Event(region_id=region.id, title="Учебное событие", date=tomorrow,
+                     is_recurring=True, recurrence_rule="weekly", recurrence_until=tomorrow + timedelta(days=7))
+    session.add_all((member, template))
+    await session.flush()
+    user = User(role=ROLE_PARTICIPANT, member_id=member.id, full_name=member.full_name, telegram_id=634751)
+    attendance = EventAttendance(event_id=template.id, member_id=member.id, attended=True)
+    region.is_active = False
+    session.add_all((user, attendance))
+    await session.commit()
+
+    monkeypatch.setattr("services.notifier.tz_now", lambda: moment)
+    assert await check_event_reminders(bot=None) == 0
+    accepted_telegram_delivery.assert_not_called()
+    assert await materialize_all(session, today=moment.date()) == 0
+    await session.refresh(template)
+    await session.refresh(attendance)
+    assert template.reminder_sent_on is None
+    assert attendance.reminder_sent_on is None
+
+    region.is_active = True
+    await session.commit()
+    assert await check_event_reminders(bot=None) == 1
+    accepted_telegram_delivery.assert_awaited_once()
+    assert await materialize_all(session, today=moment.date()) == 1

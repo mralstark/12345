@@ -1,4 +1,4 @@
-"""Короткий серверный кэш результатов для повторных изменяющих запросов."""
+"""Bounded replay of successful writes with a current access check."""
 
 import asyncio
 import hashlib
@@ -12,11 +12,11 @@ from fastapi.responses import JSONResponse, Response
 
 
 _KEY_RE = re.compile(r"^[A-Za-z0-9._:-]{16,128}$")
+_ARTICLE_WRITE = re.compile(r"/api/news/articles/[1-9][0-9]*/(photos|publish)")
 
 
 @dataclass
 class _Entry:
-    created_at: float = field(default_factory=monotonic)
     ready: asyncio.Event = field(default_factory=asyncio.Event)
     status_code: int | None = None
     body: bytes = b""
@@ -26,59 +26,55 @@ class _Entry:
 
 
 class IdempotencyStore:
-    def __init__(self, ttl_seconds: int = 30, max_entries: int = 5_000) -> None:
+    def __init__(
+        self, ttl_seconds: int = 30, max_entries: int = 128, max_body_bytes: int = 192 * 1024
+    ) -> None:
         self.ttl_seconds = ttl_seconds
         self.max_entries = max_entries
-        self._entries: OrderedDict[tuple[str, str, str, str], _Entry] = OrderedDict()
+        self.max_body_bytes = max_body_bytes
+        self._entries: OrderedDict[tuple[int, str, str, str], _Entry] = OrderedDict()
         self._lock = asyncio.Lock()
 
-    async def execute(self, request: Request, call_next) -> Response:
-        # These writes recheck access and current data under a database lock.
-        # Replaying a cached response could disclose data after access is revoked.
-        if request.url.path.startswith(("/api/ball/", "/api/messenger/")) or (
-            request.url.path == "/api/profile/me" and request.method.upper() == "PATCH"
-        ):
-            return await call_next(request)
-        if request.method.upper() not in {"POST", "PUT", "PATCH", "DELETE"}:
+    async def execute(self, request: Request, call_next, *, authenticate, check_replay) -> Response:
+        path = request.url.path
+        # Only these mutations have clients that retry through this store.
+        # Credential issuance, other public requests and durable receipts bypass it.
+        if request.method != "POST" or (path != "/api/events" and not _ARTICLE_WRITE.fullmatch(path)):
             return await call_next(request)
         raw_key = request.headers.get("Idempotency-Key", "")
         if not raw_key:
             return await call_next(request)
         if not _KEY_RE.fullmatch(raw_key):
             return JSONResponse(status_code=400, content={"detail": "Некорректный ключ идемпотентности"})
-        path = request.url.path
-        if path == "/api/tasks" and request.method.upper() == "POST":
-            # Task creation checks current permissions and uses a database receipt.
-            return await call_next(request)
-        if path == "/api/news" and request.method.upper() == "POST":
-            # The publisher compares the submitted gallery with the saved one.
-            # Replaying a 200 for a reused key could confirm different photos.
-            return await call_next(request)
-        if (path == "/api/finance/transactions" or path.startswith("/api/finance/transactions/")
-                or path.startswith("/api/funding/")):
-            # Financial writes check current permissions and their durable
-            # receipt or revision. Exports must use the current authorized scope.
-            return await call_next(request)
-
-        # Browser sessions must never share another user's cached mutation.
-        actor = hashlib.sha256((request.headers.get("Authorization", "") + "\0" +
-                                request.headers.get("Cookie", "")).encode()).hexdigest()
-        cache_key = (actor, request.method.upper(), request.url.path, raw_key)
+        actor_id = await authenticate(request)
+        if isinstance(actor_id, Response):
+            return actor_id
+        credential = hashlib.sha256((request.headers.get("Authorization", "") + "\0" +
+                                     request.headers.get("Cookie", "")).encode()).hexdigest()
+        cache_key = (actor_id, credential, path, raw_key)
         async with self._lock:
             cutoff = monotonic() - self.ttl_seconds
-            for key in list(self._entries):
-                cached = self._entries[key]
-                if cached.ready.is_set() and cached.finished_at is not None and cached.finished_at < cutoff:
-                    self._entries.pop(key, None)
+            for key, cached in list(self._entries.items()):
+                if cached.finished_at is not None and cached.finished_at < cutoff:
+                    self._entries.pop(key)
             entry = self._entries.get(cache_key)
             owner = entry is None
             if owner:
-                # An upload may outlive the cache TTL. Never evict its running
-                # operation, either by time or to admit a flood of new keys.
+                # The same account can have multiple valid login credentials.
+                active = sum(k[0] == actor_id and not v.ready.is_set() for k, v in self._entries.items())
+                if active >= 8:
+                    return JSONResponse(
+                        status_code=429, content={"detail": "Дождитесь завершения предыдущих запросов"},
+                        headers={"Retry-After": "2"},
+                    )
+                # A long upload may outlive the TTL. Never evict active work.
                 while len(self._entries) >= self.max_entries:
                     completed = next((k for k, v in self._entries.items() if v.ready.is_set()), None)
                     if completed is None:
-                        return JSONResponse(status_code=503, content={"detail": "Сервер занят. Повторите запрос через несколько секунд"}, headers={"Retry-After": "2"})
+                        return JSONResponse(
+                            status_code=503, content={"detail": "Сервер занят. Повторите запрос через несколько секунд"},
+                            headers={"Retry-After": "2"},
+                        )
                     self._entries.pop(completed)
                 entry = _Entry()
                 self._entries[cache_key] = entry
@@ -89,30 +85,36 @@ class IdempotencyStore:
             await entry.ready.wait()
             if entry.error is not None:
                 raise entry.error
-            replay = Response(content=entry.body, status_code=entry.status_code or 500)
+            if entry.status_code is None:
+                return JSONResponse(status_code=409, content={"detail": "Проверьте результат перед повтором запроса"})
+            denied = await check_replay(request, entry.body)
+            if denied is not None:
+                return denied
+            replay = Response(content=entry.body, status_code=entry.status_code)
             replay.raw_headers = list(entry.headers)
             return replay
 
         try:
             response = await call_next(request)
-            body = b"".join([chunk async for chunk in response.body_iterator])
-            entry.status_code = response.status_code
-            entry.body = body
-            # Set-Cookie can occur more than once (session and OAuth binding).
-            # A dict silently loses cookies both on first delivery and replay.
-            entry.headers = list(response.raw_headers)
-            if response.status_code == 429 or response.status_code >= 500:
-                # A retry after Retry-After must be allowed to run, rather
-                # than replaying a temporary decoder/rate-limit failure.
+            length = response.headers.get("content-length", "")
+            # Only explicit JSON routes reach the store. Their serializer states
+            # the length before streaming, so retained bodies have a fixed cap.
+            if (not 200 <= response.status_code < 300 or "set-cookie" in response.headers
+                    or not length.isascii() or not length.isdecimal() or len(length) > 9
+                    or int(length) > self.max_body_bytes):
                 async with self._lock:
-                    if self._entries.get(cache_key) is entry:
-                        self._entries.pop(cache_key)
-            result = Response(
-                content=body,
-                status_code=response.status_code,
-                background=response.background,
-            )
-            result.raw_headers = list(entry.headers)
+                    self._entries.pop(cache_key)
+                return response
+            body = b"".join([chunk async for chunk in response.body_iterator])
+            result = Response(content=body, status_code=response.status_code, background=response.background)
+            result.raw_headers = list(response.raw_headers)
+            if len(body) <= self.max_body_bytes:
+                entry.status_code = response.status_code
+                entry.body = body
+                entry.headers = list(result.raw_headers)
+            else:
+                async with self._lock:
+                    self._entries.pop(cache_key)
             return result
         except BaseException as exc:
             entry.error = exc

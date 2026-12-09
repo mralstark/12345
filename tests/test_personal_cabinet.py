@@ -12,7 +12,7 @@ from sqlalchemy import select, update
 
 from api.routers.profile import _own_member
 from database.db import async_session
-from database.models import ROLE_LEADER, ROLE_PARTICIPANT, Member, Region, University, User
+from database.models import ROLE_LEADER, ROLE_PARTICIPANT, Member, Region, University, UniversityCell, User
 from services.admin_actions import create_leader
 from tests.conftest import login
 
@@ -223,3 +223,28 @@ async def test_context_me_reports_has_personal_cabinet(client, session, world, p
     login(world["superuser"])
     resp2 = await client.get("/api/me")
     assert resp2.json()["has_personal_cabinet"] is False
+
+
+async def test_profile_university_edit_preserves_authorized_cell(client, session, world, plain_member):
+    original_cell = world["mgimo"]
+    other_university = University(region_id=original_cell.region_id, name="Учебный вуз")
+    session.add(other_university)
+    await session.flush()
+    session.add(UniversityCell(
+        region_id=original_cell.region_id, university_id=other_university.id, name=other_university.name,
+    ))
+    plain_member.cell_id = original_cell.id
+    await session.commit()
+    user = await _self_register(session, plain_member)
+
+    login(user)
+    response = await client.patch("/api/profile/me", json={"university_id": other_university.id})
+    assert response.status_code == 200
+    assert response.json()["university_id"] == other_university.id
+    assert response.json()["cell_id"] == original_cell.id
+
+    response = await client.patch("/api/profile/me", json={"university_id": None})
+    assert response.status_code == 200
+    assert response.json()["university_id"] is None
+    await session.refresh(plain_member)
+    assert plain_member.cell_id == original_cell.id

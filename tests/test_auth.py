@@ -85,3 +85,9 @@ def test_oversized_or_duplicate_init_data_rejected():
         validate_init_data("x=" + "a" * 9000, TOKEN)
     with pytest.raises(InitDataError, match="повторяющиеся"):
         validate_init_data("auth_date=1&auth_date=2&hash=x", TOKEN)
+
+
+@pytest.mark.parametrize("signature", ["нет подписи", "é" * 64, "a" * 63])
+def test_unusable_signature_format_fails_as_auth_error(signature):
+    with pytest.raises(InitDataError):
+        validate_init_data(urlencode({"hash": signature}), TOKEN)

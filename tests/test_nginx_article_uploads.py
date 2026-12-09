@@ -7,7 +7,7 @@ import pytest
 
 from deploy.migrate_nginx_article_uploads import (
     OLD, NEW, OLD_COMMENT, NEW_COMMENT, OLD_FRAME_COMMENT, NEW_FRAME_COMMENT,
-    OLD_ACCESS_LOG, NEW_ACCESS_LOG, migrate, migrated_config,
+    OLD_ACCESS_LOG, NEW_ACCESS_LOG, OLD_BODY_TIMEOUT, PRIVATE_PROXY_BUFFERS, migrate, migrated_config,
 )
 
 TEMPLATE = Path(__file__).resolve().parents[1] / "deploy" / "nginx-bratstvo.conf"
@@ -121,3 +121,14 @@ def test_messenger_upgrade_keeps_real_upstream_and_certbot_configuration():
     installed = previous.replace("__PORT__","8043") + tls
     assert migrated_config(template,stamp,installed) == template.replace("__PORT__","8043") + tls
     assert migrated_config(template.replace("client_max_body_size 20m", "client_max_body_size 120m"),stamp,installed) is None
+
+
+def test_private_transfer_upgrade_preserves_tls_and_disables_disk_buffering():
+    template = TEMPLATE.read_text(encoding="utf-8")
+    previous = template.replace(PRIVATE_PROXY_BUFFERS, OLD_BODY_TIMEOUT)
+    assert previous != template
+    tls = "\nssl_certificate /etc/letsencrypt/live/audit/fullchain.pem;\n"
+    installed = previous.replace("__PORT__", "8043") + tls
+    stamp = hashlib.sha256(previous.encode()).hexdigest()
+    assert migrated_config(template, stamp, installed) == template.replace("__PORT__", "8043") + tls
+    assert migrated_config(template, stamp, installed + "    proxy_request_buffering on;\n") is None

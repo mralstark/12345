@@ -27,6 +27,11 @@ async function scenario(browser, role, membership, width, variant = 'content', o
   let taskArrived = true;
   let statusChanges = 0;
   let taskBoxRequests = [];
+  let profileLoadGate = null;
+  let taskVisitGate = null;
+  let browserMismatchGate = null;
+  let cabinetReloadGate = null;
+  const browserAccountRequests = [];
   let taskResponseDelay = 0;
   let failOlderTaskPage = false;
   let olderTaskPageGate = null;
@@ -64,12 +69,42 @@ async function scenario(browser, role, membership, width, variant = 'content', o
     } };
   }, options.searchBack || '');
   if (options.theme) await context.addInitScript(theme => localStorage.setItem('bratstvo_theme', theme), options.theme);
+  const fixtureAccountCookie = 'fixture_cabinet_account';
+  const setBrowserAccount = id => context.addCookies([
+    {name:fixtureAccountCookie, value:String(id), url:origin, httpOnly:true, sameSite:'Strict'},
+  ]);
+  if (options.browserAccountSwitch) {
+    await setBrowserAccount(1);
+    await context.addInitScript(() => window.addEventListener('beforeunload', () => {
+      const view = document.getElementById('view');
+      if (!view) return;
+      const oldViewCleared = !view.hasChildNodes() &&
+        !document.querySelector('.page-ghost, .modal-backdrop') &&
+        document.querySelector('.topbar')?.hidden && document.getElementById('tabs')?.hidden;
+      sessionStorage.setItem('fixture_previous_cabinet_cleared', String(Boolean(oldViewCleared)));
+    }));
+  }
   await context.route('**/*', async route => {
     const url = new URL(route.request().url());
     if (url.origin !== origin) { externalRequests.push(url.hostname); return route.abort(); }
     if (url.pathname === '/fixture/cover.svg') return route.fulfill({ contentType: 'image/svg+xml', body: cover });
     const method = route.request().method();
-    if (url.pathname.startsWith('/api/')) requests.push({ path: url.pathname, method });
+    let sessionActor = 1;
+    if (url.pathname.startsWith('/api/')) {
+      requests.push({path:url.pathname, method});
+      if (options.browserAccountSwitch) {
+        const cookie = (await context.cookies(origin)).find(item => item.name === fixtureAccountCookie);
+        sessionActor = Number(cookie?.value);
+        const actor = route.request().headers()['x-cabinet-actor'] || null;
+        browserAccountRequests.push({path:url.pathname, method, actor, sessionActor});
+        if (actor && actor !== String(sessionActor)) {
+          // Hold background account probes so the submit exercises this branch.
+          await (url.pathname === '/api/tasks/1/status' ? browserMismatchGate : cabinetReloadGate);
+          return route.fulfill({status:409, headers:{'X-Cabinet-Session-Changed':'1'}, json:{detail:'Аккаунт изменился'}});
+        }
+      }
+    }
+    if (cabinetReloadGate && route.request().isNavigationRequest()) await cabinetReloadGate;
     let body, status = 200;
     if (url.pathname === '/api/auth/options') body = { vk: false };
     else if (url.pathname === '/api/auth/browser/status' && options.searchBack === 'browser') body = {authenticated:true,registration:false};
@@ -78,7 +113,7 @@ async function scenario(browser, role, membership, width, variant = 'content', o
         created_at:'2026-11-28T10:00:00Z',photos:[],reactions:[],views:1}],has_more:false,reaction_set:[],
     };
     else if (url.pathname === '/api/me') body = {
-      id: 1, full_name: 'Константинопольская-Андреевская Александра', role, roles: [role], role_label: 'Тестовая роль',
+      id: sessionActor, full_name: sessionActor === 2 ? 'Сменённый Тестовый Аккаунт' : 'Константинопольская-Андреевская Александра', role, roles: [role], role_label: 'Тестовая роль',
       personal_status_label: membership === 'member' ? 'Академист' : 'Корпорант', has_personal_cabinet: true,
       is_supervisor: manager, can_manage_preparation: manager, can_post_news: manager, funding_enabled: own,
       regions: role === 'participant' ? [] : own ? regions : [regions[0]], editable_region_ids: manager ? [1] : [],
@@ -123,6 +158,10 @@ async function scenario(browser, role, membership, width, variant = 'content', o
       body = { can_assign: manager && !url.searchParams.has('personal'), has_inbox: true,
         items: empty ? [] : [{...taskReceipt(), kind:'task', is_unread:taskUnread}] };
       if (body.items[0]) body.items[0].is_new_arrival = taskArrived;
+      if (options.browserAccountSwitch && sessionActor === 1 && taskArrived) {
+        // Along with the current task, this requires two acknowledgement batches.
+        body.older_arrivals = Array.from({length:400}, (_, index) => ({id:String(1000 + index), submitted_at:null}));
+      }
       if (!empty && options.longContent) {
         for (let i = 0; i < 16; i++) body.items.push({ ...body.items[0], id: 20 + i, title: 'Учебная задача ' + (i + 1), is_unread: false, is_new_arrival: false });
       }
@@ -163,13 +202,29 @@ async function scenario(browser, role, membership, width, variant = 'content', o
         body = taskReceipt();
       }
     }
-    else if (url.pathname === '/api/tasks/visit') { taskArrived = false; body = {ok:true}; }
+    else if (url.pathname === '/api/tasks/visit') {
+      if (taskVisitGate) await taskVisitGate;
+      taskArrived = false;
+      body = {ok:true};
+    }
     else if (url.pathname === '/api/tasks/seen') { taskUnread = false; body = { ok: true }; }
     else if (url.pathname === '/api/academy/books') body = { items: empty ? [] : [{ id: 1, title: 'Введение в историю идей', size_bytes: 1258291 }, { id: 2, title: 'Практика внимательного чтения', size_bytes: 650000 }] };
     else if (url.pathname === '/api/academy/vocabulary') body = { items: empty ? [] : [{ term: 'Ответственность', definition: 'Готовность отвечать за собственные решения и результат.' }, { term: 'Наставник', definition: 'Человек, который помогает обсуждать цели и опыт.' }] };
     else if (url.pathname === '/api/academy/preparation/me') body = { item: null, can_manage: false };
     else if (url.pathname === '/api/downloads/prepare') body = { url: '/fixture/book.pdf', filename: 'test-book.pdf', expires_in: 600 };
-    else if (url.pathname === '/api/profile/me') body = { id: 1, avatar: options.hoverCheck ? '/fixture/cover.svg' : null, full_name: 'Константинопольская-Андреевская Александра Петровна', status_label: membership === 'member' ? 'Академист' : 'Корпорант', is_member: membership === 'member', region_name: regions[0].name, role_title: manager ? 'Тестовая должность' : null, phone: '+79990000000', telegram_username: '@synthetic_example', birth_date: '2000-01-20', education: [{ label: 'ВУЗ', value: 'Тестовый университет' }], university_name: 'Тестовый университет', course: 3 };
+    else if (url.pathname === '/api/profile/me' && profileLoadGate) {
+      await profileLoadGate;
+      return route.fulfill({status:403, json:{detail:'Доступ к профилю отозван'}});
+    }
+    else if (url.pathname === '/api/profile/me') {
+      const university = sessionActor === 2 ? 'Второй учебный университет' : 'Тестовый университет';
+      body = {id:sessionActor, avatar:options.hoverCheck ? '/fixture/cover.svg' : null,
+        full_name:sessionActor === 2 ? 'Сменённый Тестовый Аккаунт' : 'Константинопольская-Андреевская Александра Петровна',
+        status_label:membership === 'member' ? 'Академист' : 'Корпорант', is_member:membership === 'member',
+        region_name:regions[0].name, role_title:manager ? 'Тестовая должность' : null, phone:'+79990000000',
+        telegram_username:'@synthetic_example', birth_date:'2000-01-20', education:[{label:'ВУЗ', value:university}],
+        university_name:university, course:3};
+    }
     else if (url.pathname === '/api/shop') body = { items: [], stars: 0, purchases_open: false };
     else if (url.pathname === '/api/analytics/regions') body = { items: [], totals: {}, period_label: 'Ноябрь' };
     else if (url.pathname === '/api/funding') body = {
@@ -370,6 +425,97 @@ async function scenario(browser, role, membership, width, variant = 'content', o
   }
 
   async function runMicroInteractions() {
+    if (options.browserAccountSwitch) {
+      const evidence = microProgress = {mode:options.mode, navigationFailures:[]};
+      page.on('requestfailed', request => {
+        if (request.isNavigationRequest()) evidence.navigationFailures.push(request.failure()?.errorText || 'Unknown failure');
+      });
+      const currentView = page.locator('#view');
+      const dialog = page.getByRole('dialog');
+      const byPath = pathname => request => new URL(request.url()).pathname === pathname;
+      const forPath = pathname => response => byPath(pathname)(response.request());
+      const statusPath = '/api/tasks/1/status';
+      const visitPath = '/api/tasks/visit';
+      await goTab('profile');
+      await currentView.getByText('Тестовый университет', {exact:true}).waitFor();
+      assert(browserAccountRequests.some(request => request.path === '/api/profile/me' && request.actor === '1' && request.sessionActor === 1));
+      let releaseVisit, releaseMismatch, releaseReload;
+      taskVisitGate = new Promise(resolve => { releaseVisit = resolve; });
+      browserMismatchGate = new Promise(resolve => { releaseMismatch = resolve; });
+      cabinetReloadGate = new Promise(resolve => { releaseReload = resolve; });
+      try {
+        const [queuedVisit] = await Promise.all([page.waitForRequest(byPath(visitPath)), goTab('tasks')]);
+        assert.equal(queuedVisit.postDataJSON().items.length, 400);
+        await currentView.locator('[data-task="1"]').click();
+        await page.waitForFunction(() => Boolean(history.state?.academistDetail));
+        await Promise.all([page.waitForResponse(forPath('/api/me')), dialog.getByRole('button', {name:'Взять в работу'}).click()]);
+        await dialog.getByText('Задача в работе', {exact:true}).waitFor();
+        assert.equal(statusChanges, 1);
+        assert(browserAccountRequests.some(request => request.path === statusPath && request.actor === '1' && request.sessionActor === 1));
+
+        await setBrowserAccount(2);
+        const submit = dialog.getByRole('button', {name:'Отправить на проверку'});
+        const [staleWrite] = await Promise.all([page.waitForRequest(byPath(statusPath)), submit.click()]);
+        assert.equal(await staleWrite.headerValue('x-cabinet-actor'), '1');
+        await dialog.getByText('Сохраняем статус…', {exact:true}).waitFor();
+        assert(await submit.isDisabled());
+        const rejectedWrite = page.waitForResponse(forPath(statusPath));
+        const reload = page.waitForRequest(request => request.isNavigationRequest() && byPath('/')(request));
+        releaseMismatch();
+        const [conflict] = await Promise.all([rejectedWrite, reload]);
+        assert.equal(conflict.status(), 409);
+        evidence.staleWriteRejected = true;
+        assert.deepEqual(browserAccountRequests.filter(request => request.path === statusPath).map(request => [request.actor, request.sessionActor]),
+          [['1', 1], ['1', 2]]);
+        assert.equal(statusChanges, 1, 'Only the write under the original account may reach the task handler');
+        releaseVisit();
+        // WebKit can cancel the old document's requests as soon as reload starts.
+        const receipt = await queuedVisit.response();
+        evidence.pendingVisitOutcome = receipt ? receipt.status() : 'cancelled';
+        assert([200, 'cancelled'].includes(evidence.pendingVisitOutcome));
+      } finally {
+        releaseVisit();
+        releaseMismatch();
+        releaseReload();
+      }
+      await page.locator('#feedRecent').waitFor({timeout:15000});
+      assert.equal(await page.evaluate(() => Boolean(history.state?.academistDetail)), false);
+      assert.equal(await page.evaluate(() => sessionStorage.getItem('fixture_previous_cabinet_cleared')), 'true',
+        'Previous account content must be cleared before the new document loads');
+      evidence.oldViewClearedBeforeReload = true;
+      assert.deepEqual(browserAccountRequests.filter(request => request.path === visitPath).map(request => [request.actor, request.sessionActor]),
+        [['1', 1]], 'The pending acknowledgement must not send another old-account batch after the conflict');
+      evidence.queuedWriteStopped = true;
+      await goTab('profile');
+      await currentView.getByText('Второй учебный университет', {exact:true}).waitFor();
+      assert.equal(await currentView.getByText('Тестовый университет', {exact:true}).count(), 0);
+      assert(browserAccountRequests.some(request => request.path === '/api/profile/me' && request.actor === '2' && request.sessionActor === 2));
+      assert.deepEqual(browserAccountRequests.filter(request => request.sessionActor === 2 && request.method === 'POST' && !request.actor),
+        [], 'The old tab must not send unbound writes after the account changes');
+      assert.deepEqual(evidence.navigationFailures, []);
+      evidence.newAccountLoaded = true;
+      return evidence;
+    }
+    if (options.privateLoading) {
+      const currentView = page.locator('#view');
+      const detail = 'Тестовый университет';
+      await goTab('profile');
+      await currentView.getByText(detail, {exact:true}).waitFor();
+      await goTab('tasks');
+      await page.locator('#taskList').waitFor();
+      let resolveProfile;
+      profileLoadGate = new Promise(resolve => { resolveProfile = resolve; });
+      try {
+        await goTab('profile');
+        await currentView.locator('.section-refresh').waitFor();
+        assert.equal(await currentView.getByText(detail, {exact:true}).count(), 0,
+          'The loading screen must not display the previous private profile');
+        assert.equal(await currentView.locator('.section-skeleton').count(), 1);
+      } finally { resolveProfile(); }
+      await currentView.getByText('Не удалось загрузить раздел', {exact:true}).waitFor();
+      assert.equal(await currentView.getByText(detail, {exact:true}).count(), 0);
+      return {mode:options.mode, privateDataAbsentWhileLoading:true, accessFailureShown:true};
+    }
     if (options.taskDetail) {
       await goTab('tasks');
       const input = page.locator('#taskSearch');
@@ -933,6 +1079,8 @@ async function scenario(browser, role, membership, width, variant = 'content', o
   try {
     if (microChecks) {
       for (const options of [
+        { mode:'private-loading', width:390, privateLoading:true },
+        { mode:'browser-account-switch', width:390, searchBack:'browser', browserAccountSwitch:true, reducedMotion:'no-preference' },
         { mode:'task-detail', width:390, searchBack:'telegram', taskDetail:true },
         { mode:'task-detail-late', width:390, searchBack:'telegram', taskDetail:true, taskDetailLate:true },
         { mode:'task-search-older', width:390, searchBack:'telegram', taskSearch:true },

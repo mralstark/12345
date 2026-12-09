@@ -3,10 +3,13 @@
 через ту же EventAttendance, что и чек-лист руководителя (api/routers/events.py
 ::list_my_events, set_rsvp)."""
 
+from datetime import timedelta
+
 import pytest
 
 from database.models import EVENT_STATUS_CANCELLED, ROLE_PARTICIPANT, Member, User
 from tests.conftest import login
+from utils.tz import today
 
 
 @pytest.fixture
@@ -118,3 +121,34 @@ async def test_participant_cannot_rsvp_non_planned_event(client, world, particip
     login(participant)
     resp = await client.put(f"/api/events/{event['id']}/rsvp", json={"going": True})
     assert resp.status_code == 400
+
+
+async def test_personal_calendar_and_rsvp_close_when_region_is_archived(client, world, participant):
+    region_id = world["moscow"].id
+    login(world["leader_moscow"])
+    event = await _make_event(client, region_id, date=(today() + timedelta(days=1)).isoformat())
+    attendance = f"/api/events/{event['id']}/rsvp"
+    read_cursor = {"section": "events", "cursor": event["id"]}
+
+    login(participant)
+    assert (await client.get("/api/me")).json()["counters"]["personal_events"] == 1
+    assert (await client.put(attendance, json={"going": True})).status_code == 200
+    login(world["federal"])
+    assert (await client.delete(f"/api/regions/{region_id}")).status_code == 200
+
+    login(participant)
+    assert (await client.get("/api/events/mine?scope=all")).status_code == 404
+    assert (await client.put(attendance, json={"going": False})).status_code == 404
+    context = await client.get("/api/me")
+    assert context.status_code == 200
+    assert context.json()["counters"]["personal_events"] == 0
+    assert (await client.post("/api/me/seen", json=read_cursor)).status_code == 403
+
+    login(world["federal"])
+    assert (await client.post(f"/api/regions/{region_id}/restore")).status_code == 200
+    login(participant)
+    response = await client.get("/api/events/mine?scope=all")
+    assert response.status_code == 200
+    assert [item["going"] for item in response.json()["items"]] == [True]
+    assert (await client.get("/api/me")).json()["counters"]["personal_events"] == 1
+    assert (await client.post("/api/me/seen", json=read_cursor)).status_code == 200

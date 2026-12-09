@@ -45,7 +45,6 @@ from services.news import (
 from utils.parser import normalize_telegram_username, validate_birth_date
 from utils.tz import iso_utc
 from utils.tz import today as tz_today
-from utils.university_cells import resolve_member_cell
 
 router = APIRouter(prefix="/profile", tags=["profile"])
 
@@ -310,8 +309,7 @@ async def update_profile(
                 or not university.is_active
             ):
                 raise HTTPException(400, "Выберите действующий ВУЗ вашего отделения")
-        resolved_cell = await resolve_member_cell(session, member.region_id, university_id)
-        member.cell_id = resolved_cell.id if resolved_cell is not None else None
+        # Учебные сведения профиля не меняют выданный доступ к ячейке.
 
     final_graduated = data.get("graduated_university", member.graduated_university)
     final_workplace = data.get("workplace", member.workplace)

@@ -31,6 +31,7 @@ from database.models import (
     Member,
     User,
 )
+from services.event_mutations import active_event_assignment_scope, reserve_event_write
 from services.tasks import change_status, create_task, delete_task, mark_read
 from utils.access import AccessDenied, correspondents, require_view
 
@@ -80,6 +81,7 @@ async def _event_task_items(session: AsyncSession, member_id: int, before: int |
             .join(Event, Event.id == EventTask.event_id)
             .where(
                 EventTaskAssignee.member_id == member_id,
+                active_event_assignment_scope(),
                 EventTask.status != EVENT_STATUS_CANCELLED,
             )
             .where(EventTask.id < before if before is not None else True)
@@ -236,6 +238,7 @@ async def _task_page(session, user, box, personal, cabinet, region_id, before_ta
             if before_event is None and not arrivals_only:
                 older_events = await session.scalars(select(EventTask.id).join(EventTaskAssignee).where(
                     EventTaskAssignee.member_id == user.member_id, EventTaskAssignee.is_read.is_(False),
+                    active_event_assignment_scope(),
                     EventTaskAssignee.section_seen.is_(False), EventTask.id < next_event,
                     EventTask.status.not_in((EVENT_STATUS_CANCELLED, EVENT_STATUS_DONE))))
                 older_arrivals.extend({"id": f"event-{i}"} for i in older_events)
@@ -280,6 +283,7 @@ async def visit_tasks(payload: SeenTasksIn, user: User = Depends(get_current_use
             raise AccessDenied("Задача не ваша")
         await session.execute(update(EventTaskAssignee).where(
             EventTaskAssignee.member_id == user.member_id, EventTaskAssignee.task_id.in_(event_ids),
+            active_event_assignment_scope(),
         ).values(section_seen=True))
     if task_ids and payload.box == "inbox":
         await session.execute(update(Task).where(
@@ -305,6 +309,7 @@ async def seen_tasks(payload: SeenTasksIn, user: User = Depends(get_current_user
         if item.id.startswith("event-") and item.id[6:].isdigit():
             row = (await session.execute(select(EventTaskAssignee).where(
                 EventTaskAssignee.task_id == int(item.id[6:]), EventTaskAssignee.member_id == user.member_id,
+                active_event_assignment_scope(),
             ))).scalar_one_or_none() if user.member_id else None
             if row is None:
                 raise AccessDenied("Задача не ваша")
@@ -365,7 +370,8 @@ async def mark_event_task_read(
     row = (
         await session.execute(
             select(EventTaskAssignee).where(
-                EventTaskAssignee.task_id == task_id, EventTaskAssignee.member_id == user.member_id
+                EventTaskAssignee.task_id == task_id, EventTaskAssignee.member_id == user.member_id,
+                active_event_assignment_scope(),
             )
         )
     ).scalar_one_or_none()
@@ -398,19 +404,23 @@ async def set_event_task_status(
     if user.member_id is None:
         raise AccessDenied("Задача не ваша")
 
-    task = await session.get(EventTask, task_id)
+    await reserve_event_write(session)
+    task = await session.get(EventTask, task_id, with_for_update=True)
     if task is None:
         raise HTTPException(404, "Задача не найдена")
 
     assigned = (
         await session.execute(
             select(EventTaskAssignee).where(
-                EventTaskAssignee.task_id == task_id, EventTaskAssignee.member_id == user.member_id
+                EventTaskAssignee.task_id == task_id, EventTaskAssignee.member_id == user.member_id,
+                active_event_assignment_scope(),
             )
         )
     ).scalar_one_or_none()
     if assigned is None:
         raise AccessDenied("Задача не ваша")
+    if task.status == EVENT_STATUS_CANCELLED:
+        raise HTTPException(409, "Задача отменена руководителем")
 
     task.status = payload.status
     # Раз человек её тронул — она точно прочитана. Отметки об этом у задач

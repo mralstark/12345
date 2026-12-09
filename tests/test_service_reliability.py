@@ -1,5 +1,6 @@
 """Regression tests for exports, expiring media, browser sessions and headcounts."""
 import io
+import uuid
 import time
 from datetime import date, timedelta
 from types import SimpleNamespace
@@ -12,8 +13,10 @@ from sqlalchemy import select, update
 from api.auth import ensure_impersonation_read_only
 from api.main import app
 from api.rate_limit import _limiter
-from database.models import BrowserSession, Event, NewsPhoto, NewsPost, User
-from services.browser_login import COOKIE_NAME, approve, create_session, digest, pending_code
+from database.models import BrowserSession, Event, NewsPhoto, NewsPost, Region, User
+from services.browser_login import (
+    BROWSER_ACTOR_HEADER, BROWSER_CHANGED_HEADER, COOKIE_NAME, approve, create_session, digest, pending_code,
+)
 from services.recurring_events import materialize_event
 from services.report_downloads import decode_ticket
 from tests.conftest import login
@@ -225,6 +228,45 @@ async def test_browser_idempotency_is_scoped_to_the_session(client, world):
         response = await client.post(url, json={"region_id": world[region].id, "full_name": name}, headers=headers)
         assert response.status_code == 200, response.text
         assert response.json()["full_name"] == name
+
+
+async def test_browser_tab_keeps_its_actor_on_mutation_and_logout(client, world):
+    old_actor = world["leader_moscow"]
+    new_actor = world["leader_tula"]
+    secret, grant, _ = await create_session()
+    assert await approve(grant, new_actor)
+    client.cookies.set(COOKIE_NAME, secret)
+    expected = {"Origin": "http://test", BROWSER_ACTOR_HEADER: str(old_actor.id)}
+    data = {"region_id": world["tula"].id, "full_name": "Новая запись для Тулы"}
+    for path in ("/api/members", "/api/auth/browser/logout"):
+        denied = await client.post(path, headers=expected, json=data)
+        assert denied.status_code == 409
+        assert denied.headers[BROWSER_CHANGED_HEADER] == "1"
+    expected[BROWSER_ACTOR_HEADER] = str(new_actor.id)
+    assert (await client.get("/api/me", headers=expected)).json()["id"] == new_actor.id
+    assert (await client.post("/api/members", headers=expected, json=data)).status_code == 200
+
+
+async def test_cached_event_receipt_requires_current_scope(client, world, session):
+    leader = world["leader_moscow"]
+    secret, grant, _ = await create_session()
+    assert await approve(grant, leader)
+    client.cookies.set(COOKIE_NAME, secret)
+    headers = {"Origin": "http://test", "Idempotency-Key": str(uuid.uuid4())}
+    data = {"region_id": world["moscow"].id, "title": "Учебная встреча", "description": "Программа",
+            "date": date.today().isoformat()}
+    first = await client.post("/api/events", headers=headers, json=data)
+    assert first.status_code == 200
+    repeat = await client.post("/api/events", headers=headers, json=data)
+    assert repeat.status_code == 200 and repeat.json()["id"] == first.json()["id"]
+    await session.execute(update(Region).where(Region.id == world["moscow"].id).values(leader_user_id=None))
+    await session.commit()
+    denied = await client.post("/api/events", headers=headers, json=data)
+    assert denied.status_code == 403
+    await session.execute(update(User).where(User.id == leader.id).values(is_active=False))
+    await session.commit()
+    denied = await client.post("/api/events", headers=headers, json=data)
+    assert denied.status_code in {401, 403}
 
 
 async def test_excluding_a_member_revokes_browser_sessions(client, world, session):

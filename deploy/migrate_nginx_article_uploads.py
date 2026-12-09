@@ -23,6 +23,11 @@ NEW_ACCESS_LOG = "                    '$request_time';"
 OLD_NOSNIFF = "    add_header X-Content-Type-Options nosniff always;"
 PROXY_HEADERS = ("    proxy_hide_header X-Content-Type-Options;\n"
                  "    proxy_hide_header Referrer-Policy;\n" + OLD_NOSNIFF)
+OLD_BODY_TIMEOUT = "    client_body_timeout 15s;"
+PRIVATE_PROXY_BUFFERS = ("    # Private uploads and downloads must not be spooled to Nginx disk files.\n"
+                         "    proxy_http_version 1.1;\n"
+                         "    proxy_request_buffering off;\n"
+                         "    proxy_buffering off;\n" + OLD_BODY_TIMEOUT)
 
 
 OLD_POLICY = '    add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;'
@@ -57,7 +62,7 @@ def _migrate_legacy_features(template, stamp, installed):
         return None
     features = [((OLD, NEW), (OLD_COMMENT, NEW_COMMENT)),
                 ((OLD_FRAME_COMMENT, NEW_FRAME_COMMENT),), ((OLD_ACCESS_LOG, NEW_ACCESS_LOG),),
-                ((OLD_NOSNIFF, PROXY_HEADERS),)]
+                ((OLD_NOSNIFF, PROXY_HEADERS),), ((OLD_BODY_TIMEOUT, PRIVATE_PROXY_BUFFERS),)]
     # Enumerate exact known predecessors only. Changes to limits/TLS or any
     # other template bytes still invalidate the saved hash and block deployment.
     for mask in product((False, True), repeat=len(features)):
@@ -74,6 +79,11 @@ def _migrate_legacy_features(template, stamp, installed):
         if any(installed.count(old) != 1 for old, new in pairs):
             return None
         if (OLD_NOSNIFF, PROXY_HEADERS) in pairs and "proxy_hide_header" in installed:
+            return None
+        if (OLD_BODY_TIMEOUT, PRIVATE_PROXY_BUFFERS) in pairs and (
+            PRIVATE_PROXY_BUFFERS in installed
+            or re.search(r"(?m)^\s*proxy_(?:request_)?buffering\s+on\s*;", installed)
+        ):
             return None
         candidate = installed
         for old, new in pairs:

@@ -1013,9 +1013,18 @@ document.addEventListener('load', event => {
 document.addEventListener('error', (event) => {
   if (event.target && event.target.tagName === 'IMG') refreshMedia(event.target);
 }, true);
+let browserAccountProbe = null;
+function recheckBrowserAccount() {
+  if (document.hidden || vkMini || tg?.initData || !state.me?.id || browserAccountProbe) return;
+  browserAccountProbe = api('/me').catch(() => {}).finally(() => { browserAccountProbe = null; });
+}
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) renewVisibleMedia();
+  if (!document.hidden) {
+    recheckBrowserAccount();
+    renewVisibleMedia();
+  }
 });
+window.addEventListener('focus', recheckBrowserAccount);
 window.addEventListener('online', renewVisibleMedia);
 window.addEventListener('cabinet:restore', renewVisibleMedia);
 if (tg && typeof tg.onEvent === 'function') tg.onEvent('activated', renewVisibleMedia);

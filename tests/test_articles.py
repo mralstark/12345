@@ -8,6 +8,7 @@ from sqlalchemy import select
 from database.models import Member, NewsPhoto, NewsPost, User
 from services.articles import validate_content
 from tests.conftest import login
+from tests.test_auth import build_init_data
 
 
 async def draft(client, user):
@@ -182,7 +183,8 @@ async def test_publish_retry_with_same_key_sends_only_once(client, world, monkey
     monkeypatch.setattr('api.routers.news._send_news_notifications',send)
     a=await save(client,await draft(client,world['federal']))
     import uuid
-    headers={'Idempotency-Key':str(uuid.uuid4())}
+    actor = build_init_data(user=json.dumps({"id": world["federal"].telegram_id}))
+    headers = {"Idempotency-Key": str(uuid.uuid4()), "Authorization": "tma " + actor}
     path=f"/api/news/articles/{a['id']}/publish"
     first=await client.post(path,json={'revision':a['revision']},headers=headers)
     retry=await client.post(path,json={'revision':a['revision']},headers=headers)

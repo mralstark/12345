@@ -11,12 +11,12 @@ import {
   toast
 } from "../ui/format.js";
 import {
-  screenPreviews,
   viewGen
 } from "./navigation.js";
 import {
   closeModal,
-  modal
+  modal,
+  suspendBrowserBack
 } from "../ui/dialogs.js";
 
 
@@ -64,6 +64,28 @@ function universityNameProblem(name) {
 
 const recentMutations = new Map();
 const MUTATION_DEDUP_MS = 1500;
+let browserAccountChanged = false;
+
+function changedAccountError() {
+  const error = new Error('Аккаунт изменился. Кабинет будет открыт заново');
+  error.status = 409;
+  return error;
+}
+
+function reopenBrowserCabinet() {
+  if (browserAccountChanged) return;
+  browserAccountChanged = true;
+  state.me = null;
+  recentMutations.clear();
+  suspendBrowserBack();
+  forgetMessengerAccount();
+  closeModal(true);
+  document.getElementById('view')?.replaceChildren();
+  document.querySelectorAll('.page-ghost').forEach(node => node.remove());
+  document.querySelector('.topbar')?.setAttribute('hidden', '');
+  document.getElementById('tabs')?.setAttribute('hidden', '');
+  location.reload();
+}
 
 function requestBodyFingerprint(body) {
   if (!body) return '';
@@ -82,6 +104,7 @@ function idempotencyKey() {
 }
 
 async function api(path, options) {
+  if (browserAccountChanged) throw changedAccountError();
   const opts = Object.assign({ headers: {} }, options || {});
   const blobResponse = opts.responseType === 'blob';
   delete opts.responseType;
@@ -92,13 +115,15 @@ async function api(path, options) {
   // Two albums can have files with identical metadata. When the form provides
   // an intent key, separate distinct submissions even if the body looks alike.
   const messaging = path.startsWith('/messenger/');
+  const browserAccount = !vkMini && !tg?.initData ? state.me?.id : null;
   const fingerprint = mutating && !ledgerWrite && !messaging
-    ? JSON.stringify([method, path, opts.headers['Idempotency-Key'] || '', requestBodyFingerprint(opts.body)]) : null;
+    ? JSON.stringify([method, path, browserAccount, opts.headers['Idempotency-Key'] || '', requestBodyFingerprint(opts.body)]) : null;
   const existing = fingerprint && recentMutations.get(fingerprint);
   if (existing && existing.expiresAt > Date.now()) return existing.promise;
 
   if (vkMini) opts.headers['Authorization'] = 'vkma ' + vkMini.launchData;
   else if (tg && tg.initData) opts.headers['Authorization'] = 'tma ' + tg.initData;
+  else if (browserAccount) opts.headers['X-Cabinet-Actor'] = String(browserAccount);
   if (mutating && !opts.headers['Idempotency-Key']) opts.headers['Idempotency-Key'] = idempotencyKey();
   if (opts.body && !(opts.body instanceof FormData)) {
     opts.headers['Content-Type'] = 'application/json';
@@ -116,6 +141,10 @@ async function api(path, options) {
     const timeout = setTimeout(() => controller.abort(), mutating || blobResponse ? 120000 : 30000);
     try {
       const response = await fetch('/api' + path, opts);
+      if (browserAccountChanged || (browserAccount && response.headers.get('X-Cabinet-Session-Changed') === '1')) {
+        reopenBrowserCabinet();
+        throw changedAccountError();
+      }
       if (!response.ok) {
         let detail = response.status === 413 ? 'Файл или запрос слишком большой. Выберите файл меньшего размера.' :
           response.status === 429 ? 'Слишком много запросов. Подождите несколько секунд и повторите.' :
@@ -130,7 +159,6 @@ async function api(path, options) {
         } catch (e) { /* тело не JSON — оставляем код ответа */ }
         const error = new Error(detail);
         error.status = response.status;
-        if (response.status === 401 || response.status === 403) screenPreviews.clear();
         throw error;
       }
       if (mutating && state.me && !messaging && !['/me/seen', '/character/me/seen', '/ball/course/progress'].includes(path)) scheduleCountersRefresh();

@@ -30,7 +30,10 @@ StandardOutput=journal
 StandardError=journal
 
 NoNewPrivileges=true
-PrivateTmp=true
+# Multipart parsing may spool uploads above Starlette's memory threshold.
+TemporaryFileSystem=/tmp:rw,nodev,nosuid,noexec,size=64M,mode=1777
+InaccessiblePaths=-/var/tmp
+Environment=TMPDIR=/tmp
 PrivateDevices=true
 ProtectSystem=strict
 ProtectHome=true

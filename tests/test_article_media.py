@@ -1,6 +1,7 @@
 """Media lifecycle and hostile inputs, using only isolated SQLite/storage."""
 import asyncio
 import io
+import json
 import threading
 import struct
 import uuid
@@ -14,6 +15,7 @@ from database.models import NewsPhoto, NewsPost
 from services import images
 from tests.conftest import login
 from tests.test_articles import draft, save, publish
+from tests.test_auth import build_init_data
 
 
 def picture(kind="PNG", *, animated=False, large=False):
@@ -120,7 +122,8 @@ async def test_upload_stale_revision_and_foreign_author_cannot_write(client, wor
 
 async def test_upload_retry_with_identical_key_adds_one_image(client, world):
     a = await draft(client, world["federal"])
-    headers = {"Idempotency-Key": str(uuid.uuid4())}
+    actor = build_init_data(user=json.dumps({"id": world["federal"].telegram_id}))
+    headers = {"Idempotency-Key": str(uuid.uuid4()), "Authorization": "tma " + actor}
     raw = picture()
     first, second = await asyncio.gather(upload(client, a, raw, headers=headers), upload(client, a, raw, headers=headers))
     assert first.status_code == second.status_code == 200

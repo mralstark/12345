@@ -23,6 +23,7 @@ from database.models import (
     UniversityCell,
     User,
 )
+from services.event_mutations import active_event_assignment_scope
 from utils.access import accessible_region_ids
 from utils.permissions import has_any_role
 
@@ -69,6 +70,7 @@ async def new_event_tasks_count(session: AsyncSession, member_id: int | None) ->
         .join(EventTask, EventTask.id == EventTaskAssignee.task_id)
         .where(
             EventTaskAssignee.member_id == member_id,
+            active_event_assignment_scope(),
             EventTaskAssignee.is_read.is_(False),
             EventTaskAssignee.section_seen.is_(False),
             EventTask.status.not_in((EVENT_STATUS_DONE, EVENT_STATUS_CANCELLED)),

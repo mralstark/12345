@@ -29,21 +29,8 @@ install -m 0644 "$bundle/source/deploy/release_bundle.py" "$bundle/release_bundl
 mapfile -t runtime < <(python3 "$bundle/release_bundle.py" paths)
 (( ${#runtime[@]} > 0 ))
 # Older bootstrap versions made the service user the owner of the release tree.
-# Protect only executable source/venv paths, including those a rollback will restore.
-chown root:root "$app"
-chmod 0755 "$app"
-for item in "${runtime[@]}" .venv; do
-    entry="$app/$item"
-    if [[ -L "$entry" ]]; then
-        [[ "$item" == .venv && "$(realpath -e "$entry")" == "$releases"/release-*/env ]] || {
-            echo "Unexpected symlink in the existing runtime: $item" >&2; exit 1;
-        }
-        continue  # versioned environments are installed read-only for the service
-    fi
-    if [[ -e "$entry" ]]; then
-        find -P "$entry" -xdev \( -type f -o -type d \) -exec chown root:bratstvo {} + -exec chmod u=rwX,g=rX,o= {} +
-    fi
-done
+# An ownership change cannot make content previously writable by that user trustworthy.
+/usr/bin/python3 -I "$bundle/source/deploy/runtime_trust.py" "$app" "$releases" "${runtime[@]}"
 chmod -R u=rwX,go=rX "$bundle/source"
 python3 -m venv "$bundle/env"
 "$bundle/env/bin/python" -m pip install --quiet --require-hashes -r "$bundle/source/requirements.lock"
@@ -65,8 +52,6 @@ if ! systemctl cat bratstvo-backup.service >/dev/null 2>&1; then
     install -m 0644 "$bundle/source/deploy/bratstvo-backup.service" /etc/systemd/system/
     systemctl daemon-reload
 fi
-systemctl start bratstvo-backup.service
-
 cert_site=/etc/nginx/sites-available/bratstvo
 stamp=/etc/nginx/.bratstvo-template.sha256
 cp -p "$cert_site" "$bundle/previous.nginx"
@@ -191,6 +176,9 @@ trap 'restore 130' INT
 trap 'restore 143' TERM HUP
 pause_timers
 systemctl stop bratstvo-api.socket bratstvo-api bratstvo-bot
+# Also protect the transition from an older backup implementation that does
+# not quiesce the writers itself. Recovery is armed before the backup starts.
+systemctl start bratstvo-backup.service
 python3 "$bundle/release_bundle.py" switch "$app" "$bundle"
 APP_DIR="$app" BRATSTVO_DEFER_START=1 bash "$app/deploy/sync_units.sh"
 touch "$bundle/migrations-started"

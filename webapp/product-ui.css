@@ -250,8 +250,6 @@ body.product-ui {
 .large-navigation .product-ui .tab { min-height: 64px; }
 .large-navigation .product-ui .tab__label { font-size: .6875rem; }
 .product-ui .section-refresh { color: var(--hint); font-size: .8125rem; margin-block: 0 16px; }
-.product-ui .section-preview > :is(.screen-heading,.management-guide) { display: none; }
-.product-ui .section-preview { opacity: .7; pointer-events: none; }
 .product-ui .section-skeleton { display: grid; gap: 16px; }
 .product-ui .section-skeleton > span { display: block; min-height: 110px; border-radius: 22px; background: rgba(255,255,255,.045); }
 .product-ui :is(.region-management,.event-options) { margin-top: 12px; }

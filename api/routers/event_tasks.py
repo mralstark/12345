@@ -33,6 +33,7 @@ from database.models import (
     Member,
     User,
 )
+from services.event_mutations import reserve_event_write
 from utils.access import actor_cell, require_edit, require_same_cell, require_view
 from utils.notify import escape_telegram_html, notify_telegram
 from utils.parser import format_date_ru
@@ -58,8 +59,8 @@ class EventTaskPatch(BaseModel):
     position: int | None = Field(default=None, ge=-2_147_483_648, le=2_147_483_647)
 
 
-async def _get_event(session: AsyncSession, event_id: int) -> Event:
-    event = await session.get(Event, event_id)
+async def _get_event(session: AsyncSession, event_id: int, *, lock: bool = False) -> Event:
+    event = await session.get(Event, event_id, with_for_update=lock)
     if event is None:
         raise HTTPException(404, "Мероприятие не найдено")
     return event
@@ -206,7 +207,8 @@ async def create_event_task(
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
 ) -> dict:
-    event = await _get_event(session, event_id)
+    await reserve_event_write(session)
+    event = await _get_event(session, event_id, lock=True)
     await require_edit(session, user, event.region_id)
     cell = await actor_cell(session, user)
     require_same_cell(cell, event.cell_id)
@@ -241,7 +243,8 @@ async def update_event_task(
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
 ) -> dict:
-    event = await _get_event(session, event_id)
+    await reserve_event_write(session)
+    event = await _get_event(session, event_id, lock=True)
     # Здесь задачей распоряжается тот, кто её поставил. Исполнитель свой статус
     # ставит из «Задач» (api/routers/tasks.py::set_event_task_status) — там ему
     # и место, а сюда он не ходит.
@@ -249,7 +252,7 @@ async def update_event_task(
     cell = await actor_cell(session, user)
     require_same_cell(cell, event.cell_id)
 
-    task = await session.get(EventTask, task_id)
+    task = await session.get(EventTask, task_id, with_for_update=True)
     if task is None or task.event_id != event_id:
         raise HTTPException(404, "Подзадача не найдена")
     was_done = task.status == EVENT_STATUS_DONE
@@ -289,11 +292,12 @@ async def delete_event_task(
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
 ) -> dict:
-    event = await _get_event(session, event_id)
+    await reserve_event_write(session)
+    event = await _get_event(session, event_id, lock=True)
     await require_edit(session, user, event.region_id)
     require_same_cell(await actor_cell(session, user), event.cell_id)
 
-    task = await session.get(EventTask, task_id)
+    task = await session.get(EventTask, task_id, with_for_update=True)
     if task is None or task.event_id != event_id:
         raise HTTPException(404, "Подзадача не найдена")
 

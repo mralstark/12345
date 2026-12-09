@@ -17,7 +17,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from database.models import EVENT_STATUS_PLANNED, Event
+from database.models import EVENT_STATUS_PLANNED, Event, Region
 from utils.tz import today as tz_today
 
 logger = logging.getLogger(__name__)
@@ -107,7 +107,10 @@ async def materialize_event(session: AsyncSession, template: Event, today: date 
 
 
 async def materialize_all(session: AsyncSession, today: date | None = None) -> int:
-    result = await session.execute(select(Event).where(Event.is_recurring.is_(True)))
+    result = await session.execute(
+        select(Event).join(Region, Region.id == Event.region_id)
+        .where(Event.is_recurring.is_(True), Region.is_active.is_(True))
+    )
     total = 0
     for template in result.scalars().all():
         total += len(await materialize_event(session, template, today=today))

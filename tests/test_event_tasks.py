@@ -155,3 +155,82 @@ async def test_event_task_gives_no_stars(client, session, world):
 
     session.expire_all()
     assert (await session.get(Member, member_id)).stars == 0, "выполненная задача принесла звёзды"
+
+
+async def test_cancelled_event_task_stays_cancelled_for_its_assignee(client, session, world):
+    region_id = world["moscow"].id
+    member = Member(region_id=region_id, full_name="Учебный участник")
+    session.add(member)
+    await session.flush()
+    assignee = User(full_name=member.full_name, member_id=member.id, role=ROLE_PARTICIPANT)
+    session.add(assignee)
+    await session.commit()
+
+    login(world["leader_moscow"])
+    event = await _make_event(client, region_id)
+    tasks = f"/api/events/{event['id']}/tasks"
+    response = await client.post(tasks, json=_task_payload(assignee_member_id=member.id))
+    assert response.status_code == 200
+    task_id = response.json()["id"]
+    task_status = f"/api/tasks/event/{task_id}/status"
+
+    login(assignee)
+    assert (await client.post(task_status, json={"status": "in_progress"})).status_code == 200
+    login(world["leader_moscow"])
+    assert (await client.patch(f"{tasks}/{task_id}", json={"status": "cancelled"})).status_code == 200
+
+    login(assignee)
+    assert (await client.post(task_status, json={"status": "in_progress"})).status_code == 409
+    login(world["leader_moscow"])
+    response = await client.get(tasks)
+    assert response.status_code == 200
+    assert [task["status"] for task in response.json()["items"]] == ["cancelled"]
+
+
+async def test_personal_event_assignment_reopens_after_region_restore(client, session, world):
+    region_id = world["moscow"].id
+    member = Member(region_id=region_id, full_name="Учебный участник")
+    session.add(member)
+    await session.flush()
+    assignee = User(full_name=member.full_name, member_id=member.id, role=ROLE_PARTICIPANT)
+    session.add(assignee)
+    await session.commit()
+
+    login(world["leader_moscow"])
+    event = await _make_event(client, region_id)
+    event_task = await client.post(f"/api/events/{event['id']}/tasks", json=_task_payload(assignee_member_id=member.id))
+    assert event_task.status_code == 200
+    direct_task = await client.post("/api/tasks", json={"to_user_id": assignee.id, "title": "Учебное поручение"})
+    assert direct_task.status_code == 200
+    direct_id = direct_task.json()["id"]
+    task_id = event_task.json()["id"]
+    reference = f"event-{task_id}"
+    event_task_path = f"/api/tasks/event/{task_id}"
+    entry = f"/api/tasks/entry/{reference}"
+    queue = {"box": "inbox", "items": [{"id": reference}]}
+    status = {"status": "in_progress"}
+
+    login(assignee)
+    assert (await client.get(entry)).json()["item"]["is_unread"] is True
+    assert (await client.get("/api/me")).json()["counters"]["new_tasks"] == 2
+
+    login(world["federal"])
+    assert (await client.delete(f"/api/regions/{region_id}")).status_code == 200
+
+    login(assignee)
+    response = await client.get("/api/tasks", params={"box": "inbox", "personal": True})
+    assert response.status_code == 200
+    assert [item["id"] for item in response.json()["items"]] == [direct_id]
+    assert (await client.get("/api/me")).json()["counters"]["new_tasks"] == 1
+    assert (await client.get(entry)).status_code == 404
+    assert (await client.post(f"{event_task_path}/status", json=status)).status_code == 403
+    assert (await client.post(f"{event_task_path}/read")).status_code == 200
+    assert (await client.post("/api/tasks/visit", json=queue)).status_code == 200
+    assert (await client.post("/api/tasks/seen", json=queue)).status_code == 403
+
+    login(world["federal"])
+    assert (await client.post(f"/api/regions/{region_id}/restore")).status_code == 200
+    login(assignee)
+    assert (await client.get(entry)).json()["item"]["is_unread"] is True
+    assert (await client.get("/api/me")).json()["counters"]["new_tasks"] == 2
+    assert (await client.post(f"{event_task_path}/status", json=status)).status_code == 200

@@ -9,6 +9,7 @@ import hashlib
 import hmac
 import logging
 import os
+import re
 import time
 from urllib.parse import parse_qsl
 
@@ -29,6 +30,7 @@ MAX_AUTH_AGE_SECONDS = 60 * 60
 MAX_FUTURE_SKEW_SECONDS = 60
 MAX_INIT_DATA_BYTES = 8 * 1024
 MAX_INIT_DATA_FIELDS = 64
+_INIT_DATA_KEY = re.compile(r"[a-zA-Z0-9_]+")
 
 # Только для локальной разработки интерфейса без Telegram: подставляет указанный
 # telegram_id вместо проверки подписи. В проде переменная должна быть пустой.
@@ -53,6 +55,7 @@ def validate_init_data(init_data: str, bot_token: str, max_age: int = MAX_AUTH_A
             init_data,
             keep_blank_values=True,
             max_num_fields=MAX_INIT_DATA_FIELDS,
+            errors="strict",
         )
     except ValueError as exc:
         raise InitDataError("Некорректные initData") from exc
@@ -60,8 +63,11 @@ def validate_init_data(init_data: str, bot_token: str, max_age: int = MAX_AUTH_A
     if len(pairs) != len(parsed_pairs):
         raise InitDataError("initData содержат повторяющиеся поля")
     received_hash = pairs.pop("hash", None)
-    if not received_hash:
-        raise InitDataError("В initData нет подписи")
+    if not received_hash or len(received_hash) != 64 or not received_hash.isascii():
+        raise InitDataError("Некорректная подпись initData")
+    if any(not _INIT_DATA_KEY.fullmatch(key) or "\n" in value or "\r" in value
+           for key, value in pairs.items()):
+        raise InitDataError("Некорректные поля initData")
 
     data_check_string = "\n".join(f"{key}={pairs[key]}" for key in sorted(pairs))
     secret_key = hmac.new(b"WebAppData", bot_token.encode(), hashlib.sha256).digest()
@@ -109,12 +115,12 @@ def _telegram_id(user_field: dict) -> int:
 
 def ensure_impersonation_read_only(user: User, method: str, path: str) -> None:
     """«Войти как» предназначен для диагностики интерфейса и не даёт права
-    менять данные от имени цели. Выход из режима остаётся единственным POST."""
+    менять данные от имени цели. Доступны выход и подготовка разрешённых выгрузок."""
     if getattr(user, "_impersonated_by", None) is None:
         return
     if method.upper() in {"GET", "HEAD", "OPTIONS"}:
         return
-    if path == "/api/me/stop-impersonation":
+    if path in {"/api/me/stop-impersonation", "/api/auth/browser/logout"}:
         return
     if method.upper() == "POST" and path in {"/api/reports/region/file", "/api/downloads/prepare"}:
         # Preparing a short-lived export only reads the target's regional data.
@@ -124,6 +130,7 @@ def ensure_impersonation_read_only(user: User, method: str, path: str) -> None:
 
 async def get_current_user(request: Request, authorization: str = Header(default="")) -> User:
     """Пользователь Mini App. Регионы и права дальше считает utils/access.py."""
+    admitted_actor_id = getattr(request.state, "admitted_mutation_actor_id", None)
     telegram_id: int | None
     browser_user = None
     external_user_id = None
@@ -133,9 +140,10 @@ async def get_current_user(request: Request, authorization: str = Header(default
         # Режим локальной отладки — включается только явной переменной окружения.
         telegram_id = int(DEV_TELEGRAM_ID)
     elif not authorization:
-        from services.browser_login import same_origin, session_user
+        from services.browser_login import require_expected_actor, same_origin, session_user
         browser_user = await session_user(request)
         if browser_user is None:
+            require_expected_actor(request, None)
             raise HTTPException(401, "Войдите в личный кабинет")
         if request.method.upper() not in {"GET", "HEAD", "OPTIONS"}:
             same_origin(request)
@@ -144,7 +152,8 @@ async def get_current_user(request: Request, authorization: str = Header(default
     elif authorization.partition(" ")[0].lower() == "vkma":
         from services.vk_mini import launch_from_header, require_identity
         launch = launch_from_header(authorization)
-        enforce_user_rate_limit("vkmini:" + launch["subject"], request.method, request.url.path)
+        if admitted_actor_id is None:
+            enforce_user_rate_limit("vkmini:" + launch["subject"], request.method, request.url.path)
         async with async_session() as session:
             external = await require_identity(session, launch)
             external_user_id = external.user_id
@@ -161,26 +170,30 @@ async def get_current_user(request: Request, authorization: str = Header(default
         try:
             data = validate_init_data(raw, BOT_TOKEN)
             user_field = _parse_user_field(data.get("user", ""))
+            telegram_id = _telegram_id(user_field)
         except InitDataError as exc:
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, str(exc)) from exc
 
-        telegram_id = _telegram_id(user_field)
         full_name = " ".join(
             part for part in (user_field.get("first_name"), user_field.get("last_name")) if part
         )
 
-    if external_user_id is None:
+    if external_user_id is None and admitted_actor_id is None:
         enforce_user_rate_limit(telegram_id if telegram_id is not None else f'user:{browser_user.id}', request.method, request.url.path)
     async with async_session() as session:
         user = (await resolve_user_by_id(session, external_user_id) if external_user_id is not None else
                 await resolve_user(session, telegram_id, full_name) if telegram_id is not None else
                 await resolve_user_by_id(session, browser_user.id))
+        if browser_user is not None:
+            require_expected_actor(request, user.id if user and user.is_active else None)
         if user is None or not user.is_active:
             raise HTTPException(
                 status.HTTP_403_FORBIDDEN,
                 "Доступ не открыт. Напишите боту /start — там либо ссылка на подачу заявки, "
                 "либо создание личного кабинета, если вы уже приняты.",
             )
+        if admitted_actor_id is not None and user.id != admitted_actor_id:
+            raise HTTPException(409, "Аккаунт изменился. Откройте кабинет заново")
         actor = getattr(user, "_impersonated_by", None) or user
         request.state.audit_actor_id = actor.id
         request.state.audit_effective_user_id = user.id
@@ -237,10 +250,10 @@ async def get_telegram_identity(request: Request, authorization: str = Header(de
     try:
         data = validate_init_data(raw, BOT_TOKEN)
         user_field = _parse_user_field(data.get("user", ""))
+        telegram_id = _telegram_id(user_field)
     except InitDataError as exc:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, str(exc)) from exc
 
-    telegram_id = _telegram_id(user_field)
     enforce_user_rate_limit(telegram_id, request.method, request.url.path)
     full_name = " ".join(
         part for part in (user_field.get("first_name"), user_field.get("last_name")) if part

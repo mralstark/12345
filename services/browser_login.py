@@ -15,6 +15,8 @@ from database.db import async_session
 from database.models import BrowserSession, User
 
 COOKIE_NAME = "__Host-bratstvo_session" if IS_PRODUCTION else "bratstvo_session"
+BROWSER_ACTOR_HEADER = "X-Cabinet-Actor"
+BROWSER_CHANGED_HEADER = "X-Cabinet-Session-Changed"
 APPROVAL_TTL = 300
 SESSION_TTL = 12 * 60 * 60
 
@@ -29,6 +31,15 @@ def same_origin(request: Request) -> None:
     origin = request.headers.get("origin", "")
     if origin != f"{expected.scheme}://{expected.netloc}":
         raise HTTPException(403, "Запрос должен быть отправлен из кабинета")
+
+
+def require_expected_actor(request: Request, user_id: int | None) -> None:
+    expected = request.headers.get(BROWSER_ACTOR_HEADER)
+    if expected is not None and (user_id is None or expected != str(user_id)):
+        raise HTTPException(
+            409, "Аккаунт изменился. Кабинет будет открыт заново",
+            headers={BROWSER_CHANGED_HEADER: "1"},
+        )
 
 
 async def create_session(previous_secret: str = "") -> tuple[str, str, str]:
