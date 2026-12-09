@@ -25,6 +25,10 @@ async function scenario(browser, host, width) {
   const items = [first];
   const past = {...first, id:3, date:'2020-01-11', title:'Прошлая встреча'};
   const personalEvents = [past, first];
+  const today = new Date();
+  const deadline = [today.getFullYear(), today.getMonth()+1, today.getDate()].map(value => String(value).padStart(2,'0')).join('-');
+  const personalTask = {id:91, title:'Подготовить вопросы к встрече', kind:'task', to_user_id:5, from_user_id:20,
+    status:'new', effective_status:'new', status_label:'Новая', deadline};
   let seenEvent = 3;
   let handleWrite = null;
   if (host === 'telegram') await page.addInitScript(() => {
@@ -43,7 +47,13 @@ async function scenario(browser, host, width) {
       if (p === '/api/news') return json({items:[],reaction_set:[]});
       if (p === '/api/dashboard') return json({members:{by_status:[],total:2},finance:{balance:0},upcoming_events:[],birthdays:[],counters:{}});
       if (p === '/api/members') return json({items:members});
-      if (p === '/api/cells' || p === '/api/tasks') return json({items:[]});
+      if (p === '/api/cells') return json({items:[]});
+      if (p === '/api/tasks') return json({items:url.searchParams.has('personal') ? [personalTask] : []});
+      if (p === '/api/tasks/91/status') {
+        assert.equal(req.postDataJSON().status, 'in_progress');
+        Object.assign(personalTask,{status:'in_progress', effective_status:'in_progress', status_label:'В работе'});
+        return json(personalTask);
+      }
       if (p === '/api/events/mine') return json({items:personalEvents, seen_cursor:personalEvents.at(-1).id});
       if (p === '/api/me/seen' && req.postDataJSON().section === 'events') {
         seenEvent = req.postDataJSON().cursor;
@@ -127,6 +137,18 @@ async function scenario(browser, host, width) {
     await page.locator('#modal').waitFor({state:'hidden'});
     assert.equal(await page.locator('#myEventList [data-my-event="7"] [data-event-answer]').textContent(), 'нет отметки');
     check('Ответ сохраняется в открытой карточке, его можно исправить, повторить и снять', {rsvpWrites:5});
+    await click('#calRootMine [data-cal-day="'+deadline+'"]');
+    const agendaTitle = await modalTitle();
+    await click('[data-agenda-task="91"]');
+    await click('#modal [data-status="in_progress"]');
+    await expectText('#modal [data-task-status-feedback]', 'Задача в работе');
+    assert.equal(await modalTitle(), personalTask.title);
+    await back();
+    assert.equal(await modalTitle(), agendaTitle);
+    await expectText('[data-agenda-task="91"] [data-agenda-task-status]', 'В работе');
+    assert(await page.locator('[data-agenda-task="91"]').evaluate(node => document.activeElement === node));
+    await click('#agendaClose');
+    check('Смена статуса обычной задачи сохраняет выбранный день',{taskStatus:personalTask.status});
     await click('#cabinetSwitch');
     await click('[data-cabinet="region:1"]');
     await page.locator('#view[data-screen="dashboard"]').waitFor();

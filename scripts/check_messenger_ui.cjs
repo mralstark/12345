@@ -378,6 +378,8 @@ async function main() {
         .getByRole('dialog')
         .getByRole('button', {name: 'Отправить на проверку', exact: true})
         .click();
+      await p.page.getByRole('dialog').getByText('Задача отправлена на проверку',{exact:true}).waitFor();
+      await p.page.locator('#taskClose').click();
       await p.page.getByRole('dialog').waitFor({state: 'hidden'});
       // Re-enter through the manager's summary, just as a reviewer would.
       // The untouched fixture task is still active, but was never submitted.
@@ -405,6 +407,8 @@ async function main() {
       await corrected.getByText(reason, {exact: true}).waitFor();
       await p.page.screenshot({path: path.join(out, 'task-return-reason.png')});
       await corrected.getByRole('button', {name: 'Отправить на проверку', exact: true}).click();
+      await corrected.getByText('Задача отправлена на проверку',{exact:true}).waitFor();
+      await corrected.locator('#taskClose').click();
       await corrected.waitFor({state: 'hidden'});
       const accept = await card(l);
       await accept.getByRole('button', {name: 'Одобрить выполнение', exact: true}).click();
@@ -450,6 +454,28 @@ async function main() {
       await l.page.getByRole('dialog').getByRole('button', {name: 'Исключить', exact: true}).click();
       await p.room.waitFor({state: 'hidden', timeout: 22000});
       assert.equal(await p.page.getByText('Участие подтверждаю.', {exact: true}).count(), 0);
+    });
+    await check('Фильтр по названию предлагает открыть соседний список чатов', async () => {
+      await p.page.goto('about:blank');
+      const directory = p.origin + '/api/messenger/conversations';
+      const preferences = directory + '/' + taskRoomId + '/preferences';
+      const archived = await p.ctx.request.patch(preferences, {data:{archived:true}});
+      assert(archived.ok());
+      const {title} = await archived.json();
+      assert(title);
+      await p.page.goto(p.origin);
+      const loaded = p.page.waitForResponse(response => response.url() === directory + '?archived=true' && response.ok());
+      await p.page.locator('[data-tab=messenger]').click();
+      await loaded;
+      const query = p.page.getByRole('searchbox', {name:'Фильтр по названию чата'});
+      await query.fill(title);
+      await p.page.getByRole('button',{name:'Показать в архиве',exact:true}).click();
+      await p.page.locator('.chat-row[data-room="' + taskRoomId + '"]').waitFor();
+      assert.equal(await query.inputValue(), title);
+      assert.equal(await p.page.getByRole('button',{name:'Архив',exact:true}).getAttribute('aria-pressed'),'true');
+      await query.fill('несуществующее слово ' + stamp);
+      await p.page.getByText('Совпадений по названию нет',{exact:true}).waitFor();
+      assert((await p.ctx.request.patch(preferences, {data:{archived:false}})).ok());
     });
     await check('M09/M10 · Офлайн-черновик, перезагрузка, смена учебной личности', async () => {
       // A newer message can bring a hidden DM back to the inbox. Hide its current sequence.

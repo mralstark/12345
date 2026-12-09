@@ -8,10 +8,11 @@ const root = path.resolve(__dirname, '..', 'webapp');
 const output = path.resolve(process.argv[2] || path.join(__dirname, '..', 'test-artifacts', 'private-ball'));
 const origin = 'http://127.0.0.1:8349';
 const course = {
-  dances: [{ id: 'demo', title: 'Учебный танец', duration: 40, chapters: [
+  dances: [{ id: 'demo', title: 'Учебный танец', duration: 40, video:'synthetic.mp4', chapters: [
     {id:'turn',title:'Поворот в паре',start:0,end:20,tip:'Следите за счётом.',practice:'Повторите в медленном темпе.'},
     {id:'finish',title:'Завершение поворота',start:20,end:40,tip:'Завершите движение вместе.',practice:'Остановитесь на последний счёт.'},
-  ], questions: [] }],
+  ], questions: [{id:'check',chapter_id:'turn',prompt:'Когда начать поворот?',options:[{label:'На первый счёт'}],answer:0}] },
+  {id:'polka',title:'Учебная полька',duration:20,chapters:[],questions:[]}],
   progress: { revision: 0, resume: null, completed: [], practiced: [], review: [] },
 };
 fs.mkdirSync(output, { recursive: true });
@@ -28,7 +29,7 @@ async function scenario(browser, role, invited, width, browserEntry = false) {
   let mutations = 0;
   let markWrites = 0;
   let markGate;
-  let progress = {...course.progress};
+  let progress = {...course.progress, review:[{dance_id:'demo',item_id:'turn'}]};
   const context = await browser.newContext({ viewport: { width, height: 940 }, reducedMotion: 'reduce' });
   await context.addInitScript(() => {
     window.__externalLinks = [];
@@ -110,11 +111,24 @@ async function scenario(browser, role, invited, width, browserEntry = false) {
     const tab = page.locator('[data-academy-section="ball"]');
     if (invited) {
       await tab.click();
-      await page.getByRole('button', { name: /Учебный танец/ }).waitFor();
+      const dance = page.locator('[data-course-action="dance"][data-value="demo"]');
+      await dance.waitFor();
       assert.equal(await page.locator('.ball-course a[target="_blank"]').count(), 0);
       await page.screenshot({ path: path.join(output, `invited-${role}-${width}.png`), fullPage: true });
       if (role === 'participant' && width === 390 && !browserEntry) {
-        await page.getByRole('button',{name:/Учебный танец/}).click();
+        const pairEntry = page.locator('[data-course-action="mini"]');
+        assert(await pairEntry.evaluate(node => Boolean(node.compareDocumentPosition(
+          document.querySelector('[data-course-action="saved"]')) & Node.DOCUMENT_POSITION_FOLLOWING)));
+        await pairEntry.click();
+        await page.getByRole('heading',{name:'Парная репетиция'}).waitFor();
+        assert.equal(await page.locator('[data-mini-first] option').count(),2);
+        await page.getByRole('button',{name:'Все танцы',exact:true}).click();
+        const saved = page.locator('[data-course-action="saved"][data-value="demo/turn"]');
+        await saved.click();
+        await page.getByRole('heading',{name:'Поворот в паре',exact:true}).waitFor();
+        await page.getByRole('button',{name:'Все танцы',exact:true}).click();
+        assert(await saved.evaluate(node => document.activeElement === node));
+        await dance.click();
         await page.getByRole('button',{name:/Поворот в паре/}).click();
         const practice = page.locator('.course-practice');
         const next = practice.getByRole('button',{name:'Следующий фрагмент'});
@@ -143,6 +157,19 @@ async function scenario(browser, role, invited, width, browserEntry = false) {
         await mark.click();
         await practice.getByRole('button',{name:'Отметить репетицию'}).waitFor();
         assert.equal(markWrites,3);
+        await page.locator('.course-media').evaluate(node => {
+          const video = document.createElement('video');
+          Object.defineProperties(video, {currentTime:{value:12},duration:{value:40}});
+          node.append(video);
+        });
+        await page.getByRole('button',{name:'Проверить себя',exact:true}).click();
+        await page.getByRole('heading',{name:'Когда начать поворот?'}).waitFor();
+        await page.getByRole('button',{name:'К фрагменту',exact:true}).click();
+        await page.getByRole('button',{name:'Продолжить просмотр',exact:true}).waitFor();
+        assert.equal(await page.locator('.course-media').getAttribute('data-resume-at'),'12');
+        await page.getByRole('button',{name:'Проверить себя',exact:true}).click();
+        await page.getByRole('button',{name:'К фрагменту',exact:true}).click();
+        assert.equal(await page.locator('.course-media').getAttribute('data-resume-at'),'12');
         await next.click();
         await page.getByRole('heading',{name:'Завершение поворота'}).waitFor();
       }

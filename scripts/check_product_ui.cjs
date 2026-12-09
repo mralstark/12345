@@ -32,6 +32,12 @@ async function scenario(browser, role, membership, width, variant = 'content', o
   let olderTaskPageGate = null;
   const taskSearchCursors = [];
   let statusResponseDelay = 0;
+  let taskStatusGate = null;
+  let failTaskStatus = false;
+  const taskReceipt = () => ({id:1, title:'Подготовить конспект для общей встречи', text:'Прочитать материал и записать три вопроса для обсуждения.',
+    from_name:'Тестовый руководитель', to_name:'Тестовый участник', from_user_id:2, to_user_id:1,
+    status:taskStatus, effective_status:taskStatus, status_label:{new:'Новая',in_progress:'В работе',review:'На проверке'}[taskStatus],
+    deadline:'2026-12-10', is_read:!taskUnread, review_note:null});
   const createdTasks = [];
   const taskSubmissionKeys = [];
   let releaseTaskRequest;
@@ -57,6 +63,7 @@ async function scenario(browser, role, membership, width, variant = 'content', o
       BackButton: { isVisible: false, onClick(fn) {this.callback = fn;}, offClick() {}, show() { this.isVisible = true; }, hide() { this.isVisible = false; } },
     } };
   }, options.searchBack || '');
+  if (options.theme) await context.addInitScript(theme => localStorage.setItem('bratstvo_theme', theme), options.theme);
   await context.route('**/*', async route => {
     const url = new URL(route.request().url());
     if (url.origin !== origin) { externalRequests.push(url.hostname); return route.abort(); }
@@ -113,7 +120,8 @@ async function scenario(browser, role, membership, width, variant = 'content', o
     else if (url.pathname === '/api/tasks') {
       if (taskResponseDelay) await new Promise(resolve => setTimeout(resolve, taskResponseDelay));
       taskBoxRequests.push(url.searchParams.get('box'));
-      body = { can_assign: manager && !url.searchParams.has('personal'), has_inbox: true, items: empty ? [] : [{ id: 1, kind: 'task', title: 'Подготовить конспект для общей встречи', text: 'Прочитать материал и записать три вопроса для обсуждения.', from_name: 'Тестовый руководитель', to_name: 'Тестовый участник', from_user_id: 2, to_user_id: 1, status: taskStatus, effective_status: taskStatus, status_label: taskStatus === 'new' ? 'Новая' : 'В работе', deadline: '2026-12-10', is_unread: taskUnread }] };
+      body = { can_assign: manager && !url.searchParams.has('personal'), has_inbox: true,
+        items: empty ? [] : [{...taskReceipt(), kind:'task', is_unread:taskUnread}] };
       if (body.items[0]) body.items[0].is_new_arrival = taskArrived;
       if (!empty && options.longContent) {
         for (let i = 0; i < 16; i++) body.items.push({ ...body.items[0], id: 20 + i, title: 'Учебная задача ' + (i + 1), is_unread: false, is_new_arrival: false });
@@ -143,8 +151,17 @@ async function scenario(browser, role, membership, width, variant = 'content', o
         }
       }
     } else if (url.pathname === '/api/tasks/1/status') {
+      if (taskStatusGate) await taskStatusGate;
       if (statusResponseDelay) await new Promise(resolve => setTimeout(resolve, statusResponseDelay));
-      statusChanges++; taskStatus = route.request().postDataJSON().status; body = { ok: true };
+      statusChanges++;
+      if (failTaskStatus) {
+        failTaskStatus = false;
+        status = 503;
+        body = {detail:'Не удалось сохранить статус. Повторите попытку.'};
+      } else {
+        taskStatus = route.request().postDataJSON().status;
+        body = taskReceipt();
+      }
     }
     else if (url.pathname === '/api/tasks/visit') { taskArrived = false; body = {ok:true}; }
     else if (url.pathname === '/api/tasks/seen') { taskUnread = false; body = { ok: true }; }
@@ -353,6 +370,64 @@ async function scenario(browser, role, membership, width, variant = 'content', o
   }
 
   async function runMicroInteractions() {
+    if (options.taskDetail) {
+      await goTab('tasks');
+      const input = page.locator('#taskSearch');
+      await input.fill('конспект');
+      const row = page.locator('[data-task="1"]');
+      await row.click();
+      const listReads = taskBoxRequests.length;
+      const dialog = page.getByRole('dialog');
+      const badge = dialog.locator('[data-task-card-status]');
+      const take = dialog.getByRole('button',{name:'Взять в работу'});
+      const submit = dialog.getByRole('button',{name:'Отправить на проверку'});
+      const back = () => page.evaluate(() => window.Telegram.WebApp.BackButton.callback());
+      let releaseStatus;
+      taskStatusGate = new Promise(resolve => { releaseStatus = resolve; });
+      await take.click();
+      await dialog.getByText('Сохраняем статус…',{exact:true}).waitFor();
+      assert(await submit.isDisabled());
+      await back();
+      await dialog.waitFor({state:'hidden'});
+      if (options.taskDetailLate) {
+        await input.fill('вопроса');
+        await page.locator('[data-task="20"]').click();
+        releaseStatus();
+        await row.locator('.badge').filter({hasText:'В работе'}).waitFor();
+        assert.equal(await dialog.locator('#modalTitle').textContent(), 'Учебная задача 1');
+        assert.equal(await dialog.locator('[data-task-card-status]').textContent(), 'Новая');
+        assert.equal(await dialog.locator('[data-task-status-feedback]').textContent(), '');
+        await back();
+        await dialog.waitFor({state:'hidden'});
+        assert.equal(statusChanges, 1);
+        return {mode:options.mode, unaffectedDialog:true, listRefreshed:true};
+      }
+      await row.click();
+      assert(await take.isDisabled());
+      assert(await submit.isDisabled());
+      releaseStatus();
+      await dialog.getByText('Задача в работе',{exact:true}).waitFor();
+      assert.equal(await badge.textContent(), 'В работе');
+      assert.equal(await row.locator('.badge').textContent(), 'В работе');
+      assert.equal(await take.count(), 0);
+      assert.equal(statusChanges, 1);
+      failTaskStatus = true;
+      await submit.click();
+      await dialog.getByRole('alert').getByText('Не удалось сохранить статус. Повторите попытку.').waitFor();
+      assert.equal(await badge.textContent(), 'В работе');
+      await dialog.getByRole('button',{name:'Повторить отправку'}).click();
+      await dialog.getByText('Задача отправлена на проверку',{exact:true}).waitFor();
+      assert.equal(await badge.textContent(), 'На проверке');
+      assert.equal(await row.locator('.badge').textContent(), 'На проверке');
+      assert.equal(await dialog.getByRole('alert').count(), 0);
+      await back();
+      await dialog.waitFor({state:'hidden'});
+      assert.equal(await input.inputValue(), 'конспект');
+      assert(await row.evaluate(node => document.activeElement === node));
+      assert.equal(taskBoxRequests.length, listReads, 'Status actions must not reload the filtered task list');
+      assert.equal(statusChanges, 3);
+      return {mode:options.mode, statusChanges, reopenedWhilePending:true, retry:true, restoredFocus:true};
+    }
     if (options.taskSearch) {
       await goTab('tasks');
       await page.locator('[data-task="90"]').waitFor();
@@ -446,11 +521,21 @@ async function scenario(browser, role, membership, width, variant = 'content', o
       return {mode:'touch',selection};
     }
     const motion = microProgress = { mode: options.mode };
+    const newsAnchor = () => page.locator('#feedRecent').evaluate(feed => {
+      const top = Math.max(0, document.querySelector('.topbar')?.getBoundingClientRect().bottom || 0);
+      const card = Array.from(feed.querySelectorAll('[data-post]')).find(node => {
+        const bounds = node.getBoundingClientRect();
+        return bounds.bottom > top && bounds.top < window.innerHeight;
+      });
+      return card && {id:card.dataset.post, top:card.getBoundingClientRect().top};
+    });
     await page.evaluate(() => document.fonts.ready);
     await settleMotion();
     await page.evaluate(() => scrollTo(0, 650));
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
     motion.newsScroll = await page.evaluate(() => scrollY);
+    motion.newsAnchor = await newsAnchor();
+    assert(motion.newsAnchor, 'The fixture needs a visible publication before leaving the feed');
     motion.newsFirstImage = await page.locator('.album img').first().evaluate(node => ({complete:node.complete,naturalWidth:node.naturalWidth,naturalHeight:node.naturalHeight,height:node.getBoundingClientRect().height}));
     assert(motion.newsScroll > 400, 'Long fixture must make news scrollable');
     motion.chrome = await page.locator('#tabs').evaluate(node => { const style = getComputedStyle(node); return { backdrop: style.backdropFilter || style.webkitBackdropFilter, background: style.backgroundColor, image: style.backgroundImage }; });
@@ -473,8 +558,11 @@ async function scenario(browser, role, membership, width, variant = 'content', o
     await page.locator('#feedRecent').waitFor();
     await settleMotion();
     motion.restoredNewsScroll = await page.evaluate(() => scrollY);
+    motion.restoredNewsAnchor = await newsAnchor();
     motion.restoredFirstImage = await page.locator('.album img').first().evaluate(node => ({complete:node.complete,naturalWidth:node.naturalWidth,naturalHeight:node.naturalHeight,height:node.getBoundingClientRect().height}));
-    assert(Math.abs(motion.restoredNewsScroll - motion.newsScroll) <= 3, 'News scroll position must survive a tab round trip: ' + JSON.stringify({expected:motion.newsScroll,actual:motion.restoredNewsScroll}));
+    // Visiting Tasks clears its queue card above the feed. Keep the same publication in place as the page gets shorter.
+    assert(motion.restoredNewsAnchor?.id === motion.newsAnchor.id && Math.abs(motion.restoredNewsAnchor.top - motion.newsAnchor.top) <= 3,
+      'The same news publication must stay at the same viewport offset: ' + JSON.stringify({expected:motion.newsAnchor,actual:motion.restoredNewsAnchor}));
     await goTab('tasks');
     await page.locator('[data-task="1"]').waitFor();
     await settleMotion();
@@ -548,16 +636,22 @@ async function scenario(browser, role, membership, width, variant = 'content', o
     motion.focus = await page.locator('#pEdit').evaluate(node => { const s = getComputedStyle(node); return { visible: node.matches(':focus-visible'), outline: s.outlineStyle, width: s.outlineWidth }; });
     assert(motion.focus.visible && motion.focus.outline !== 'none' && parseFloat(motion.focus.width) >= 2, 'Keyboard focus must be visible');
     await page.screenshot({ path: path.join(screenshotDir, name + '-focus.png') });
-    const baseline = await page.locator('#pEdit').evaluate(node => { const s = getComputedStyle(node); return { background: s.backgroundImage + s.backgroundColor, transform: s.transform, shadow: s.boxShadow }; });
+    motion.theme = await page.locator('html').getAttribute('data-theme');
+    if (options.theme) assert.equal(motion.theme, options.theme);
     const box = await page.locator('#pEdit').boundingBox();
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await settleMotion();
+    const baseline = await page.locator('#pEdit').evaluate(node => { const s = getComputedStyle(node); return { background: s.backgroundImage + s.backgroundColor, transform: s.transform, shadow: s.boxShadow }; });
     await page.mouse.down();
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     motion.pressed = await page.locator('#pEdit').evaluate(node => { const s = getComputedStyle(node); return { active: node.matches(':active'), background: s.backgroundImage + s.backgroundColor, transform: s.transform, shadow: s.boxShadow, animations: node.getAnimations().filter(animation => animation.playState === 'running').length }; });
     assert(motion.pressed.active, 'Pointer must produce an active state');
     assert(motion.pressed.background !== baseline.background || motion.pressed.transform !== baseline.transform || motion.pressed.shadow !== baseline.shadow || motion.pressed.animations > 0, 'Pressed state must give visual feedback: ' + JSON.stringify({baseline, pressed:motion.pressed}));
     await page.screenshot({ path: path.join(screenshotDir, name + '-pressed.png') });
-    if (options.reducedMotion === 'reduce') assert.equal(motion.pressed.transform, 'none', 'Reduced motion must not scale a pressed control');
+    if (options.reducedMotion === 'reduce') {
+      assert.equal(motion.pressed.transform, 'none', 'Reduced motion must not scale a pressed control');
+      assert.equal(motion.pressed.animations, 0, 'Reduced motion must not animate a pressed control');
+    }
     // Disable while held so releasing the pointer cannot navigate away.
     await page.locator('#pEdit').evaluate(node => { node.disabled = true; });
     await page.mouse.up();
@@ -750,6 +844,10 @@ async function scenario(browser, role, membership, width, variant = 'content', o
       await page.locator('[data-task="1"] .badge').filter({ hasText: 'В работе' }).waitFor();
       assert.equal(statusChanges, 1);
       assert.equal(taskUnread, false);
+      if (await page.getByText('Задача в работе',{exact:true}).isVisible()) {
+        await page.locator('#taskClose').click();
+        await page.locator('#modal').waitFor({state:'hidden'});
+      }
     }
 
     await goTab('character');
@@ -835,11 +933,14 @@ async function scenario(browser, role, membership, width, variant = 'content', o
   try {
     if (microChecks) {
       for (const options of [
+        { mode:'task-detail', width:390, searchBack:'telegram', taskDetail:true },
+        { mode:'task-detail-late', width:390, searchBack:'telegram', taskDetail:true, taskDetailLate:true },
         { mode:'task-search-older', width:390, searchBack:'telegram', taskSearch:true },
         { mode:'search-back-telegram', width:320, searchBack:'telegram' },
         { mode:'search-back-browser', width:390, searchBack:'browser' },
         { mode: 'motion', reducedMotion: 'no-preference' },
-        { mode: 'reduced-motion', reducedMotion: 'reduce' },
+        { mode: 'reduced-motion', reducedMotion: 'reduce', theme: 'dark' },
+        { mode: 'reduced-motion-light', reducedMotion: 'reduce', theme: 'light' },
         { mode: 'reduced-transparency', reducedMotion: 'reduce', reducedTransparency: true },
         { mode: 'management-search', role: 'superuser', reducedMotion: 'no-preference', moreSearch: true },
         { mode: 'pending-dialog', reducedMotion: 'no-preference', pendingDialog: true },

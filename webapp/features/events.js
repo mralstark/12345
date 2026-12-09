@@ -186,11 +186,20 @@ function renderCalendarGrid(container, events, monthDate, handlers) {
 // options: { canCreate, showRsvp, onOpen(eventId), onCreate(iso) }
 function dayAgendaModal(iso, dayEvents, options) {
   const returnToDay = () => dayAgendaModal(iso, dayEvents, options);
+  const returnToRow = selector => {
+    const scrollTop = document.getElementById('modal').scrollTop;
+    return () => {
+      returnToDay();
+      const agenda = document.getElementById('modal');
+      agenda.scrollTop = scrollTop;
+      agenda.querySelector(selector)?.focus({preventScroll:true});
+    };
+  };
   const rows = dayEvents.length ? dayEvents.map((item) =>
     item.kind === 'task'
       ? '<button type="button" class="row row--clickable" data-agenda-task="' + esc(item.id) + '"><span class="row__main">' +
         '<div class="row__title">' + esc(item.title) + '</div>' +
-        '<span class="row__sub">Срок задачи · ' + esc(item.status_label) + '</span></span></button>'
+        '<span class="row__sub" data-agenda-task-status>Срок задачи · ' + esc(item.status_label) + '</span></span></button>'
       : '<button type="button" class="row row--clickable agenda-event" data-agenda-event="' + item.id + '">' +
         '<span class="row__main"><span class="row__title">' + esc(item.title) + (item.is_recurring ? ' 🔁' : '') + '</span>' +
         '<span class="row__sub">' + esc(item.status_label) + (options.showRsvp
@@ -205,18 +214,19 @@ function dayAgendaModal(iso, dayEvents, options) {
       document.getElementById('agendaClose').onclick = closeModal;
       on('[data-agenda-task]', 'click', event => {
         const item = dayEvents.find(e => e.kind === 'task' && String(e.id) === event.currentTarget.dataset.agendaTask);
-        if (item) taskCard(item.task, returnToDay);
+        if (!item) return;
+        const selector = '[data-agenda-task="' + CSS.escape(String(item.id)) + '"]';
+        taskCard(item.task, returnToRow(selector), updated => {
+          item.status_label = updated.status_label;
+          const label = document.querySelector('#participantAgenda ' + selector + ' [data-agenda-task-status]');
+          if (label) label.textContent = 'Срок задачи · ' + item.status_label;
+        });
       });
       on('[data-agenda-event]', 'click', (event) => {
         const id = Number(event.currentTarget.dataset.agendaEvent);
-        const scrollTop = document.getElementById('modal').scrollTop;
+        const back = returnToRow('[data-agenda-event="' + id + '"]');
         closeModal();
-        options.onOpen(id, () => {
-          returnToDay();
-          const agenda = document.getElementById('modal');
-          agenda.scrollTop = scrollTop;
-          agenda.querySelector('[data-agenda-event="' + id + '"]')?.focus({preventScroll:true});
-        });
+        options.onOpen(id, back);
       });
       if (options.canCreate) {
         document.getElementById('agendaAdd').onclick = () => options.onCreate(iso, returnToDay);

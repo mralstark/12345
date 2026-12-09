@@ -31,6 +31,8 @@ function heading(kicker, title, summary) {
 export function openCourse(root, course, isCurrent, leaveCourse) {
   let progress = course.progress;
   let screen = 'catalog', dance = null, chapter = null, question = null, chosen = null;
+  let chapterPosition = null;
+  let chapterReturn = null;
   let previousQuiz = null, pending = Promise.resolve(), clearMedia = () => {}, disposed = false;
   let generation = 0, checking = null;
   let refreshedAt = Date.now(), rehearsalIndex = 0;
@@ -61,16 +63,17 @@ export function openCourse(root, course, isCurrent, leaveCourse) {
     root.replaceChildren();
     leaveCourse();
   }
+  function acceptProgress(next) {
+    if (next.revision <= progress.revision) return;
+    progress = next;
+    if (live()) showProgress();
+  }
   function renew(force) {
     if (!live() || (!force && Date.now() - refreshedAt < 8 * 60 * 1000)) return null;
     if (checking) return checking;
     checking = api('/ball/course').then(fresh => {
       refreshedAt = Date.now();
-      if (live() && fresh.progress.revision > progress.revision) {
-        progress = fresh.progress;
-        if (screen === 'catalog') render(false);
-        else updateMarks();
-      }
+      if (live()) acceptProgress(fresh.progress);
     }).finally(() => { checking = null; });
     return checking;
   }
@@ -90,13 +93,12 @@ export function openCourse(root, course, isCurrent, leaveCourse) {
     }});
     const task = pending.then(async () => {
       if (!live()) return;
-      try { progress = await change(); }
+      try { acceptProgress(await change()); }
       catch (error) {
         if (error.status !== 409 || !live()) throw error;
-        progress = (await api('/ball/course')).progress;
-        if (live()) progress = await change();
+        acceptProgress((await api('/ball/course')).progress);
+        if (live()) acceptProgress(await change());
       }
-      if (live()) updateMarks();
     });
     pending = task.catch(() => {});
     return task;
@@ -120,24 +122,61 @@ export function openCourse(root, course, isCurrent, leaveCourse) {
     const attempt = () => save('resume',danceId,chapterId).catch(error => reportSaveError(error,attempt,seq));
     attempt();
   }
-  function openDance(id, resume = false) {
+  function rememberCatalogEntry(opener) {
+    const scrollTop = window.scrollY;
+    const action = opener?.dataset.courseAction;
+    const value = opener?.dataset.value;
+    const selector = action && '[data-course-action="' + action + '"]';
+    const index = selector ? [...root.querySelectorAll(selector)].indexOf(opener) : -1;
+    return () => {
+      screen = 'catalog';
+      render(false);
+      window.scrollTo({top:scrollTop, left:0, behavior:'instant'});
+      if (selector) {
+        const entries = [...root.querySelectorAll(selector)];
+        const entry = entries.find(button => button.dataset.value === value) || entries[Math.min(index, entries.length - 1)];
+        (entry || root.querySelector('h2')).focus({preventScroll:true});
+      }
+    };
+  }
+  function showProgress() {
+    if (screen !== 'catalog') { updateMarks(); return; }
+    const active = document.activeElement;
+    const opener = root.contains(active) && active.matches('[data-course-action]') ? active : null;
+    rememberCatalogEntry(opener)();
+  }
+  function openDance(id, resume = false, opener) {
     dance = danceById(id);
     if (!dance) return;
+    chapterReturn = null;
     const saved = persistedChapter(dance);
-    if (resume && saved) { openChapter(saved.id); return; }
+    if (resume && saved) {
+      chapterReturn = rememberCatalogEntry(opener);
+      openChapter(saved.id);
+      return;
+    }
     chapter = null; screen = 'dance'; render();
     if (!saved) remember(dance.id,null);
   }
-  function openChapter(id) {
+  function openChapter(id, position = null) {
     chapter = dance.chapters.find(item => item.id === id);
     if (!chapter) return;
+    chapterPosition = position;
     screen = 'chapter'; render();
     remember(dance.id,chapter.id);
+  }
+  function chapterVideoPosition() {
+    const video = root.querySelector('.course-media video');
+    if (!video) return chapterPosition;
+    if (video.ended) return null;
+    const start = chapter.clip ? 0 : chapter.start;
+    const end = chapter.clip ? video.duration : Math.min(chapter.end, video.duration);
+    return video.currentTime > start && video.currentTime < end ? video.currentTime : null;
   }
   function openQuestion(id, fromChapter = false) {
     question = dance.questions.find(item => item.id === id);
     if (!question) return;
-    if (screen !== 'quiz') previousQuiz = fromChapter ? chapter.id : null;
+    if (screen !== 'quiz') previousQuiz = fromChapter ? {id:chapter.id, position:chapterVideoPosition()} : null;
     chosen = null; screen = 'quiz'; render();
   }
   function returnUp() {
@@ -147,7 +186,19 @@ export function openCourse(root, course, isCurrent, leaveCourse) {
       render(); return;
     }
     if (screen === 'mini-done') { screen = 'mini-stage'; render(); return; }
-    if (screen === 'quiz' && previousQuiz) { openChapter(previousQuiz); previousQuiz = null; return; }
+    if (screen === 'quiz' && previousQuiz) {
+      const {id, position} = previousQuiz;
+      previousQuiz = null;
+      openChapter(id, position);
+      return;
+    }
+    if (screen === 'chapter' && chapterReturn) {
+      const restore = chapterReturn;
+      chapterReturn = null;
+      restore();
+      return;
+    }
+    chapterReturn = null;
     if (['chapter','quiz','finish'].includes(screen)) { screen = 'dance'; render(); }
     else { screen = 'catalog'; render(); }
   }
@@ -157,6 +208,8 @@ export function openCourse(root, course, isCurrent, leaveCourse) {
     const resumeStep = resumeDance && persistedChapter(resumeDance);
     const resumeRow = resumeDance ? '<div class="course-resume"><span>Продолжить репетицию</span>' +
       row('resume',resumeDance.id,resumeDance.title,resumeStep?.title || 'Полный показ и разбор') + '</div>' : '';
+    const pairEntry = pair.length === 2 ? '<div class="course-list course-pair-entry">' +
+      row('mini','','Парная репетиция','Пройти два танца подряд') + '</div>' : '';
     const entries = course.dances.map(item => {
       const count = item.chapters.filter(step => matches('practiced',item.id,step.id)).length;
       return row('dance',item.id,item.title,time(item.duration) + ' · ' + (count ? 'Отрепетировано ' + count + ' из ' + item.chapters.length : 'Полный показ и разбор'),item.poster);
@@ -165,10 +218,8 @@ export function openCourse(root, course, isCurrent, leaveCourse) {
       const item = danceById(entry.dance_id), step = item?.chapters.find(c => c.id === entry.item_id);
       return step ? row('saved',item.id + '/' + step.id,step.title,item.title) : '';
     }).join('');
-    return heading('','Танцы к балу','') + resumeRow + '<div class="course-list">' + entries + '</div>' +
-      (saved ? '<h3>Хочу повторить</h3><div class="course-list">' + saved + '</div>' : '') +
-      (pair.length === 2 ? '<h3>После разбора</h3><div class="course-list">' +
-        row('mini','','Парная репетиция','Пройти два танца подряд') + '</div>' : '');
+    return heading('','Танцы к балу','') + resumeRow + pairEntry + '<div class="course-list">' + entries + '</div>' +
+      (saved ? '<h3>Хочу повторить</h3><div class="course-list">' + saved + '</div>' : '');
   }
   function rehearsal() {
     if (screen === 'mini') {
@@ -213,10 +264,12 @@ export function openCourse(root, course, isCurrent, leaveCourse) {
     const i = dance.chapters.indexOf(chapter);
     const related = dance.questions.find(item => item.chapter_id === chapter.id);
     const next = i + 1 < dance.chapters.length ? button('chapter','Следующий фрагмент',dance.chapters[i+1].id,'btn') :
-      dance.questions.length ? button('start-quiz','К самопроверке','','btn') : button('back','К танцу','','btn');
-    return back(dance.title) + heading('Фрагмент ' + (i + 1) + ' из ' + dance.chapters.length,chapter.title,'') +
+      dance.questions.length ? button('start-quiz','К самопроверке','','btn') : button('dance','К танцу',dance.id,'btn');
+    return back(chapterReturn ? 'Все танцы' : dance.title) +
+      heading('Фрагмент ' + (i + 1) + ' из ' + dance.chapters.length,chapter.title,'') +
       player({asset:chapter.clip || dance.video,poster:chapter.still || dance.poster,alt:chapter.still_alt,
-        label:'Смотреть фрагмент',start:chapter.clip ? 0 : chapter.start,end:chapter.clip ? 0 : chapter.end,fragment:true}) +
+        label:chapterPosition === null ? 'Смотреть фрагмент' : 'Продолжить просмотр',
+        start:chapter.clip ? 0 : chapter.start,end:chapter.clip ? 0 : chapter.end,resumeAt:chapterPosition,fragment:true}) +
       '<div class="course-practice" role="group" aria-label="Действия с фрагментом">' +
       '<div class="course-marks">' + button('practiced','Отметить репетицию') + button('review','Хочу повторить') + '</div>' +
       '<div class="course-mark-status" role="status"></div><div class="course-next">' + next + '</div></div>' +
@@ -341,9 +394,10 @@ export function openCourse(root, course, isCurrent, leaveCourse) {
       case 'mini-start': if (pair[0] !== pair[1]) { screen = 'mini-stage'; rehearsalIndex = 0; render(); } break;
       case 'mini-next': rehearsalIndex = 1; render(); break;
       case 'mini-end': screen = 'mini-done'; render(); break;
-      case 'dance': case 'resume': openDance(id,action === 'resume'); break;
+      case 'dance': case 'resume': openDance(id,action === 'resume',control); break;
       case 'saved': {
         const [danceId,chapterId] = id.split('/');
+        chapterReturn = rememberCatalogEntry(control);
         dance = danceById(danceId); openChapter(chapterId); break;
       }
       case 'chapter': openChapter(id); break;

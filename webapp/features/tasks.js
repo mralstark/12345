@@ -266,7 +266,7 @@ async function renderTasks(gen) {
       const task = data.items.find(item => String(item.id) === row.dataset.task);
       if (!task) return;
       row.focus({preventScroll:true});
-      taskCard(task);
+      taskCard(task, closeModal, updateListedTask);
       if (!task.is_unread || state.me.impersonated_by) return;
       try {
         await api('/tasks/seen', {method:'POST', body:{box, items:[{id:String(task.id), submitted_at:task.submitted_at || null}]}});
@@ -279,6 +279,13 @@ async function renderTasks(gen) {
       search.focus();
     } else if (event.target.closest('#taskShowAll')) selectStatus('all');
   };
+  function updateListedTask(updatedTask) {
+    const listedTask = data.items.find(item => String(item.id) === String(updatedTask.id));
+    if (!listedTask) return;
+    Object.assign(listedTask, updatedTask);
+    const badge = list.querySelector('[data-task="' + listedTask.id + '"] .badge');
+    if (badge) updateTaskStatusBadge(badge, listedTask);
+  }
   function selectStatus(status) {
     preferences.status = status;
     document.querySelectorAll('[data-task-filter]').forEach(button => {
@@ -305,7 +312,7 @@ async function renderTasks(gen) {
     preferences.status = 'all'; preferences.query = '';
     document.getElementById('taskSearch').value = '';
     selectStatus('all');
-    taskCard(linked.item);
+    taskCard(linked.item, closeModal, updateListedTask);
     if (linked.item.is_unread && !state.me.impersonated_by) {
       try {
         await api('/tasks/seen', {method:'POST', body:{box:linked.originalBox || box, items:[{id:String(linked.item.id), submitted_at:linked.item.submitted_at || null}]}});
@@ -317,34 +324,45 @@ async function renderTasks(gen) {
   await acknowledgeList();
 }
 
-function taskCard(task, back = closeModal) {
+const personalTaskStatusWrites = new Map();
+
+function updateTaskStatusBadge(badge, task) {
+  badge.className = 'badge badge--' + task.effective_status;
+  badge.textContent = task.status_label;
+}
+
+function taskCard(task, back = closeModal, onStatusSaved) {
   const isEvent = task.kind === 'event';
   const isAssignee = isEvent || task.to_user_id === state.me.id;
   const isAuthor = !isEvent && task.from_user_id === state.me.id;
-  const open = task.status === 'new' || task.status === 'in_progress';
+  const personal = !isEvent && isAssignee && state.cabinetMode === 'personal';
+  const scope = screenScopeKey();
+  const writeKey = [scope, state.me.impersonated_by, task.id].join(':');
 
-  const actions = [];
-  if (isEvent) {
-    // Те же три состояния, что и у обычной задачи: человек берётся, потом
-    // отчитывается. Ошибочное нажатие исправляет он же — иначе снова
-    // оказывался бы ни при чём.
-    if (task.status === 'planned') actions.push(['in_progress', 'Взять в работу', 'btn']);
-    if (task.status !== 'done') actions.push(['done', 'Выполнена', 'btn']);
-    if (task.status === 'done') actions.push(['planned', 'Вернуть', 'btn btn--ghost']);
-  } else {
-    if (isAssignee && task.status === 'new') actions.push(['in_progress', 'Взять в работу', 'btn']);
-    if (isAssignee && open) actions.push(['review', 'Отправить на проверку', 'btn']);
-    if (isAuthor && task.status === 'review') {
-      actions.push(['done', 'Одобрить выполнение', 'btn']);
-      actions.push(['in_progress', 'Вернуть в работу', 'btn btn--ghost']);
+  function statusActions() {
+    const actions = [];
+    if (isEvent) {
+      // Исполнитель может сам исправить случайную отметку о выполнении.
+      if (task.status === 'planned') actions.push(['in_progress', 'Взять в работу', 'btn']);
+      if (task.status !== 'done') actions.push(['done', 'Выполнена', 'btn']);
+      if (task.status === 'done') actions.push(['planned', 'Вернуть', 'btn btn--ghost']);
+    } else {
+      if (isAssignee && task.status === 'new') actions.push(['in_progress', 'Взять в работу', 'btn']);
+      if (isAssignee && ['new', 'in_progress'].includes(task.status)) {
+        actions.push(['review', 'Отправить на проверку', personal && task.status === 'new' ? 'btn btn--ghost' : 'btn']);
+      }
+      if (isAuthor && task.status === 'review') {
+        actions.push(['done', 'Одобрить выполнение', 'btn']);
+        actions.push(['in_progress', 'Вернуть в работу', 'btn btn--ghost']);
+      }
+      if (isAuthor && task.status !== 'done') actions.push(['delete', 'Снять задачу', 'btn btn--danger']);
     }
-    // Снятая задача исчезает, а не оседает строкой «Отменена» в чужом ящике.
-    if (isAuthor && task.status !== 'done') actions.push(['delete', 'Снять задачу', 'btn btn--danger']);
+    return actions.map(([action, label, cls]) => '<button type="button" class="' + cls + '" data-status="' + action + '">' + label + '</button>').join('');
   }
 
   modal(task.title,
     '<div class="card">' +
-    '<div class="row"><div class="row__main">Статус</div><div class="row__side row__side--tight"><span class="badge badge--' +
+    '<div class="row"><div class="row__main">Статус</div><div class="row__side row__side--tight"><span data-task-card-status class="badge badge--' +
     task.effective_status + '">' + esc(task.status_label) + '</span></div></div>' +
     '<div class="row"><div class="row__main">' + (isEvent ? 'Мероприятие' : 'Постановщик') + '</div>' +
     '<div class="row__side">' + esc(task.from_name || '—') + '</div></div>' +
@@ -353,21 +371,72 @@ function taskCard(task, back = closeModal) {
     (task.deadline ? '<div class="row"><div class="row__main">Срок</div><div class="row__side">' + dateRu(task.deadline) + '</div></div>' : '') +
     '</div>' +
     (task.text ? '<div class="card">' + esc(task.text) + '</div>' : '') +
-    (task.review_note ? '<div class="card"><h3 class="card__title">Что исправить</h3><p>' + esc(task.review_note) + '</p></div>' : '') +
+    (personal || task.review_note ? '<div class="card" data-task-review-note' + (task.review_note ? '' : ' hidden') +
+      '><h3 class="card__title">Что исправить</h3><p>' + esc(task.review_note || '') + '</p></div>' : '') +
     (isAuthor && task.status === 'review' && !isEvent ? '<div class="field" id="returnReason" hidden><label for="taskReturnNote">Что нужно исправить?</label>' +
       '<textarea id="taskReturnNote" maxlength="1000" rows="3" placeholder="Например, приложите итоговый список"></textarea></div>' : '') +
-    '<div class="btn-row">' +
-    actions.map((a) => '<button class="' + a[2] + '" data-status="' + a[0] + '">' + a[1] + '</button>').join('') +
+    (personal ? '<div class="row__sub" data-task-status-feedback role="status" tabindex="-1"></div>' : '') +
+    '<div class="btn-row" data-task-status-actions>' + statusActions() +
     (!isEvent && messengerOwner && (isAssignee || isAuthor) ? '<button type="button" class="btn btn--ghost" id="taskDiscuss">Обсудить задачу</button>' : '') +
     '<button class="btn btn--ghost" id="taskClose">Закрыть</button></div>',
     () => {
-      document.getElementById('taskClose').onclick = back;
-      const discuss = document.getElementById('taskDiscuss');
+      const dialog = document.getElementById('modal');
+      const openedGeneration = viewGen;
+      dialog.querySelector('#taskClose').onclick = back;
+      const discuss = dialog.querySelector('#taskDiscuss');
       if (discuss) discuss.onclick = () => { closeModal(true); enterMessenger({kind:'task', context_id:Number(task.id)}); };
-      on('[data-status]', 'click', async (event) => {
+
+      async function observePersonalStatus(write, moveFocus = false) {
+        const status = dialog.querySelector('[data-task-status-feedback]');
+        const controls = [...dialog.querySelectorAll('[data-status]')];
+        const control = controls.find(button => button.dataset.status === write.action);
+        const ownsDialog = () => openedGeneration === viewGen && isCurrentDialog(dialog);
+        dialog.querySelector('.action-error')?.remove();
+        for (const button of controls) button.disabled = true;
+        status.textContent = 'Сохраняем статус…';
+        try {
+          const updated = await write.request;
+          if (openedGeneration !== viewGen) return;
+          Object.assign(task, updated);
+          onStatusSaved?.(updated);
+          if (!ownsDialog()) return;
+          updateTaskStatusBadge(dialog.querySelector('[data-task-card-status]'), task);
+          const note = dialog.querySelector('[data-task-review-note]');
+          note.hidden = !task.review_note;
+          note.querySelector('p').textContent = task.review_note || '';
+          status.textContent = write.action === 'review' ? 'Задача отправлена на проверку' : 'Задача в работе';
+          controls.forEach(button => button.remove());
+          dialog.querySelector('[data-task-status-actions]').insertAdjacentHTML('afterbegin', statusActions());
+          on('[data-status]', 'click', changeTaskStatus, dialog);
+          if (moveFocus && (document.activeElement === document.body || document.activeElement === dialog)) {
+            (dialog.querySelector('[data-status="review"]') || status).focus({preventScroll:true});
+          }
+        } catch (error) {
+          if (!ownsDialog()) return;
+          status.textContent = '';
+          fail(error, control || dialog.querySelector('#taskClose'));
+          if (control) control.textContent = write.action === 'review' ? 'Повторить отправку' : 'Повторить';
+        } finally {
+          for (const button of controls) button.disabled = false;
+          if (ownsDialog() && moveFocus && control?.isConnected && document.activeElement === document.body) {
+            control.focus({preventScroll:true});
+          }
+        }
+      }
+
+      async function changeTaskStatus(event) {
         const action = event.currentTarget.dataset.status;
-        const originDialog = event.currentTarget.closest('.modal');
+        const originDialog = dialog;
         const actionGeneration = viewGen;
+        if (personal && (action === 'review' || (task.status === 'new' && action === 'in_progress'))) {
+          if (personalTaskStatusWrites.has(writeKey)) return;
+          const request = api('/tasks/' + task.id + '/status', {method:'POST', body:{status:action}})
+            .finally(() => personalTaskStatusWrites.delete(writeKey));
+          const write = {action, request};
+          personalTaskStatusWrites.set(writeKey, write);
+          await observePersonalStatus(write, true);
+          return;
+        }
         const returning = !isEvent && isAuthor && task.status === 'review' && action === 'in_progress';
         const note = returning ? originDialog.querySelector('#taskReturnNote') : null;
         if (note && !note.value.trim()) {
@@ -413,7 +482,9 @@ function taskCard(task, back = closeModal) {
           if (isCurrentDialog(currentDialog)) onModalClose(refreshList);
           else refreshList();
         } catch (error) { if (isCurrentDialog(originDialog)) fail(error); }
-      });
+      }
+      on('[data-status]', 'click', changeTaskStatus, dialog);
+      if (personal && personalTaskStatusWrites.has(writeKey)) observePersonalStatus(personalTaskStatusWrites.get(writeKey));
     }, back);
 }
 

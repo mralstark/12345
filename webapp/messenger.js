@@ -269,36 +269,40 @@
       archive = next;
       paintList();
     }
+    const roomName = entry => entry.title || kinds[entry.kind] || 'Разговор';
+    const normalizeRoomSearch = value => value.trim().toLocaleLowerCase('ru').replace(/ё/g, 'е');
     function paintList() {
       if (!valid()) return;
       currentBtn.setAttribute('aria-pressed', String(!archive));
       archivedBtn.setAttribute('aria-pressed', String(archive));
-      const q = filter.value.trim().toLocaleLowerCase('ru'),
+      const q = normalizeRoomSearch(filter.value),
         focused = rows.contains(document.activeElement) && document.activeElement?.dataset.room;
+      const matchesName = entry => normalizeRoomSearch(roomName(entry)).includes(q);
       const matches = listItems.filter(
-        (r) =>
-          Boolean(r.archived) === archive &&
-          String(r.title || '')
-            .toLocaleLowerCase('ru')
-            .includes(q)
+        (r) => Boolean(r.archived) === archive && matchesName(r)
       );
       matches.sort((a, b) => Number(b.pinned) - Number(a.pinned));
       rows.replaceChildren();
       if (!matches.length) {
-        rows.append(
-          el(
-            'p',
-            'chat-empty',
-            q ? 'Такого чата нет' : archive ? 'В архиве пока пусто' : 'Переписок пока нет'
-          )
-        );
-        if (!q && !archive) rows.append(button('Начать разговор', newChat, {icon: 'compose'}));
+        if (q) {
+          const otherArchive = !archive;
+          const otherMatches = listItems.some(r => Boolean(r.archived) === otherArchive && matchesName(r));
+          const location = otherArchive ? 'в архиве' : 'во входящих';
+          rows.append(el('p', 'chat-empty', otherMatches ? 'Есть совпадения ' + location : 'Совпадений по названию нет'));
+          if (otherMatches) rows.append(button('Показать ' + location, () => {
+            chooseArchive(otherArchive);
+            (otherArchive ? archivedBtn : currentBtn).focus({preventScroll:true});
+          }));
+        } else {
+          rows.append(el('p', 'chat-empty', archive ? 'В архиве пока пусто' : 'Переписок пока нет'));
+          if (!archive) rows.append(button('Начать разговор', newChat, {icon: 'compose'}));
+        }
       }
       for (const r of matches) {
         const row = button('', () => openRoom(r), {className: 'chat-row'});
         row.dataset.room = r.id;
         row.setAttribute('aria-current', String(r.id === room?.id));
-        const name = r.title || kinds[r.kind] || 'Разговор',
+        const name = roomName(r),
           caption = el('span', 'chat-row-body');
         const avatar = el(
           'span',

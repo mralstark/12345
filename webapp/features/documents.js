@@ -23,6 +23,9 @@ import {
 
 // --- Документы ------------------------------------------------------------
 
+const documentFormats = ['PDF','DOCX','XLSX','PPTX','TXT','CSV'];
+const documentExtensions = documentFormats.map(format => '.' + format.toLowerCase());
+
 function documentRows(items, editable) {
   return items.map((doc) =>
     '<div class="row"><div class="row__main"><div class="row__title">' + esc(doc.title) + '</div>' +
@@ -109,39 +112,74 @@ async function renderDocuments(gen) {
 }
 
 async function uploadModal() {
-  const checkpoint = pendingUiCheckpoint();
-  const events = await api('/events?region_id=' + state.regionId + '&scope=all');
-  if (!isUiCheckpointCurrent(checkpoint)) return;
+  const regionId = state.regionId;
   modal('Загрузка документа',
-    '<div class="field"><label>Название</label><input id="docTitle" /></div>' +
+    '<div class="field"><label for="docTitle">Название (необязательно)</label><input id="docTitle" maxlength="255"></div>' +
     '<div class="field"><label>Тип</label><select id="docType">' +
     state.me.dictionaries.document_types.map((t) => '<option>' + esc(t) + '</option>').join('') + '</select></div>' +
-    '<div class="field"><label>Мероприятие (необязательно)</label><select id="docEvent"><option value="">—</option>' +
-    events.items.map((e) => '<option value="' + e.id + '">' + esc(e.title) + ' · ' + dateShort(e.date) + '</option>').join('') +
-    '</select></div>' +
-    '<div class="field"><label>Файл</label><input id="docFile" type="file" /></div>' +
+    '<div class="field"><label for="docEvent">Мероприятие (необязательно)</label>' +
+    '<select id="docEvent" disabled><option value="">—</option></select><div id="docEventStatus" class="row__sub" role="status"></div>' +
+    '<button type="button" class="btn btn--ghost btn--small" id="docEventsRetry" hidden>Повторить загрузку мероприятий</button></div>' +
+    '<div class="field"><label for="docFile">Файл</label><input id="docFile" class="document-upload-file" type="file" accept="' +
+    documentExtensions.join(',') + '" aria-describedby="docFileFormats"><span id="docFileFormats" class="row__sub">' +
+    documentFormats.join(', ') + '</span></div>' +
     '<div class="btn-row"><button class="btn" id="docSave">Загрузить</button>' +
     '<button class="btn btn--ghost" id="docClose">Отмена</button></div>',
     () => {
       const formDialog = document.getElementById('modal'), formGeneration = viewGen;
+      const current = () => isCurrentDialog(formDialog) && formGeneration === viewGen && state.regionId === regionId;
       document.getElementById('docClose').onclick = closeModal;
-      submitOnce(document.getElementById('docSave'), 'Загружаю…', async () => {
-        const fileInput = document.getElementById('docFile');
-        if (!fileInput.files.length) { fieldError('docFile','Выберите файл'); return; }
+      const save = formDialog.querySelector('#docSave');
+      const fileInput = formDialog.querySelector('#docFile');
+      const eventSelect = formDialog.querySelector('#docEvent');
+      const eventStatus = formDialog.querySelector('#docEventStatus');
+      const eventRetry = formDialog.querySelector('#docEventsRetry');
+      async function loadEvents() {
+        const restoreFocus = document.activeElement === eventRetry;
+        eventRetry.hidden = true;
+        eventStatus.textContent = 'Загружаем мероприятия…';
+        try {
+          const events = await api('/events?region_id=' + regionId + '&scope=all');
+          if (!current()) return;
+          eventSelect.insertAdjacentHTML('beforeend', events.items.map(event =>
+            '<option value="' + event.id + '">' + esc(event.title) + ' · ' + dateShort(event.date) + '</option>').join(''));
+          eventSelect.disabled = false;
+          eventStatus.replaceChildren();
+          if (restoreFocus && document.activeElement === document.body) eventSelect.focus({preventScroll:true});
+        } catch {
+          if (!current()) return;
+          eventStatus.textContent = 'Список мероприятий не загрузился.';
+          eventRetry.hidden = false;
+          if (restoreFocus && document.activeElement === document.body) eventRetry.focus({preventScroll:true});
+        }
+      }
+      eventRetry.onclick = loadEvents;
+      loadEvents();
+      const clearUploadError = () => formDialog.querySelector('.action-error')?.remove();
+      fileInput.addEventListener('change', clearUploadError);
+      submitOnce(save, 'Загружаю…', async () => {
+        if (!current()) return;
+        clearUploadError();
+        const file = fileInput.files[0];
+        if (!file) { fieldError('docFile','Выберите файл'); return; }
+        if (!documentExtensions.some(extension => file.name.toLowerCase().endsWith(extension))) {
+          fieldError('docFile','Выберите файл одного из указанных форматов.');
+          return;
+        }
         const form = new FormData();
-        form.append('region_id', state.regionId);
-        form.append('title', document.getElementById('docTitle').value.trim() || fileInput.files[0].name);
+        form.append('region_id', regionId);
+        form.append('title', document.getElementById('docTitle').value.trim() || file.name);
         form.append('doc_type', document.getElementById('docType').value);
-        const eventId = document.getElementById('docEvent').value;
+        const eventId = eventSelect.value;
         if (eventId) form.append('event_id', eventId);
-        form.append('file', fileInput.files[0]);
+        form.append('file', file);
         try {
           await api('/documents', { method: 'POST', body: form });
           toast('Загружено');
           if (!isCurrentDialog(formDialog)) return;
           closeModal();
           if (formGeneration === viewGen && state.tab === 'documents') startRender(renderDocuments);
-        } catch (error) { fail(error); }
+        } catch (error) { if (isCurrentDialog(formDialog)) fail(error, save); }
       });
     });
 }

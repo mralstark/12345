@@ -33,6 +33,7 @@
 .course-resume { margin-bottom:1rem; padding:.9rem 1rem .2rem; background:var(--accent-soft); border-radius:var(--radius,18px); }
 .course-resume > span { color:var(--accent); font-size:.78rem; }
 .course-resume .course-row { padding-inline:0; }
+.course-pair-entry { margin-bottom:1rem; }
 .course-media { margin:.85rem 0; }
 .course-cover { display:grid; border-radius:.9rem; overflow:hidden; background:var(--glass-panel,var(--surface)); min-height:3.5rem; }
 .course-cover > img, .course-cover > .course-play { grid-area:1/1; }

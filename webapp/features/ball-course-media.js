@@ -16,10 +16,10 @@ export function still(asset, alt, zoom = false) {
     esc(alt) + '">' + image + '<span aria-hidden="true">⤢</span></button>' : image;
 }
 
-export function player({asset, poster, alt = '', label, audio = false, start = 0, end = 0, fragment = false}) {
+export function player({asset, poster, alt = '', label, audio = false, start = 0, end = 0, resumeAt = null, fragment = false}) {
   if (!asset) return '';
   return '<div class="course-media" data-course-player="' + esc(asset) + '" data-start="' + Number(start) +
-    '" data-end="' + Number(end) + '" data-audio="' + audio + '" data-fragment="' + fragment + '">' +
+    '" data-end="' + Number(end) + '" data-resume-at="' + Number(resumeAt ?? start) + '" data-audio="' + audio + '" data-fragment="' + fragment + '">' +
     '<div class="course-cover">' + (poster ? still(poster, alt) : '') +
     '<button type="button" class="course-play" data-play><span aria-hidden="true">▶</span> ' + esc(label) + '</button></div>' +
     '<p class="course-media-status" role="status"></p></div>';
@@ -82,7 +82,8 @@ export function bindMedia(root, current, onDenied, renew) {
     const nativeSrc = '/api/ball/course/media/' + encodeURIComponent(asset);
     const ticketFirst = usesApplePlayer();
     const start = Number(container.dataset.start), end = Number(container.dataset.end);
-    let activePlayer = null, ticket = null, ticketExpiresAt = 0, pendingTicket = null, lastPosition = start;
+    let activePlayer = null, ticket = null, ticketExpiresAt = 0, pendingTicket = null;
+    let lastPosition = Number(container.dataset.resumeAt) || start;
     function requestTicket() {
       if (!pendingTicket) pendingTicket = api('/ball/course/playback/' + encodeURIComponent(asset), {
         cache:'no-store', signal:controller.signal,
