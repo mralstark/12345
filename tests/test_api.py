@@ -4,11 +4,17 @@ import asyncio
 import io
 import zipfile
 from datetime import timedelta
+from threading import Event as ThreadEvent
 
+import pytest
 from PIL import Image
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.datastructures import Headers, UploadFile
 
+from api.routers import profile
 from config import STORAGE_DIR
+from database.db import async_session
 from database.models import (
     ROLE_CELL_LEADER,
     ROLE_PARTICIPANT,
@@ -18,14 +24,15 @@ from database.models import (
     UniversityCell,
     User,
 )
+from services import news
 from services.images import PHOTO_MAX_SIDE
 from tests.conftest import login
 from utils.tz import today as tz_today
 
 
-def _tiny_jpeg() -> bytes:
+def _tiny_jpeg(color: str = "white") -> bytes:
     buffer = io.BytesIO()
-    Image.new("RGB", (16, 16), "white").save(buffer, "JPEG")
+    Image.new("RGB", (16, 16), color).save(buffer, "JPEG")
     return buffer.getvalue()
 
 
@@ -1037,6 +1044,113 @@ async def test_avatar_rejects_non_image(client, world, session):
         files={"file": ("doc.pdf", b"%PDF-1.4 fake", "application/pdf")},
     )
     assert resp.status_code == 400
+
+
+@pytest.fixture
+def avatar_storage(tmp_path, monkeypatch):
+    monkeypatch.setattr("api.routers.profile.STORAGE_DIR", tmp_path)
+    monkeypatch.setattr("services.news.STORAGE_DIR", tmp_path)
+    monkeypatch.setattr("utils.private_files.STORAGE_DIR", tmp_path)
+    return tmp_path
+
+
+@pytest.mark.parametrize("method,fault", [("POST", "commit"), ("DELETE", "commit"), ("POST", "fsync")])
+async def test_avatar_failure_preserves_previous_file_and_allows_retry(
+    method, fault, client, world, session, monkeypatch, avatar_storage,
+):
+    person = await _participant(session, world["moscow"].id, "Учебный Участник", 2052)
+    login(person)
+    endpoint = "/api/profile/me/avatar"
+    initial = await client.post(endpoint, files={"file": ("fixture.jpg", _tiny_jpeg(), "image/jpeg")})
+    assert initial.status_code == 200
+    previous_url = initial.json()["avatar"]
+    initial_download = await client.get(previous_url)
+    assert initial_download.status_code == 200
+    files = avatar_storage / "avatars" / str(person.member_id)
+    previous_files = set(files.iterdir())
+    assert len(previous_files) == 1
+    options = {"files": {"file": ("fixture.jpg", _tiny_jpeg("blue"), "image/jpeg")}} if method == "POST" else {}
+
+    async def fail_commit(_session):
+        raise RuntimeError("synthetic avatar commit failure")
+
+    def fail_fsync(_descriptor):
+        raise OSError("synthetic avatar fsync failure")
+
+    with monkeypatch.context() as patch:
+        if fault == "commit":
+            patch.setattr(AsyncSession, "commit", fail_commit)
+        else:
+            patch.setattr("utils.private_files.os.fsync", fail_fsync)
+        with pytest.raises(RuntimeError if fault == "commit" else OSError, match=f"synthetic avatar {fault} failure"):
+            await client.request(method, endpoint, **options)
+
+    assert set(files.iterdir()) == previous_files
+    previous = await client.get(previous_url)
+    assert previous.status_code == 200 and previous.content == initial_download.content
+
+    retry = await client.request(method, endpoint, **options)
+    assert retry.status_code == 200
+    remaining = set(files.iterdir())
+    if method == "DELETE":
+        assert retry.json()["avatar"] is None and not remaining
+        assert (await client.get(previous_url)).status_code == 404
+    else:
+        assert len(remaining) == 1 and not (remaining & previous_files)
+        replacement = await client.get(retry.json()["avatar"])
+        assert replacement.status_code == 200 and replacement.content != initial_download.content
+
+
+async def test_cancelled_avatar_write_does_not_block_or_leave_a_file(
+    client, world, session, monkeypatch, avatar_storage,
+):
+    person = await _participant(session, world["moscow"].id, "Учебный Участник", 2053)
+    login(person)
+    loop = asyncio.get_running_loop()
+    started = loop.create_future()
+    written = asyncio.Event()
+    release = ThreadEvent()
+    write = news.write_private_file
+
+    def delayed_write(path, payload):
+        if started.done():
+            write(path, payload)
+            return
+        loop.call_soon_threadsafe(started.set_result, path)
+        assert release.wait(5)
+        write(path, payload)
+        loop.call_soon_threadsafe(written.set)
+
+    monkeypatch.setattr(news, "write_private_file", delayed_write)
+
+    async def stalled_upload():
+        upload = UploadFile(io.BytesIO(_tiny_jpeg()), filename="fixture.jpg",
+                            headers=Headers({"content-type": "image/jpeg"}))
+        async with async_session() as request_session:
+            await profile.upload_avatar(file=upload, user=person, session=request_session)
+
+    slow = asyncio.create_task(stalled_upload())
+    try:
+        abandoned = await asyncio.wait_for(started, 5)
+        saved = await asyncio.wait_for(client.post(
+            "/api/profile/me/avatar",
+            files={"file": ("fixture.jpg", _tiny_jpeg("blue"), "image/jpeg")},
+        ), 3)
+        assert saved.status_code == 200
+    finally:
+        slow.cancel()
+        try:
+            with pytest.raises(asyncio.CancelledError):
+                await slow
+        finally:
+            release.set()
+
+    await asyncio.wait_for(written.wait(), 5)
+    async with asyncio.timeout(5):
+        while abandoned.exists():
+            await asyncio.sleep(.01)
+    assert len(list((avatar_storage / "avatars" / str(person.member_id)).iterdir())) == 1
+    assert (await client.get(saved.json()["avatar"])).status_code == 200
 
 
 async def test_badge_only_for_brotherhood_members(client, world, session):

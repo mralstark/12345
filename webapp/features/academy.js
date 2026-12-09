@@ -57,19 +57,34 @@ async function renderBallManagement(gen) {
 
 const preparationVisibility = new Map();
 const recentlyOpenedBooks = new Map();
+const materialPaths = {library:'/academy/books', vocabulary:'/academy/vocabulary'};
+const accessFailure = error => [401,403,404].includes(error.status);
+
+function loadAcademyMaterials(endpoint) {
+  return api(endpoint).then(data => {
+    if (!data || !Array.isArray(data.items)) throw new Error('Материалы не загрузились');
+    return data;
+  }).catch(error => ({items:[], error:
+    accessFailure(error) ? 'Материал недоступен.' : 'Проверьте соединение и попробуйте ещё раз.'}));
+}
+
 async function renderAcademy(gen) {
-  const me = await api('/me');
-  if (gen !== viewGen) throw STALE_RENDER;
+  const openingScope = screenScopeKey();
+  let section = ['vocabulary','preparation','ball'].includes(state.academySection) ? state.academySection : 'library';
+  const meRequest = api('/me');
+  const selectedPath = materialPaths[section];
+  // The chosen catalogue checks access independently. Display it after the fresh account context.
+  const selectedMaterials = state.me && selectedPath ? loadAcademyMaterials(selectedPath) : null;
+  const me = await meRequest;
+  if (gen !== viewGen || screenScopeKey() !== openingScope) throw STALE_RENDER;
   state.me = me;
   renderTabs(); renderCabinetSwitch();
   const scope = screenScopeKey();
   const isCurrent = () => gen === viewGen && scope === screenScopeKey();
-  let section = ['vocabulary','preparation','ball'].includes(state.academySection) ? state.academySection : 'library';
   if (section === 'ball' && !(state.me.ball && state.me.ball.invited)) {
     state.academySection = section = 'library';
   }
   const focusedSection = document.activeElement && document.activeElement.dataset.academySection;
-  const accessFailure = error => [401,403,404].includes(error.status);
   let hasPreparation = preparationVisibility.get(scope) ?? Boolean(me.can_manage_preparation);
   let preparationButtonContainer = null;
   const access = api('/academy/preparation/me').then(data => {
@@ -111,24 +126,22 @@ async function renderAcademy(gen) {
     state.academySection = 'library';
     return renderAcademy(gen);
   }
-  const materialData = endpoint => api(endpoint).then(data => {
-    if (!data || !Array.isArray(data.items)) throw new Error('Материалы не загрузились');
-    return data;
-  }).catch(error => ({items:[], error:
-    accessFailure(error) ? 'Материал недоступен.' : 'Проверьте соединение и попробуйте ещё раз.'}));
-  const books = section === 'library' ? await materialData('/academy/books') : {items:[]};
-  const vocabulary = section === 'vocabulary' ? await materialData('/academy/vocabulary') : {items:[]};
+  const materialPath = materialPaths[section];
+  const reuseMaterials = selectedMaterials && materialPath === selectedPath && scope === openingScope;
+  const materials = materialPath ? await (reuseMaterials ? selectedMaterials : loadAcademyMaterials(materialPath)) : {items:[]};
+  const books = section === 'library' ? materials.items : [];
+  const vocabulary = section === 'vocabulary' ? materials.items : [];
   if (!isCurrent()) throw STALE_RENDER;
   const empty = section === 'library'
     ? '<div class="academy-empty">' + tabIcon('book') + '<h2>Книг пока нет</h2></div>'
     : '<div class="academy-empty">' + tabIcon('documents') + '<h2>Словарь пока пуст</h2></div>';
-  const bookRows = books.items.map((book) => '<article class="academy-book" data-academy-search-text="' + esc(book.title) + '">' +
+  const bookRows = books.map((book) => '<article class="academy-book" data-academy-search-text="' + esc(book.title) + '">' +
     '<span class="academy-book__icon" aria-hidden="true">' + tabIcon('book') + '</span>' +
     '<div class="academy-book__main"><h2><button class="academy-book__title" type="button" data-academy-book="' + book.id + '">' + esc(book.title) + '</button></h2><p class="row__sub">PDF · ' +
     esc(book.size_bytes < 1024 * 1024 ? Math.max(1, Math.ceil(book.size_bytes / 1024)) + ' КБ' : (book.size_bytes / (1024 * 1024)).toLocaleString('ru-RU', {maximumFractionDigits:1}) + ' МБ') + '<span data-book-recent="' + book.id + '"' + (book.id === recentlyOpenedBooks.get(scope) ? '' : ' hidden') + '> · Запрошено скачивание</span></p></div>' +
     '<button type="button" class="btn btn--ghost btn-icon academy-book__download" data-academy-book="' + book.id +
     '" aria-label="' + esc('Скачать PDF: ' + book.title) + '" title="Скачать PDF">' + tabIcon('download') + '</button></article>').join('');
-  const terms = vocabulary.items.map((item) => '<div class="academy-term" data-academy-search-text="' + esc(item.term + ' ' + item.definition) + '"><dt>' + esc(item.term) +
+  const terms = vocabulary.map((item) => '<div class="academy-term" data-academy-search-text="' + esc(item.term + ' ' + item.definition) + '"><dt>' + esc(item.term) +
     '</dt><dd>' + esc(item.definition) + '</dd></div>').join('');
   let ballMaterials = '', course, courseModule;
   if (section === 'ball') {
@@ -145,7 +158,6 @@ async function renderAcademy(gen) {
       ballMaterials = '<div class="card academy-empty" role="status"><h2>Материалы не загрузились</h2><button class="btn" id="academyRetry">Повторить</button></div>';
     }
   }
-  const materials = section === 'vocabulary' ? vocabulary : books;
   const canSearch = ['library','vocabulary'].includes(section) && materials.items.length > 0;
   state.academyQueries = state.academyQueries || {};
   const queries = state.academyQueries[scope] || (state.academyQueries[scope] = {});

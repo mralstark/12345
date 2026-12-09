@@ -1,10 +1,10 @@
 """Scoped cell workbooks. Personal data is decrypted only after authorization."""
-import asyncio
+from collections import defaultdict
 from io import BytesIO
 from decimal import Decimal
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill
-from sqlalchemy import select
+from sqlalchemy import func, select
 from fastapi import HTTPException
 from database.models import UniversityCell, University, Region, Member, User, Transaction, MEMBER_STATUS_LABELS
 from utils.access import accessible_region_ids, actor_cell, AccessDenied
@@ -23,7 +23,7 @@ async def export_scope(session, user, region_id=None):
         raise AccessDenied('Нет доступных регионов')
     return ids
 
-async def prepare_cells(session, user, region_id, mode, cell_id=None):
+async def prepare_cells(session, user, region_id, mode, cell_id=None, *, render):
     ids = await export_scope(session, user, region_id)
     if len(ids) > 50:
         raise HTTPException(413, 'Выберите один регион для выгрузки')
@@ -36,36 +36,64 @@ async def prepare_cells(session, user, region_id, mode, cell_id=None):
     if len(cells) > 2000:
         raise HTTPException(413, 'Слишком много ячеек. Выберите один регион')
     cell_ids = [c.id for c in cells]
-    # Region predicates also exclude inconsistent historical cross-region links.
-    members = list((await session.execute(select(Member).where(Member.cell_id.in_(cell_ids), Member.region_id.in_(ids), Member.is_active.is_(True)).limit(20001))).scalars())
-    if len(members) > 20000:
+    membership_scope = (Member.cell_id.in_(cell_ids), Member.region_id.in_(ids), Member.is_active.is_(True))
+    include_roster = mode in ('members', 'all')
+    members_by_cell = defaultdict(list)
+    if include_roster:
+        members = (await session.execute(
+            select(Member.id, Member.region_id, Member.cell_id, Member.full_name, Member.status)
+            .where(*membership_scope).limit(20001)
+        )).all()
+        for member in members:
+            members_by_cell[member.region_id, member.cell_id].append(member)
+        member_totals = {cell_scope: len(people) for cell_scope, people in members_by_cell.items()}
+    else:
+        counts = (await session.execute(
+            select(Member.region_id, Member.cell_id, func.count()).where(*membership_scope)
+            .group_by(Member.region_id, Member.cell_id)
+        )).all()
+        member_totals = {(region, cell): total for region, cell, total in counts}
+    if sum(member_totals.values()) > 20000:
         raise HTTPException(413, 'Слишком большой состав. Выберите один регион')
     regions = {r.id: r.name for r in (await session.execute(select(Region).where(Region.id.in_(ids)))).scalars()}
     universities = {u.id: u.name for u in (await session.execute(select(University).where(University.id.in_([c.university_id for c in cells if c.university_id])))).scalars()}
     leaders = {u.id: u for u in (await session.execute(select(User).where(User.id.in_([c.leader_user_id for c in cells if c.leader_user_id])))).scalars()}
-    leader_members = {m.id: m for m in (await session.execute(select(Member).where(Member.id.in_([u.member_id for u in leaders.values() if u.member_id])))).scalars()}
+    leader_members = {m.id: m for m in (await session.execute(
+        select(Member.id, Member.phone, Member.telegram_username)
+        .where(Member.id.in_([u.member_id for u in leaders.values() if u.member_id]))
+    )).all()}
     rows, roster, finance, operations = [], [], [], []
     for c in cells:
-        people = sorted([m for m in members if m.cell_id == c.id and m.region_id == c.region_id], key=lambda m: (m.full_name.casefold(), m.id))
+        cell_scope = (c.region_id, c.id)
         leader = leaders.get(c.leader_user_id)
         card = leader_members.get(leader.member_id) if leader else None
         rows.append([regions[c.region_id], universities.get(c.university_id, c.name), c.name,
                      leader.full_name if leader else '', (leader.phone or (card.phone if card else '')) if leader else '',
-                     card.telegram_username if card else '', len(people), STATUSES.get(c.formation_status, 'Не указан')])
-        if mode in ('members', 'all'):
+                     card.telegram_username if card else '', member_totals.get(cell_scope, 0), STATUSES.get(c.formation_status, 'Не указан')])
+        if include_roster:
+            people = sorted(members_by_cell.get(cell_scope, ()), key=lambda m: (m.full_name.casefold(), m.id))
             roster.extend([[regions[c.region_id], c.name, m.full_name, MEMBER_STATUS_LABELS.get(m.status, m.status)] for m in people])
     if mode in ('finance', 'all'):
-        txs = list((await session.execute(select(Transaction).where(Transaction.cell_id.in_(cell_ids), Transaction.region_id.in_(ids)).order_by(Transaction.date, Transaction.id).limit(20001))).scalars())
+        txs = (await session.execute(
+            select(Transaction.region_id, Transaction.cell_id, Transaction.date, Transaction.type,
+                   Transaction.amount, Transaction.comment)
+            .where(Transaction.cell_id.in_(cell_ids), Transaction.region_id.in_(ids))
+            .order_by(Transaction.date, Transaction.id).limit(20001)
+        )).all()
         if len(txs) > 20000:
             raise HTTPException(413, 'Слишком много операций. Выберите один регион')
+        # A cell's ID and region both matter when older records disagree.
+        transactions_by_cell = defaultdict(list)
+        for transaction in txs:
+            transactions_by_cell[transaction.region_id, transaction.cell_id].append(transaction)
         for c in cells:
-            own = [t for t in txs if t.cell_id == c.id and t.region_id == c.region_id]
+            own = transactions_by_cell.get((c.region_id, c.id), ())
             income = sum(t.amount for t in own if t.type == 'income')
             expense = sum(t.amount for t in own if t.type == 'expense')
             rub = lambda x: Decimal(x) / 100
             finance.append([regions[c.region_id], c.name, rub(c.allocated_budget) if c.allocated_budget is not None else None, rub(income), rub(expense), rub(income-expense)])
             operations.extend([[regions[c.region_id], c.name, t.date, 'Доход' if t.type == 'income' else 'Расход', rub(t.amount), t.comment or ''] for t in own])
-    return await asyncio.to_thread(build_workbook, rows, roster, finance, operations, mode), ids
+    return await render(build_workbook, rows, roster, finance, operations, mode), ids
 
 def build_workbook(rows, roster, finance, operations, mode):
     wb = Workbook(); wb.remove(wb.active)

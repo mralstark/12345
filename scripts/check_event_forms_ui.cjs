@@ -13,13 +13,16 @@ const members = [
   {id: 22, full_name: 'Второй Учебный Участник', status_label: 'Академист'},
 ];
 const result = [];
+const loadingMode = process.env.EVENTS_LOADING_CHECK;
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-async function scenario(browser, host, width) {
+async function scenario(browser, host, width, loadingCheck = loadingMode) {
   const page = await browser.newPage({viewport: {width, height: 740}, hasTouch: true, isMobile: true, reducedMotion: 'reduce'});
   page.setDefaultTimeout(5000);
   const errors = [];
   page.on('pageerror', err => errors.push(err.message));
   const writes = [];
+  const managerEventScopes = [];
   const first = {id: 7, title, region_name: 'Учебный регион', description: 'Обсуждение прочитанной главы.', date: '2034-01-11',
     status: 'planned', status_label: 'Запланировано', going: null, tasks: [], members, attended_member_ids: [], total_attendees: null};
   const items = [first];
@@ -31,6 +34,10 @@ async function scenario(browser, host, width) {
     status:'new', effective_status:'new', status_label:'Новая', deadline};
   let seenEvent = 3;
   let handleWrite = null;
+  let handleDeadlines = null;
+  let eventDelay = 0;
+  let deadlineDelay = 0;
+  if (loadingCheck) first.date = deadline;
   if (host === 'telegram') await page.addInitScript(() => {
     window.Telegram = {WebApp: {initData:'synthetic', ready() {}, expand() {}, onEvent() {}, isVersionAtLeast() { return true; },
       BackButton: {onClick(fn) { window.fixtureBack = fn; }, show() { this.isVisible = true; }, hide() { this.isVisible = false; }}}};
@@ -48,21 +55,35 @@ async function scenario(browser, host, width) {
       if (p === '/api/dashboard') return json({members:{by_status:[],total:2},finance:{balance:0},upcoming_events:[],birthdays:[],counters:{}});
       if (p === '/api/members') return json({items:members});
       if (p === '/api/cells') return json({items:[]});
-      if (p === '/api/tasks') return json({items:url.searchParams.has('personal') ? [personalTask] : []});
+      if (p === '/api/tasks') {
+        if (!url.searchParams.has('personal')) return json({items:loadingCheck === 'manager-scopes' ? [personalTask] : []});
+        if (handleDeadlines) return handleDeadlines(route);
+        if (deadlineDelay) await wait(deadlineDelay);
+        return json({items:[personalTask]});
+      }
       if (p === '/api/tasks/91/status') {
         assert.equal(req.postDataJSON().status, 'in_progress');
         Object.assign(personalTask,{status:'in_progress', effective_status:'in_progress', status_label:'В работе'});
         return json(personalTask);
       }
-      if (p === '/api/events/mine') return json({items:personalEvents, seen_cursor:personalEvents.at(-1).id});
+      if (p === '/api/events/mine') {
+        if (eventDelay) await wait(eventDelay);
+        return json({items:personalEvents, seen_cursor:personalEvents.at(-1).id});
+      }
       if (p === '/api/me/seen' && req.postDataJSON().section === 'events') {
         seenEvent = req.postDataJSON().cursor;
-        if (seenEvent === first.id && personalEvents.length === 2) {
+        if (!loadingCheck && seenEvent === first.id && personalEvents.length === 2) {
           personalEvents.push({...first,id:8,title:'Ещё одна предстоящая встреча'});
         }
         return json({ok:true});
       }
-      if (p === '/api/events' && req.method() === 'GET') return json({items});
+      if (p === '/api/events' && req.method() === 'GET') {
+        const scope = url.searchParams.get('scope');
+        managerEventScopes.push(scope);
+        if (scope === 'past') return json({items:[past]});
+        if (scope === 'all') return json({items:[...items,past]});
+        return json({items});
+      }
       const match = p.match(/^\/api\/events\/(\d+)$/);
       if (match && req.method() === 'GET') return json(items.find(item => item.id === Number(match[1])));
       if (p.startsWith('/api/events') && req.method() !== 'GET') {
@@ -100,8 +121,154 @@ async function scenario(browser, host, width) {
   const modalTitle = () => page.locator('#modalTitle').textContent();
   const check = (label, facts) => result.push({host,width,label,...facts});
   const expectText = (selector, value) => page.waitForFunction(([selector,value]) => document.querySelector(selector)?.textContent.includes(value), [selector,value]);
+  async function openManagedEvents() {
+    await click('#cabinetSwitch');
+    await click('[data-cabinet="region:1"]');
+    await page.locator('#view[data-screen="dashboard"]').waitFor();
+    const firstRequest = managerEventScopes.length;
+    if (await page.locator('#tabs [data-tab="events"]').count()) await click('#tabs [data-tab="events"]');
+    else { await click('#tabMore'); await click('[data-more="events"]'); }
+    await page.locator('#addEvent').waitFor();
+    assert.deepEqual(managerEventScopes.slice(firstRequest).sort(), ['all','upcoming']);
+  }
+  async function checkManagerScopes() {
+    const calendar = page.locator('#calRoot');
+    const month = calendar.locator('.calendar__nav-title');
+    const initialMonth = await month.textContent();
+    const rowIds = () => page.locator('#view [data-event]').evaluateAll(nodes => nodes.map(node => node.dataset.event));
+    for (const [scope, requests, rows] of [
+      ['all', ['all'], ['7','3']],
+      ['past', ['all','past'], ['3']],
+      ['upcoming', ['all','upcoming'], ['7']],
+    ]) {
+      const firstRequest = managerEventScopes.length;
+      const filter = '[data-scope="' + scope + '"]';
+      await click(filter);
+      await page.locator(filter + '[aria-pressed="true"]').waitFor();
+      assert.deepEqual(managerEventScopes.slice(firstRequest).sort(), requests);
+      assert.deepEqual(await rowIds(), rows);
+      assert.equal(await month.textContent(), initialMonth);
+      if (loadingCheck === 'manager-scopes') {
+        const today = calendar.locator('[data-cal-day="' + deadline + '"]');
+        assert.equal(await today.locator('.calendar__dot:not(.calendar__dot--task)').count(), 1);
+        assert.equal(await today.locator('.calendar__dot--task').count(), 1);
+      }
+    }
+    check('Все события загружаются одним запросом для списка и календаря', {allRequests:1, pastRequests:2, upcomingRequests:2});
+  }
+  async function checkLoading() {
+    const eventRows = page.locator('#myEventList');
+    const row = eventRows.locator('[data-my-event="7"]');
+    const calendar = page.locator('#calRootMine');
+    const day = calendar.locator('[data-cal-day="' + deadline + '"]');
+    const openEvents = () => page.locator('#tabs [data-tab="myEvents"]').tap();
+    const home = page.locator('#view .feed-empty');
+    const openHome = async () => {
+      await page.locator('#tabs [data-tab="home"]').tap();
+      await home.waitFor();
+    };
+    await home.waitFor();
+    if (loadingCheck === 'measure') {
+      eventDelay = 70;
+      for (const [delay, count] of [[650, 7], [90, 5]]) {
+        deadlineDelay = delay;
+        const samples = [];
+        for (let index = 0; index < count; index++) {
+          const started = performance.now();
+          await openEvents();
+          const [eventMs, calendarMs] = await Promise.all([row.waitFor(), day.waitFor()]
+            .map(pending => pending.then(() => Math.round(performance.now() - started))));
+          samples.push({eventMs, calendarMs});
+          await openHome();
+        }
+        check('Время до списка и календаря', {eventDelay, deadlineDelay, samples});
+      }
+      return;
+    }
+
+    function deferDeadlines(status = 200) {
+      let release;
+      const gate = new Promise(resolve => { release = resolve; });
+      handleDeadlines = async route => {
+        await gate;
+        await route.fulfill({status, json:status === 200 ? {items:[personalTask]} : {detail:'Учебный сбой загрузки'}});
+      };
+      return release;
+    }
+    function isDeadline(request) {
+      const url = new URL(request.url());
+      return url.pathname === '/api/tasks' && url.searchParams.get('personal') === 'true';
+    }
+    async function openBeforeDeadlines() {
+      await Promise.all([page.waitForRequest(isDeadline), openEvents()]);
+      await row.waitFor({timeout:1500});
+      assert.equal(await calendar.getAttribute('aria-busy'), 'true');
+      assert.equal(await day.count(), 0);
+    }
+
+    let release = deferDeadlines();
+    try {
+      await openBeforeDeadlines();
+      assert.equal(await calendar.getByRole('status').textContent(), 'Загружаем календарь…');
+      await click('[data-my-scope="past"]');
+      await eventRows.locator('[data-my-event="3"]').waitFor();
+      await click('[data-my-scope="upcoming"]');
+      await row.tap();
+      await page.locator('#rsvpYes').waitFor();
+      release();
+      await day.locator('.calendar__dot--task').waitFor();
+      assert.equal(await calendar.getAttribute('aria-busy'), null);
+      assert.equal(await modalTitle(), title);
+      await back();
+      await page.locator('#modal').waitFor({state:'hidden'});
+      await day.tap();
+      await page.locator('[data-agenda-task="91"]').waitFor();
+      await click('#agendaClose');
+      check('События доступны до загрузки календаря', {dialogStayedOpen:true, taskDeadlineVisible:true});
+    } finally { release(); }
+    await openHome();
+
+    release = deferDeadlines(503);
+    try {
+      await openBeforeDeadlines();
+      release();
+      await day.locator('.calendar__dot').waitFor();
+      assert.equal(await day.locator('.calendar__dot--task').count(), 0);
+      assert.equal(await calendar.getAttribute('aria-busy'), null);
+      await row.tap();
+      await page.locator('#rsvpYes').waitFor();
+      await back();
+      await page.locator('#modal').waitFor({state:'hidden'});
+      check('Календарь показывает события при сбое задач', {});
+    } finally { release(); }
+    await openHome();
+
+    release = deferDeadlines();
+    try {
+      await openBeforeDeadlines();
+      await openHome();
+      const response = page.waitForResponse(item => isDeadline(item.request()));
+      release();
+      assert.equal((await response).status(), 200);
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      assert.equal(await calendar.count(), 0);
+      await home.waitFor();
+      check('Запоздалый календарь не заменяет открытый раздел', {});
+    } finally { release(); }
+  }
   try {
     await page.goto(origin);
+    if (loadingCheck === 'manager-scopes') {
+      await openManagedEvents();
+      await checkManagerScopes();
+      assert.deepEqual(errors, []);
+      return;
+    }
+    if (loadingCheck) {
+      await checkLoading();
+      assert.deepEqual(errors, []);
+      return;
+    }
     const queued = page.locator('[data-work-queue="myEvents"]');
     await queued.tap();
     await click('[data-my-scope="past"]');
@@ -144,17 +311,14 @@ async function scenario(browser, host, width) {
     await expectText('#modal [data-task-status-feedback]', 'Задача в работе');
     assert.equal(await modalTitle(), personalTask.title);
     await back();
+    await expectText('#modalTitle', agendaTitle);
     assert.equal(await modalTitle(), agendaTitle);
     await expectText('[data-agenda-task="91"] [data-agenda-task-status]', 'В работе');
     assert(await page.locator('[data-agenda-task="91"]').evaluate(node => document.activeElement === node));
     await click('#agendaClose');
     check('Смена статуса обычной задачи сохраняет выбранный день',{taskStatus:personalTask.status});
-    await click('#cabinetSwitch');
-    await click('[data-cabinet="region:1"]');
-    await page.locator('#view[data-screen="dashboard"]').waitFor();
-    if (await page.locator('#tabs [data-tab="events"]').count()) await click('#tabs [data-tab="events"]');
-    else { await click('#tabMore'); await click('[data-more="events"]'); }
-    await page.locator('#addEvent').waitFor();
+    await openManagedEvents();
+    await checkManagerScopes();
     await page.addStyleTag({content:'html {font-size:125% !important} #modal :is(label,input,select,textarea,button,p) {font-size:1.15rem !important}'});
     const days = await page.locator('[data-cal-day]').evaluateAll(nodes => nodes.map(n => n.dataset.calDay));
     const dayA = days[3], dayB = days[5];
@@ -278,9 +442,13 @@ async function scenario(browser, host, width) {
 
 (async () => {
   fs.mkdirSync(output,{recursive:true});
-  const browser = await launchBrowser();
+  const browser = await launchBrowser(process.env.PRODUCT_BROWSER || 'chromium');
   try {
-    for (const [host,width] of [['browser',320],['telegram',390]]) await scenario(browser,host,width);
+    const hosts = loadingMode === 'manager-scopes' ? [['telegram',390]] : [['browser',320],['telegram',390]];
+    for (const [host,width] of hosts) {
+      await scenario(browser,host,width);
+      if (!loadingMode) await scenario(browser,host,width,'verify');
+    }
     fs.writeFileSync(path.join(output,'checks.json'),JSON.stringify(result,null,2));
     console.log(JSON.stringify(result,null,2));
   } finally { await browser.close(); }

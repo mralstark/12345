@@ -4,11 +4,13 @@ import hashlib
 import hmac
 import json
 from datetime import date
+from sqlite3 import SQLITE_BUSY, SQLITE_LOCKED
 
 from fastapi import HTTPException
-from sqlalchemy import select, update
+from sqlalchemy import select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 import config
 
@@ -147,17 +149,33 @@ async def change_status(session: AsyncSession, task: Task, actor: User, new_stat
 
     if config.MESSENGER_ENABLED:
         await writer(session)
-        await session.refresh(task, with_for_update=True)
+    elif session.get_bind().dialect.name == "sqlite":
+        # SQLite has no row locks. Reserve the writer without touching Messenger.
+        try:
+            await session.execute(text("BEGIN IMMEDIATE"))
+        except OperationalError as exc:
+            if getattr(exc.orig, "sqlite_errorcode", 0) not in {SQLITE_BUSY, SQLITE_LOCKED}:
+                raise
+            await session.rollback()
+            raise AccessDenied("Задача сейчас изменяется. Повторите запрос.") from None
+
+    task = await session.get(Task, task.id, with_for_update=True, populate_existing=True)
+    if task is None:
+        raise AccessDenied("Задача больше недоступна")
     is_assignee = task.to_user_id == actor.id
     is_author = task.from_user_id == actor.id
     if not (is_assignee or is_author):
         raise AccessDenied("Задача не ваша")
-    if is_assignee and not is_author and new_status not in ASSIGNEE_STATUSES:
-        raise AccessDenied("Исполнитель может взять задачу в работу или отправить на проверку")
-    if is_author and not is_assignee and new_status not in AUTHOR_STATUSES:
-        raise AccessDenied("Постановщик проверяет выполнение или возвращает задачу в работу")
-    if is_author and not is_assignee and new_status == TASK_STATUS_DONE and task.status != TASK_STATUS_REVIEW:
-        raise AccessDenied("Сначала исполнитель должен отправить задачу на проверку")
+    if is_assignee and not is_author:
+        if new_status not in ASSIGNEE_STATUSES:
+            raise AccessDenied("Исполнитель может взять задачу в работу или отправить на проверку")
+        if task.status in {TASK_STATUS_REVIEW, TASK_STATUS_DONE} and new_status != task.status:
+            raise AccessDenied("Статус задачи уже изменился. Откройте карточку заново.")
+    if is_author and not is_assignee:
+        if new_status not in AUTHOR_STATUSES:
+            raise AccessDenied("Постановщик проверяет выполнение или возвращает задачу в работу")
+        if new_status == TASK_STATUS_DONE and task.status not in {TASK_STATUS_REVIEW, TASK_STATUS_DONE}:
+            raise AccessDenied("Сначала исполнитель должен отправить задачу на проверку")
 
     if review_note is not None and (len(review_note) > 2000 or not is_author or
                                    new_status not in {TASK_STATUS_NEW, TASK_STATUS_IN_PROGRESS}):

@@ -12,6 +12,8 @@ import sys
 import tempfile
 import threading
 import time
+from contextlib import ExitStack
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -38,7 +40,7 @@ def main():
         "PATH", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "SYSTEMROOT", "WINDIR",
         "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMW6432", "TEMP", "TMP", "TMPDIR", "SYSTEMDRIVE", "COMSPEC", "NODE_PATH", "CABINET_PLAYWRIGHT_PATH",
         "PLAYWRIGHT_BROWSERS_PATH", "PLAYWRIGHT_CHROMIUM_CHANNEL", "PRODUCT_BROWSER"}}
-    with tempfile.TemporaryDirectory(prefix="cabinet-role-audit-") as raw, socket.socket() as listener:
+    with tempfile.TemporaryDirectory(prefix="cabinet-role-audit-") as raw, socket.socket() as listener, ExitStack() as fixtures:
         directory = Path(raw).resolve()
         listener.bind(("127.0.0.1", 0))
         port = listener.getsockname()[1]
@@ -56,6 +58,22 @@ def main():
         from api.main import app, WEBAPP_DIR
         if not args.measure_only:
             audit_preview.register_gallery(app)
+            from fastapi import HTTPException
+            from api.routers import documents
+
+            commit = getattr(documents, "commit_upload", None)
+            if commit is not None:
+                failed_reply = False
+
+                async def fail_first_document_reply(session, target):
+                    nonlocal failed_reply
+                    await commit(session, target)
+                    if not failed_reply:
+                        failed_reply = True
+                        raise HTTPException(503, "Учебный обрыв ответа после сохранения")
+
+                fixtures.enter_context(patch.object(documents, "commit_upload", fail_first_document_reply))
+                browser_env["CABINET_QA_DOCUMENT_RETRY"] = "1"
         if WEBAPP_DIR.resolve() != source / 'webapp':
             raise RuntimeError('Serving assets from a different checkout')
 

@@ -39,8 +39,10 @@ from services.news import (
     avatar_token,
     avatar_url_for_user,
     photo_url,
+    remove_avatar,
     save_avatar,
     short_name,
+    stage_avatar,
 )
 from utils.parser import normalize_telegram_username, validate_birth_date
 from utils.tz import iso_utc
@@ -85,7 +87,11 @@ async def _own_member(user: User, session: AsyncSession, *, lock: bool = False) 
             except OperationalError:
                 await session.rollback()
                 raise HTTPException(503, "Профиль занят. Попробуйте сохранить ещё раз") from None
-        account = await session.get(User, user.id, with_for_update=True, populate_existing=True)
+        # Stabilize the account without blocking FK checks by Academy writes
+        # that already hold the Member lock.
+        account = await session.get(
+            User, user.id, with_for_update={"key_share": True}, populate_existing=True,
+        )
         if account is None or not account.is_active or account.member_id != member_id:
             raise HTTPException(403, "Доступ к профилю изменился")
     if member_id is None:
@@ -352,7 +358,9 @@ async def upload_avatar(
     session: AsyncSession = Depends(get_db),
 ) -> dict:
     member = await _own_member(user, session)
-    await save_avatar(session, member, file)
+    relative = await stage_avatar(session, member.id, file)
+    member = await _own_member(user, session, lock=True)
+    await save_avatar(session, member, relative)
     return {"avatar": await avatar_url_for_user(session, user)}
 
 
@@ -361,13 +369,8 @@ async def drop_avatar(
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
 ) -> dict:
-    member = await _own_member(user, session)
-    if member.avatar_path:
-        old = (STORAGE_DIR / member.avatar_path).resolve()
-        if old.is_file() and STORAGE_DIR.resolve() in old.parents:
-            old.unlink()
-        member.avatar_path = None
-        await session.commit()
+    member = await _own_member(user, session, lock=True)
+    await remove_avatar(session, member)
     return {"avatar": await avatar_url_for_user(session, user)}
 
 

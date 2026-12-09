@@ -1,6 +1,6 @@
 """Счётчики непрочитанного для главного экрана кабинета и меню бота (ТЗ §10.2)."""
 
-from sqlalchemy import false, func, select
+from sqlalchemy import and_, false, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from database.models import (
@@ -28,6 +28,13 @@ from utils.access import accessible_region_ids
 from utils.permissions import has_any_role
 
 
+def _open_tasks_for(user_id: int):
+    return and_(Task.to_user_id == user_id, Task.status.in_(TASK_STATUSES_OPEN))
+
+
+_UNSEEN_TASK = and_(Task.is_read.is_(False), Task.section_seen.is_(False))
+
+
 async def new_tasks_count(session: AsyncSession, user_id: int) -> int:
     """Непросмотренные входящие задачи — то, что показывается бейджем.
 
@@ -35,37 +42,15 @@ async def new_tasks_count(session: AsyncSession, user_id: int) -> int:
     может звать к себе. Иначе кружок горел вечно у того, кто отметил задачу
     выполненной, ни разу не открыв её карточку.
     """
-    result = await session.execute(
-        select(func.count(Task.id)).where(
-            Task.to_user_id == user_id,
-            Task.is_read.is_(False),
-            Task.section_seen.is_(False),
-            Task.status.in_(TASK_STATUSES_OPEN),
-        )
-    )
-    return result.scalar() or 0
+    return await session.scalar(select(func.count(Task.id)).where(_open_tasks_for(user_id), _UNSEEN_TASK)) or 0
 
 
 async def open_tasks_count(session: AsyncSession, user_id: int) -> int:
-    result = await session.execute(
-        select(func.count(Task.id)).where(Task.to_user_id == user_id, Task.status.in_(TASK_STATUSES_OPEN))
-    )
-    return result.scalar() or 0
+    return await session.scalar(select(func.count(Task.id)).where(_open_tasks_for(user_id))) or 0
 
 
-async def new_event_tasks_count(session: AsyncSession, member_id: int | None) -> int:
-    """Непрочитанные задачи мероприятий, назначенные этому человеку. Входят в
-    общий счётчик «Задач» вместе с обычными: для человека это одна и та же
-    работа, и кружок у неё один (см. api/routers/context.py).
-
-    Закрытые сюда не входят по той же причине, что и у обычных задач. У этих
-    оно вдобавок вылезло на живых данных: задачи, выполненные до того, как
-    отметку о прочтении вообще стали ставить, остались бы непрочитанными
-    навсегда, и кружок у человека не погас бы уже никогда.
-    """
-    if member_id is None:
-        return 0
-    result = await session.execute(
+def _new_event_tasks_query(member_id: int):
+    return (
         select(func.count(EventTaskAssignee.id))
         .join(EventTask, EventTask.id == EventTaskAssignee.task_id)
         .where(
@@ -76,7 +61,28 @@ async def new_event_tasks_count(session: AsyncSession, member_id: int | None) ->
             EventTask.status.not_in((EVENT_STATUS_DONE, EVENT_STATUS_CANCELLED)),
         )
     )
-    return result.scalar() or 0
+
+
+async def cabinet_task_counts(
+    session: AsyncSession, user_id: int, member_id: int | None,
+) -> tuple[int, int, int]:
+    """Compute pending reviews, unseen arrivals and open direct tasks together."""
+    open_tasks = _open_tasks_for(user_id)
+    unseen_reviews = and_(
+        Task.from_user_id == user_id,
+        Task.status == "review",
+        Task.review_is_read.is_(False),
+        Task.review_section_seen.is_(False),
+    )
+    unseen_arrivals = func.count(Task.id).filter(open_tasks, _UNSEEN_TASK)
+    if member_id is not None:
+        unseen_arrivals += _new_event_tasks_query(member_id).scalar_subquery()
+
+    reviews, arrivals, opened = (await session.execute(
+        select(func.count(Task.id).filter(unseen_reviews), unseen_arrivals, func.count(Task.id).filter(open_tasks))
+        .where(or_(open_tasks, unseen_reviews))
+    )).one()
+    return reviews, arrivals, opened
 
 
 async def new_purchases_count(session: AsyncSession, user: User) -> int:

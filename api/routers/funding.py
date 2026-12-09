@@ -1,5 +1,4 @@
 """Monthly allocation and issuance: the same records for coordinator and region."""
-import asyncio
 import re
 from datetime import date
 from typing import Annotated
@@ -12,7 +11,7 @@ from api.auth import get_current_user, get_db
 from database.models import User
 from services import funding
 from services.funding_export import workbook
-from services.report_downloads import generation_slots, save_export, decode_ticket
+from services.report_downloads import generation_slot, save_export, decode_ticket
 from utils.tz import today as tz_today
 
 router=APIRouter(prefix='/funding',tags=['funding'])
@@ -104,8 +103,7 @@ async def history(plan_id:int,skip:int=Query(0,ge=0,le=100000),user:User=Depends
 
 @router.post('/export')
 async def export(month:Month|None=None,region_id:int|None=Query(None,gt=0),user:User=Depends(get_current_user),session:AsyncSession=Depends(get_db)):
-    if generation_slots.locked():raise HTTPException(429,'Файлы уже формируются. Повторите позже')
-    async with generation_slots:
+    async with generation_slot('Файлы уже формируются. Повторите позже') as render:
         selected_month = month_date(month)
         async with session.begin():
             # sqlite3's legacy transaction mode does not start a transaction
@@ -121,7 +119,9 @@ async def export(month:Month|None=None,region_id:int|None=Query(None,gt=0),user:
                 raise HTTPException(413, 'Выберите один регион для выгрузки')
             ledger = await funding.entries(session, user, selected_month, region_id, limit=10000)
         if ledger['has_more']:raise HTTPException(413,'Слишком много выдач. Выберите один регион')
-        content=await asyncio.to_thread(workbook,data,ledger['items'])
+        content=await render(workbook,data,ledger['items'])
         filename='funding_'+data['month']+'.xlsx'
-        ticket=await save_export(content,user.id,region_id or 0,'xlsx',filename,kind='funding',region_ids=ids,includes_department=department)
+        ticket = await save_export(content, user.id, region_id or 0, 'xlsx', filename,
+                                   kind='funding', region_ids=ids, includes_department=department,
+                                   run_worker=render)
     return {'url':f"/api/reports/files/{decode_ticket(ticket)['file']}?t={ticket}",'filename':filename,'expires_in':600}

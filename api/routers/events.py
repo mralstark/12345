@@ -28,7 +28,7 @@ from database.models import (
 from services.event_mutations import reserve_event_write
 from services.recurring_events import RECURRENCE_RULES, materialize_event
 from utils.access import actor_cell, require_edit, require_same_cell, require_view
-from utils.balance_calc import get_event_fact, get_event_income
+from utils.balance_calc import get_event_fact, get_event_facts, get_event_income
 from utils.notify import escape_telegram_html, notify_telegram
 from utils.parser import format_date_ru
 from utils.tz import today as tz_today
@@ -140,11 +140,16 @@ async def list_events(
     if status:
         stmt = stmt.where(Event.status == status)
 
-    result = await session.execute(stmt.limit(200))
-    items = []
-    for event, responsible in result.all():
-        fact = await get_event_fact(session, event.id, cell.id if cell else None) if event.planned_budget is not None else None
-        items.append(event_dict(event, responsible_name=responsible, fact=fact))
+    rows = (await session.execute(stmt.limit(200))).all()
+    budgeted_ids = [event.id for event, _ in rows if event.planned_budget is not None]
+    facts = await get_event_facts(session, budgeted_ids, cell.id if cell else None)
+    items = [
+        event_dict(
+            event, responsible_name=responsible,
+            fact=facts.get(event.id, 0) if event.planned_budget is not None else None,
+        )
+        for event, responsible in rows
+    ]
 
     return {"items": items,
             "seen_cursor": max((e["id"] for e in items if e["status"] == "planned" and e["date"] >= tz_today().isoformat()), default=0),

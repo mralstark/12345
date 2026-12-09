@@ -28,6 +28,7 @@ async function scenario(browser, role, membership, width, variant = 'content', o
   let statusChanges = 0;
   let taskBoxRequests = [];
   let profileLoadGate = null;
+  const academyReplies = new Map();
   let taskVisitGate = null;
   let browserMismatchGate = null;
   let cabinetReloadGate = null;
@@ -105,6 +106,12 @@ async function scenario(browser, role, membership, width, variant = 'content', o
       }
     }
     if (cabinetReloadGate && route.request().isNavigationRequest()) await cabinetReloadGate;
+    const academyReply = academyReplies.get(url.pathname);
+    if (academyReply) {
+      if (academyReply.delay) await new Promise(resolve => setTimeout(resolve, academyReply.delay));
+      if (academyReply.gate) await academyReply.gate;
+      if (academyReply.status) return route.fulfill({status:academyReply.status, json:{detail:'Учебный отказ доступа'}});
+    }
     let body, status = 200;
     if (url.pathname === '/api/auth/options') body = { vk: false };
     else if (url.pathname === '/api/auth/browser/status' && options.searchBack === 'browser') body = {authenticated:true,registration:false};
@@ -424,7 +431,103 @@ async function scenario(browser, role, membership, width, variant = 'content', o
     return evidence;
   }
 
+  async function checkAcademyLoading() {
+    const root = page.locator('#view');
+    const books = root.locator('.academy-book');
+    const terms = root.locator('.academy-term');
+    const select = section => root.locator('[data-academy-section="' + section + '"]');
+    const home = async () => {
+      await goTab('home');
+      await root.locator('#feedRecent').waitFor();
+    };
+    const mePath = '/api/me';
+    const booksPath = '/api/academy/books';
+    const termsPath = '/api/academy/vocabulary';
+    const reply = (path, timeout = 5000) => page.waitForResponse(response => new URL(response.url()).pathname === path, {timeout});
+    if (options.academyLoading === 'measure') {
+      const meDelay = 500;
+      const materialsDelay = 450;
+      academyReplies.set(mePath, {delay:meDelay});
+      academyReplies.set(booksPath, {delay:materialsDelay});
+      academyReplies.set(termsPath, {delay:materialsDelay});
+      const samples = [];
+      for (let index = 0; index < 7; index++) {
+        let started = performance.now();
+        await goTab('character');
+        await books.first().waitFor();
+        const libraryMs = Math.round(performance.now() - started);
+        started = performance.now();
+        await select('vocabulary').click();
+        await terms.first().waitFor();
+        samples.push({libraryMs, vocabularyMs:Math.round(performance.now() - started)});
+        await select('library').click();
+        await books.first().waitFor();
+        await home();
+      }
+      return {mode:options.mode, meDelay, materialsDelay, samples};
+    }
+
+    function defer(path, status) {
+      let release;
+      const gate = new Promise(resolve => { release = resolve; });
+      academyReplies.set(path, {gate, status});
+      return () => { academyReplies.delete(path); release(); };
+    }
+    const evidence = microProgress = {mode:options.mode};
+    const catalogueReads = () => requests.filter(request => [booksPath, termsPath, '/api/ball/course'].includes(request.path));
+    assert.deepEqual(catalogueReads(), [], 'Catalogue reads begin when the user opens Academy');
+    let release = defer(mePath);
+    try {
+      const [catalogue] = await Promise.all([reply(booksPath, 1500), goTab('character')]);
+      assert.equal(catalogue.status(), 200);
+      assert.deepEqual(catalogueReads().map(request => request.path), [booksPath]);
+      assert.equal(await books.count(), 0, 'Catalogue rows must wait for the fresh account context');
+      assert.equal(await root.locator('.section-skeleton').count(), 1);
+    } finally { release(); }
+    await books.first().waitFor();
+    evidence.contextGatesCatalogue = true;
+
+    const query = root.locator('#academySearch');
+    await query.fill('историю');
+    academyReplies.set(termsPath, {status:403});
+    await select('vocabulary').click();
+    await root.getByText('Материал недоступен.', {exact:true}).waitFor();
+    assert.equal(await terms.count(), 0);
+    academyReplies.delete(termsPath);
+    await root.locator('#academyRetry').click();
+    await terms.first().waitFor();
+    await select('library').click();
+    await books.first().waitFor();
+    assert.equal(await query.inputValue(), 'историю');
+    evidence.materialDenialCanRetry = true;
+
+    release = defer(termsPath);
+    try {
+      await Promise.all([page.waitForRequest(request => new URL(request.url()).pathname === termsPath), select('vocabulary').click()]);
+      await home();
+      const pending = reply(termsPath);
+      release();
+      await pending;
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      assert.equal(await terms.count(), 0);
+      assert.equal(await root.locator('#feedRecent').count(), 1);
+    } finally { release(); }
+    evidence.lateCatalogueIgnored = true;
+
+    release = defer(mePath, 401);
+    try {
+      const [catalogue] = await Promise.all([reply(termsPath, 1500), goTab('character')]);
+      assert.equal(catalogue.status(), 200);
+      assert.equal(await terms.count(), 0);
+    } finally { release(); }
+    await root.getByText('Не удалось загрузить раздел', {exact:true}).waitFor();
+    assert.equal(await terms.count(), 0, 'An expired account must not display a completed catalogue response');
+    evidence.expiredContextHidesCatalogue = true;
+    return evidence;
+  }
+
   async function runMicroInteractions() {
+    if (options.academyLoading) return checkAcademyLoading();
     if (options.browserAccountSwitch) {
       const evidence = microProgress = {mode:options.mode, navigationFailures:[]};
       page.on('requestfailed', request => {
@@ -1080,6 +1183,9 @@ async function scenario(browser, role, membership, width, variant = 'content', o
     if (microChecks) {
       for (const options of [
         { mode:'private-loading', width:390, privateLoading:true },
+        { mode:'academy-loading-browser', width:390, searchBack:'browser', academyLoading:'verify' },
+        { mode:'academy-loading-telegram', width:390, searchBack:'telegram', academyLoading:'verify' },
+        { mode:'academy-timing', width:390, searchBack:'telegram', academyLoading:'measure' },
         { mode:'browser-account-switch', width:390, searchBack:'browser', browserAccountSwitch:true, reducedMotion:'no-preference' },
         { mode:'task-detail', width:390, searchBack:'telegram', taskDetail:true },
         { mode:'task-detail-late', width:390, searchBack:'telegram', taskDetail:true, taskDetailLate:true },
@@ -1097,8 +1203,7 @@ async function scenario(browser, role, membership, width, variant = 'content', o
         { mode: 'hover', reducedMotion: 'reduce', hoverCheck: true },
         { mode: 'touch', reducedMotion: 'reduce', touchCheck: true },
       ]) {
-        // Keep this narrow regression opt-in: PRODUCT_MICRO_CHECK=1 PRODUCT_MICRO_MODE=hover.
-        if (options.hoverCheck && process.env.PRODUCT_MICRO_MODE !== options.mode) continue;
+        if ((options.hoverCheck || options.academyLoading === 'measure') && process.env.PRODUCT_MICRO_MODE !== options.mode) continue;
         if (process.env.PRODUCT_MICRO_MODE && options.mode !== process.env.PRODUCT_MICRO_MODE) continue;
         if (browserEngine === 'webkit' && options.reducedTransparency) continue;
         results.push(await scenario(browser, options.role || 'participant', 'activist', options.width || 390, 'content', { ...options, micro: true, longContent: true }));

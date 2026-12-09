@@ -160,19 +160,23 @@ async def search_members(
     if len(needle) < 2:
         return {"items": []}
 
-    stmt = select(Member).where(Member.region_id.in_(region_ids), Member.is_active.is_(True))
+    stmt = select(Member.id, Member.full_name, Member.region_id).where(
+        Member.region_id.in_(region_ids), Member.is_active.is_(True),
+    )
     cell = await actor_cell(session, user)
     if cell is not None:
         stmt = stmt.where(Member.cell_id == cell.id)
-    rows = sorted((await session.execute(stmt.order_by(Member.id))).scalars().all(), key=lambda m: (m.full_name.casefold(), m.id))
-    matches = [m for m in rows if needle in m.full_name.casefold().replace("ё", "е")][:15]
+    rows = (await session.execute(stmt)).all()
+    matches = sorted(
+        (row for row in rows if needle in row.full_name.casefold().replace("ё", "е")),
+        key=lambda row: (row.full_name.casefold(), row.id),
+    )[:15]
+    if not matches:
+        return {"items": []}
 
-    existing_ids = {
-        row[0]
-        for row in (
-            await session.execute(select(User.member_id).where(User.member_id.in_([m.id for m in matches])))
-        ).all()
-    }
+    existing_ids = set(await session.scalars(
+        select(User.member_id).where(User.member_id.in_([row.id for row in matches]))
+    ))
     return {
         "items": [
             {"id": m.id, "full_name": m.full_name, "region_id": m.region_id, "has_account": m.id in existing_ids}

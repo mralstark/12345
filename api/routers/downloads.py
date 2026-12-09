@@ -10,7 +10,7 @@ from api.auth import get_current_user, get_db
 from api.routers.documents import authorized_document
 from api.routers.finance import export_csv
 from database.models import Document, User
-from services.report_downloads import decode_ticket, generation_slots, save_export
+from services.report_downloads import decode_ticket, generation_slot, save_export
 from services.academy_materials import authorized_book
 from utils.access import actor_cell
 
@@ -34,13 +34,12 @@ async def prepare(
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
 ) -> dict:
-    if generation_slots.locked():
-        raise HTTPException(429, "Файлы уже формируются. Попробуйте немного позже")
-    async with generation_slots:
+    async with generation_slot("Файлы уже формируются. Попробуйте немного позже") as render:
         scope = None
         if payload.kind == "cells":
             from services.cell_exports import prepare_cells
-            content, scope = await prepare_cells(session, user, payload.region_id, payload.mode, payload.cell_id)
+            content, scope = await prepare_cells(session, user, payload.region_id, payload.mode, payload.cell_id,
+                                                 render=render)
             suffix, filename, region_id = "xlsx", "cells_" + payload.mode + ".xlsx", scope[0]
         elif payload.kind == "finance":
             if payload.region_id is None:
@@ -71,6 +70,7 @@ async def prepare(
                                    document_id=payload.document_id if payload.kind == "document" else None,
                                    book_id=book.id if payload.kind == "academy_book" else None,
                                    region_ids=scope,
-                                   book_revision=book.source_sha256 if payload.kind == "academy_book" else None)
+                                   book_revision=book.source_sha256 if payload.kind == "academy_book" else None,
+                                   run_worker=render)
     return {"url": f"/api/reports/files/{decode_ticket(ticket)['file']}?t={ticket}",
             "filename": filename, "expires_in": 600}

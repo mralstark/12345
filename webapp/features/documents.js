@@ -4,7 +4,8 @@ import {
 } from "../app.js";
 import {
   api,
-  download
+  download,
+  idempotencyKey
 } from "../core/http.js";
 import {
   canEdit, dateShort, esc, fail, fieldError,
@@ -157,6 +158,7 @@ async function uploadModal() {
       loadEvents();
       const clearUploadError = () => formDialog.querySelector('.action-error')?.remove();
       fileInput.addEventListener('change', clearUploadError);
+      let uploadAttempt = null;
       submitOnce(save, 'Загружаю…', async () => {
         if (!current()) return;
         clearUploadError();
@@ -166,20 +168,32 @@ async function uploadModal() {
           fieldError('docFile','Выберите файл одного из указанных форматов.');
           return;
         }
+        const title = formDialog.querySelector('#docTitle').value.trim() || file.name;
+        const docType = formDialog.querySelector('#docType').value;
+        const eventId = eventSelect.value;
+        if (!uploadAttempt || uploadAttempt.file !== file || uploadAttempt.title !== title ||
+            uploadAttempt.docType !== docType || uploadAttempt.eventId !== eventId) {
+          uploadAttempt = {file, title, docType, eventId, key:idempotencyKey()};
+        }
         const form = new FormData();
         form.append('region_id', regionId);
-        form.append('title', document.getElementById('docTitle').value.trim() || file.name);
-        form.append('doc_type', document.getElementById('docType').value);
-        const eventId = eventSelect.value;
+        form.append('title', title);
+        form.append('doc_type', docType);
         if (eventId) form.append('event_id', eventId);
         form.append('file', file);
         try {
-          await api('/documents', { method: 'POST', body: form });
+          await api('/documents', {
+            method: 'POST', body: form, headers: {'Idempotency-Key':uploadAttempt.key},
+          });
           toast('Загружено');
           if (!isCurrentDialog(formDialog)) return;
           closeModal();
           if (formGeneration === viewGen && state.tab === 'documents') startRender(renderDocuments);
-        } catch (error) { if (isCurrentDialog(formDialog)) fail(error, save); }
+        } catch (error) {
+          if (!isCurrentDialog(formDialog)) return;
+          if (error.status === 410) uploadAttempt = null;
+          fail(error, save);
+        }
       });
     });
 }

@@ -1,6 +1,5 @@
 """Экспорт отчёта по региону одним файлом: XLSX или PDF (ТЗ §13)."""
 
-import asyncio
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
@@ -15,7 +14,7 @@ from services.reports import gather_region_report
 from utils.access import actor_cell, require_view
 from utils.period import resolve_period
 from utils.report_export import build_region_pdf, build_region_xlsx
-from services.report_downloads import decode_ticket, export_path, generation_slots, save_export
+from services.report_downloads import decode_ticket, export_path, generation_slot, save_export
 
 router = APIRouter(prefix="/reports", tags=["reports"])
 
@@ -33,6 +32,7 @@ async def _build_region_report(
     offset: int,
     user: User,
     session: AsyncSession,
+    render,
 ) -> Response:
     await require_view(session, user, region_id)
     if await actor_cell(session, user) is not None:
@@ -50,10 +50,10 @@ async def _build_region_report(
     # ядро на сервере одно. Пока отчёт строился прямо здесь, кабинет замирал
     # для всех остальных — не только для того, кто заказал отчёт.
     if format == "xlsx":
-        payload = await asyncio.to_thread(build_region_xlsx, report)
+        payload = await render(build_region_xlsx, report)
         media_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     else:
-        payload = await asyncio.to_thread(build_region_pdf, report)
+        payload = await render(build_region_pdf, report)
         media_type = "application/pdf"
 
     filename = f"Отчёт_{safe_region}_{start:%Y-%m-%d}_{end:%Y-%m-%d}.{format}"
@@ -73,10 +73,8 @@ async def region_report(
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
 ) -> Response:
-    if generation_slots.locked():
-        raise HTTPException(429, "Отчёты уже формируются. Попробуйте немного позже")
-    async with generation_slots:
-        return await _build_region_report(region_id, format, period, offset, user, session)
+    async with generation_slot("Отчёты уже формируются. Попробуйте немного позже") as render:
+        return await _build_region_report(region_id, format, period, offset, user, session, render)
 
 
 @router.post("/region/file")
@@ -89,12 +87,10 @@ async def prepare_region_report(
     session: AsyncSession = Depends(get_db),
 ) -> dict:
     # Backpressure before any expensive work; API reads stay responsive.
-    if generation_slots.locked():
-        raise HTTPException(429, "Отчёты уже формируются. Попробуйте немного позже")
-    async with generation_slots:
-        response = await _build_region_report(region_id, format, period, offset, user, session)
+    async with generation_slot("Отчёты уже формируются. Попробуйте немного позже") as render:
+        response = await _build_region_report(region_id, format, period, offset, user, session, render)
         filename = f"report_{region_id}.{format}"
-        ticket = await save_export(response.body, user.id, region_id, format, filename)
+        ticket = await save_export(response.body, user.id, region_id, format, filename, run_worker=render)
     file_id = decode_ticket(ticket)["file"]
     return {"url": f"/api/reports/files/{file_id}?t={ticket}", "filename": filename, "expires_in": 600}
 

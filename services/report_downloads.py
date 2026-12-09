@@ -8,10 +8,12 @@ import asyncio
 import hashlib
 import hmac
 import json
+import logging
 import os
 import re
 import secrets
 import time
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import HTTPException
@@ -21,6 +23,7 @@ from utils.storage import ensure_storage_capacity
 from utils.private_files import write_private_file
 from utils.data_crypto import DataEncryptionError, decrypt_bytes, encrypt_bytes
 
+logger = logging.getLogger(__name__)
 TTL = 600
 MAX_FILE_BYTES = 20 * 1024 * 1024
 MAX_CACHE_BYTES = 256 * 1024 * 1024
@@ -28,6 +31,47 @@ generation_slots = asyncio.Semaphore(2)
 _cache_lock = asyncio.Lock()
 _FORMATS = {"xlsx": "xlsx", "pdf": "pdf", "csv": "csv", "docx": "docx", "pptx": "pptx", "txt": "txt"}
 _FILE_ID = re.compile(r"[a-f0-9]{48}\.(xlsx|pdf|csv|docx|pptx|txt)")
+
+
+async def _await_worker(worker, on_cancel):
+    try:
+        return await asyncio.shield(worker)
+    except asyncio.CancelledError:
+        if on_cancel is not None:
+            on_cancel(worker)
+        raise
+
+
+@asynccontextmanager
+async def generation_slot(detail: str):
+    if generation_slots.locked():
+        raise HTTPException(429, detail)
+    await generation_slots.acquire()
+    worker = None
+
+    async def render(function, *args, on_cancel=None):
+        nonlocal worker
+        if worker is not None and not worker.done():
+            raise RuntimeError("An export worker is already running in this slot")
+        worker = asyncio.create_task(asyncio.to_thread(function, *args))
+        return await _await_worker(worker, on_cancel)
+
+    def release(completed):
+        if not completed.cancelled():
+            completed.exception()  # A disconnected client no longer awaits the result.
+        generation_slots.release()
+
+    try:
+        yield render
+    finally:
+        # Cancelling the request must stop publication immediately. The thread
+        # cannot be cancelled, and still owns capacity until it finishes.
+        if worker is None:
+            generation_slots.release()
+        elif worker.done():
+            release(worker)
+        else:
+            worker.add_done_callback(release)
 
 
 def _signature(raw: str) -> str:
@@ -79,13 +123,15 @@ async def save_export(payload: bytes, user_id: int, region_id: int, format: str,
                       *, kind: str = "report", cell_id: int | None = None,
                       document_id: int | None = None, book_id: int | None = None,
                       book_revision: str | None = None, region_ids: list[int] | None = None,
-                      includes_department: bool = False) -> str:
+                      includes_department: bool = False, run_worker=None) -> str:
     if not isinstance(format, str) or format not in _FORMATS:
         raise HTTPException(400, "Формат файла не поддерживается")
     suffix = _FORMATS[format]
     if len(payload) > MAX_FILE_BYTES:
         raise HTTPException(413, "Отчёт слишком большой. Выберите более короткий период")
-    async with _cache_lock:
+    await _cache_lock.acquire()
+    cleanup_owns_lock = False
+    try:
         # Verify the cache parent before creating or cleaning any files.
         export_path("0" * 48 + "." + suffix)
         directory = cache_dir()
@@ -107,7 +153,29 @@ async def save_export(payload: bytes, user_id: int, region_id: int, format: str,
             raise HTTPException(507, str(exc)) from exc
         file_id = secrets.token_hex(24) + "." + suffix
         path = export_path(file_id)
-        await asyncio.to_thread(write_private_file, path, payload)
+
+        def finish_after_cancel(worker):
+            nonlocal cleanup_owns_lock
+
+            def cleanup(completed):
+                try:
+                    if not completed.cancelled() and completed.exception() is None:
+                        path.unlink(missing_ok=True)
+                except OSError:
+                    logger.warning("Could not remove a cancelled report export")
+                finally:
+                    _cache_lock.release()
+
+            # Keep quota accounting serialized until the actual write and
+            # cleanup finish. The request returns without issuing a ticket.
+            worker.add_done_callback(cleanup)
+            cleanup_owns_lock = True
+
+        if run_worker is None:
+            worker = asyncio.create_task(asyncio.to_thread(write_private_file, path, payload))
+            await _await_worker(worker, finish_after_cancel)
+        else:
+            await run_worker(write_private_file, path, payload, on_cancel=finish_after_cancel)
         data = {"uid": user_id, "rid": region_id, "file": file_id, "name": filename, "exp": int(now) + TTL,
                 "kind": kind, "cell_id": cell_id, "document_id": document_id,
                 "book_id": book_id, "book_revision": book_revision}
@@ -117,3 +185,6 @@ async def save_export(payload: bytes, user_id: int, region_id: int, format: str,
             data["includes_department"] = True
         raw = encrypt_bytes(json.dumps(data, ensure_ascii=False).encode(), "download-ticket")
         return raw + "." + _signature(raw)
+    finally:
+        if not cleanup_owns_lock:
+            _cache_lock.release()

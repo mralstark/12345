@@ -1,7 +1,8 @@
+from datetime import date
 from io import BytesIO
 import pytest
 from openpyxl import load_workbook
-from database.models import Member, Transaction, User
+from database.models import Member, Transaction, UniversityCell, User
 from tests.conftest import login
 
 async def prepared(client, mode='all', region_id=None):
@@ -56,6 +57,38 @@ async def test_finance_keeps_unassigned_regional_money_out(client,session,world)
     file=await client.get(response.json()['url'])
     wb=load_workbook(BytesIO(file.content))
     assert wb['Финансы']['D2'].value==123.45
+
+
+async def test_cell_workbook_counts_and_order_use_cell_and_region(client, session, world):
+    own_region = world["moscow"].id
+    other_region = world["tula"].id
+    cell = UniversityCell(region_id=own_region, name="Учебная ячейка")
+    session.add(cell)
+    await session.flush()
+    session.add_all([
+        Member(region_id=own_region, cell_id=cell.id, full_name="Яков Тестов"),
+        Member(region_id=own_region, cell_id=cell.id, full_name="Анна Тестова"),
+        Member(region_id=own_region, cell_id=cell.id, full_name="Архив", is_active=False),
+        Member(region_id=other_region, cell_id=cell.id, full_name="Старое несогласованное назначение"),
+        Transaction(region_id=own_region, cell_id=cell.id, type="expense", amount=100, date=date(2026, 12, 9)),
+        Transaction(region_id=own_region, cell_id=cell.id, type="income", amount=300, date=date(2026, 12, 8)),
+        Transaction(region_id=other_region, cell_id=cell.id, type="income", amount=500, date=date(2026, 12, 7)),
+    ])
+    await session.commit()
+    login(world["superuser"])
+    for mode in ("list", "all"):
+        response = await prepared(client, mode)
+        assert response.status_code == 200
+        file = await client.get(response.json()["url"])
+        assert file.status_code == 200
+        workbook = load_workbook(BytesIO(file.content))
+        record = next(row for row in workbook["Ячейки"].iter_rows(values_only=True) if row[2] == cell.name)
+        assert record[6] == 2
+        if mode == "all":
+            roster = [row[2] for row in workbook["Состав"].iter_rows(values_only=True) if row[1] == cell.name]
+            assert roster == ["Анна Тестова", "Яков Тестов"]
+            operations = [row[4] for row in workbook["Операции"].iter_rows(values_only=True) if row[1] == cell.name]
+            assert operations == [3, 1]
 
 async def test_status_validation_and_empty_forming_cell(client, session, world):
     login(world['leader_moscow']);cell=world['mgimo']

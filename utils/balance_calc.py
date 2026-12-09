@@ -62,13 +62,27 @@ async def get_category_breakdown(
     return [(name or "Без категории", emoji, total or 0) for name, emoji, total in result.all()]
 
 
-async def _event_amount(session: AsyncSession, event_id: int, tx_type: str, cell_id: int | None) -> int:
+def _event_amount_query(tx_type: str, cell_id: int | None):
     stmt = select(func.sum(Transaction.amount)).join(Event, Event.id == Transaction.event_id).where(
-        Event.id == event_id, Transaction.region_id == Event.region_id, Transaction.type == tx_type
+        Transaction.region_id == Event.region_id, Transaction.type == tx_type
     )
     if cell_id is not None:
         stmt = stmt.where(Transaction.cell_id == cell_id)
-    return await session.scalar(stmt) or 0
+    return stmt
+
+
+async def _event_amount(session: AsyncSession, event_id: int, tx_type: str, cell_id: int | None) -> int:
+    return await session.scalar(_event_amount_query(tx_type, cell_id).where(Event.id == event_id)) or 0
+
+
+async def get_event_facts(
+    session: AsyncSession, event_ids: list[int], cell_id: int | None = None,
+) -> dict[int, int]:
+    """Get actual expenses for the budgeted events on an authorized page."""
+    if not event_ids:
+        return {}
+    stmt = _event_amount_query("expense", cell_id).add_columns(Event.id).where(Event.id.in_(event_ids)).group_by(Event.id)
+    return {event_id: total for total, event_id in await session.execute(stmt)}
 
 
 async def get_event_fact(session: AsyncSession, event_id: int, cell_id: int | None = None) -> int:

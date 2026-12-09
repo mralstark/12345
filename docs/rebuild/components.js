@@ -86,13 +86,14 @@ byId('retry-list').addEventListener('click', () => {
 renderTasks();
 
 byId('meeting-date').addEventListener('input', event => {
-  const date = event.target.valueAsDate;
-  if (!date) {
+  const value = event.target.value;
+  const date = event.target.valueAsDate ?? new Date(value + 'T00:00:00Z');
+  if (Number.isNaN(date.getTime())) {
     byId('agenda').textContent = 'Выберите дату встречи.';
     return;
   }
   const label = date.toLocaleDateString('ru-RU', {day: 'numeric', month: 'long', timeZone: 'UTC'});
-  const schedule = event.target.value === '2026-12-05' ? 'в 12:00 · Обсуждение программы' : '· Встреч нет';
+  const schedule = value === '2026-12-05' ? 'в 12:00 · Обсуждение программы' : '· Встреч нет';
   byId('agenda').textContent = label + ' ' + schedule;
 });
 
@@ -131,6 +132,7 @@ byId('mark-read').addEventListener('click', () => {
 
 const editor = byId('message');
 const dialog = byId('dialog');
+const attachment = byId('attachment');
 const fileInput = byId('file');
 let attachmentName = '';
 function updateDraft() {
@@ -151,7 +153,7 @@ byId('discard').addEventListener('click', () => {
   clearDraft();
   byId('thread-status').textContent = 'Черновик очищен.';
 });
-byId('attachment').addEventListener('click', () => {
+attachment.addEventListener('click', () => {
   fileInput.value = '';
   byId('add-file').disabled = true;
   dialog.returnValue = 'cancel';
@@ -163,6 +165,7 @@ dialog.addEventListener('close', () => {
     attachmentName = fileInput.files[0].name;
     updateDraft();
   }
+  attachment.focus({preventScroll:true});
 });
 byId('composer').addEventListener('submit', event => {
   event.preventDefault();

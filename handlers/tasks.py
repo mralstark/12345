@@ -17,6 +17,7 @@ from database.models import (
     TASK_STATUS_DONE,
     TASK_STATUS_IN_PROGRESS,
     TASK_STATUS_LABELS,
+    TASK_STATUS_REVIEW,
     Task,
     User,
 )
@@ -42,6 +43,7 @@ PAGE_SIZE = 8
 STATUS_ICONS = {
     "new": "🆕",
     "in_progress": "⏳",
+    "review": "📤",
     "done": "✅",
     "overdue": "🔴",
     "cancelled": "🚫",
@@ -133,7 +135,10 @@ async def tasks_outbox(callback: CallbackQuery) -> None:
 async def task_open(callback: CallbackQuery) -> None:
     parts = callback.data.split(":")
     task_id, tab = int(parts[2]), parts[3]
+    await _render_task(callback, task_id, tab)
 
+
+async def _render_task(callback: CallbackQuery, task_id: int, tab: str) -> None:
     async with async_session() as session:
         user = await resolve_user(session, callback.from_user.id, callback.from_user.full_name)
         if user is None:
@@ -163,19 +168,23 @@ async def task_open(callback: CallbackQuery) -> None:
         lines.extend(["", escape_telegram_html(task.text)])
 
     buttons: list[list[InlineKeyboardButton]] = []
+    is_author = task.from_user_id == user.id
     if task.to_user_id == user.id and task.status in ("new", "in_progress"):
         row = []
         if task.status == "new":
             row.append(
                 InlineKeyboardButton(text="⏳ В работу", callback_data=f"task:set:{task.id}:{TASK_STATUS_IN_PROGRESS}:{tab}")
             )
-        row.append(
-            InlineKeyboardButton(text="✅ Выполнена", callback_data=f"task:set:{task.id}:{TASK_STATUS_DONE}:{tab}")
+        text, next_status = ("✅ Выполнена", TASK_STATUS_DONE) if is_author else (
+            "📤 Отправить на проверку", TASK_STATUS_REVIEW,
         )
+        row.append(InlineKeyboardButton(text=text, callback_data=f"task:set:{task.id}:{next_status}:{tab}"))
         buttons.append(row)
+    if is_author and task.status == TASK_STATUS_REVIEW:
+        buttons.append([InlineKeyboardButton(text="✅ Принять", callback_data=f"task:set:{task.id}:{TASK_STATUS_DONE}:{tab}")])
     # Снять задачу — значит убрать её совсем: отменённых задач у нас нет,
     # они не оставляют после себя строку в чужом ящике.
-    if task.from_user_id == user.id and task.status in ("new", "in_progress"):
+    if is_author and task.status in ("new", "in_progress"):
         buttons.append(
             [InlineKeyboardButton(text="🗑 Снять задачу", callback_data=f"task:del:{task.id}:{tab}")]
         )
@@ -226,14 +235,16 @@ async def task_set_status(callback: CallbackQuery) -> None:
         if task is None:
             await callback.answer("Задача не найдена", show_alert=True)
             return
+        if new_status == TASK_STATUS_DONE and task.to_user_id == user.id and task.from_user_id != user.id:
+            # Existing bot cards used "done" for the assignee's submission.
+            new_status = TASK_STATUS_REVIEW
         try:
             await change_status(session, task, user, new_status)
         except (AccessDenied, ValueError) as exc:
             await callback.answer(str(exc), show_alert=True)
             return
 
-    callback.data = f"task:open:{task_id}:{tab}"
-    await task_open(callback)
+    await _render_task(callback, task_id, tab)
 
 
 @router.callback_query(F.data == "task:new")

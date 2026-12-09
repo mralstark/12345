@@ -45,6 +45,47 @@ async function start(browser, account, width, scale=1) {
   return {context,page,errors,firstMs,jsMs};
 }
 
+async function checkDocumentRetry(page) {
+  const endpoint = origin + '/api/documents';
+  const [listing] = await Promise.all([
+    page.waitForResponse(item => item.url().startsWith(endpoint + '?') && item.request().method() === 'GET'),
+    destination(page, 'documents', 'Документы'),
+  ]);
+  await page.getByRole('button', {name:'Загрузить документ', exact:true}).click();
+  const dialog = page.getByRole('dialog', {name:'Загрузка документа'});
+  const title = 'Документ после обрыва связи';
+  const payload = Buffer.from('Учебный документ для проверки повтора');
+  await dialog.locator('#docTitle').fill(title);
+  await dialog.locator('#docFile').setInputFiles({name:'retry.txt', mimeType:'text/plain', buffer:payload});
+
+  const submit = dialog.getByRole('button', {name:'Загрузить', exact:true});
+  const waitUpload = () => page.waitForResponse(item => item.url() === endpoint && item.request().method() === 'POST');
+  const [failed] = await Promise.all([waitUpload(), submit.click()]);
+  assert.equal(failed.status(), 503);
+  await dialog.locator('.action-error').waitFor();
+  const firstKey = failed.request().headers()['idempotency-key'];
+  assert.ok(firstKey, 'The first local request carried its upload key');
+  assert.equal(await dialog.locator('#docTitle').inputValue(), title);
+  const persisted = await page.request.get(listing.url());
+  assert.equal(persisted.status(), 200);
+  const [first, ...duplicates] = (await persisted.json()).items.filter(item => item.title === title);
+  assert.ok(first && !duplicates.length);
+  const [response] = await Promise.all([waitUpload(), submit.click()]);
+  assert.equal(response.status(), 200);
+  assert.equal(response.request().headers()['idempotency-key'], firstKey);
+  const document = await response.json();
+  assert.equal(document.id, first.id);
+  await dialog.waitFor({state:'hidden'});
+
+  const displayed = page.locator('#documentRows').getByText(title, {exact:true});
+  await displayed.waitFor();
+  assert.equal(await displayed.count(), 1);
+  const download = await page.request.get(new URL(document.download_url, origin).href);
+  assert.equal(download.status(), 200);
+  assert.deepEqual(await download.body(), payload);
+  return {sameDocument:true, oneRow:true, downloadIntact:true};
+}
+
 async function checkGallery(page, picture) {
   await page.goto(origin + '/audit/components');
   const selectTheme = page.getByLabel('Тема', {exact:true});
@@ -67,7 +108,7 @@ async function checkGallery(page, picture) {
   await page.getByRole('table', {name:'Поручения'}).waitFor();
   await page.getByRole('button', {name:'Мне', exact:true}).click();
   await page.getByLabel('Дата встречи').fill('2026-12-06');
-  await page.getByText('6 декабря · Встреч нет').waitFor();
+  await page.getByText('6 декабря · Встреч нет', {exact:true}).waitFor();
   await page.getByRole('button', {name:'Вернуть на доработку'}).click();
   assert.equal(await page.getByRole('alert').innerText(), 'Укажите, что исполнителю нужно исправить.');
   const reason = page.getByLabel('Что исправить');
@@ -91,7 +132,7 @@ async function checkGallery(page, picture) {
   await attach.click();
   await page.getByRole('dialog', {name:'Вложение'}).waitFor();
   await page.keyboard.press('Escape');
-  assert.equal(await attach.evaluate(el => el === document.activeElement), true);
+  await page.locator('#attachment:focus').waitFor();
   await attach.click();
   await page.getByLabel('Файл', {exact:true}).setInputFiles({name:'Программа.txt',mimeType:'text/plain',buffer:Buffer.from('Пример')});
   await page.getByRole('button', {name:'Прикрепить'}).click();
@@ -192,6 +233,9 @@ async function main() {
             await ready(page);
             (results.switchMs ||= {})[role]=Math.round(performance.now()-switched);
             await picture(page,role+'-work');
+            if (role === 'leader' && process.env.CABINET_QA_DOCUMENT_RETRY === '1') {
+              results.documentRetry = await checkDocumentRetry(page);
+            }
           }
           if (role === 'corporant') results.gallery = await checkGallery(page, picture);
           assert.deepEqual(errors,[],role+' JS errors');

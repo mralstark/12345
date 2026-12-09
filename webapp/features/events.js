@@ -255,11 +255,10 @@ async function renderEvents(gen) {
   // видна только точка, а дату, время и статус — перенесено, отменено —
   // показывает список. Прежний переключатель «Календарь / Список» стал не
   // нужен, его место заняли рамки списка.
-  const [calendarData, listData, deadlines] = await Promise.all([
-    api('/events?region_id=' + state.regionId + '&scope=all'),
-    api('/events?region_id=' + state.regionId + '&scope=' + state.eventsScope),
-    taskDeadlines(true),
-  ]);
+  const eventsPath = '/events?region_id=' + state.regionId + '&scope=';
+  const calendarRequest = api(eventsPath + 'all');
+  const listRequest = state.eventsScope === 'all' ? calendarRequest : api(eventsPath + state.eventsScope);
+  const [calendarData, listData, deadlines] = await Promise.all([calendarRequest, listRequest, taskDeadlines(true)]);
   const calendarItems = calendarData.items.concat(deadlines);
 
   setView(
@@ -324,7 +323,9 @@ async function renderParticipantEvents(gen) {
   if (!state.myEventsScope) state.myEventsScope = 'upcoming';
   const scope = screenScopeKey();
   const pendingAtLoad = new Map(pendingRsvps);
-  const [data, deadlines] = await Promise.all([api('/events/mine?scope=all'), taskDeadlines()]);
+  const eventsRequest = api('/events/mine?scope=all');
+  const deadlinesRequest = taskDeadlines();
+  const data = await eventsRequest;
 
   const today = new Date();
   today.setHours(0, 0, 0, 0);
@@ -343,9 +344,11 @@ async function renderParticipantEvents(gen) {
     '</div>' +
     '<div class="card card--rows" id="myEventList">' + participantEventRows(byScope[state.myEventsScope].slice(0,3), state.myEventsScope) + '</div>' +
     '<button class="btn btn--ghost" id="myEventsMore"' + (byScope[state.myEventsScope].length > 3 ? '' : ' hidden') + '>Показать ещё</button>' +
-    '<div class="card" id="calRootMine"></div>'
+    '<div class="card" id="calRootMine" aria-busy="true">' +
+    '<div class="screen-loading" role="status">Загружаем календарь…</div></div>'
   , gen);
 
+  const calendar = document.getElementById('calRootMine');
   const list = document.getElementById('myEventList');
   const updateAnswer = (event, going) => {
     event.going = going;
@@ -360,17 +363,6 @@ async function renderParticipantEvents(gen) {
     const pending = pendingRsvps.get(key) || pendingAtLoad.get(key);
     if (pending) pending.then(({going}) => updateAnswer(event, going), () => {});
   }
-  renderCalendarGrid(document.getElementById('calRootMine'), data.items.concat(deadlines), state.myEventsCalendarMonth, {
-    onMonthChange: (next) => { state.myEventsCalendarMonth = next; },
-    onDayClick: (iso, dayEvents) => dayAgendaModal(iso, dayEvents, {
-      canCreate: false,
-      showRsvp: true,
-      onOpen: (id, returnToDay) => {
-        const event = dayEvents.find((e) => e.kind !== 'task' && e.id === id);
-        if (event) participantEventCard(event, updateAnswer, returnToDay);
-      },
-    }),
-  });
   acknowledgeSection('events', data.seen_cursor);
   let visibleCount = 3;
   const more = document.getElementById('myEventsMore');
@@ -400,6 +392,22 @@ async function renderParticipantEvents(gen) {
     const found = data.items.find((e) => e.id === Number(target.dataset.myEvent));
     if (found) participantEventCard(found, updateAnswer);
   };
+
+  // Встречи доступны, пока календарь ждёт дополнительные сроки задач.
+  const deadlines = await deadlinesRequest;
+  if (gen !== viewGen || screenScopeKey() !== scope || !calendar.isConnected) return;
+  renderCalendarGrid(calendar, data.items.concat(deadlines), state.myEventsCalendarMonth, {
+    onMonthChange: (next) => { state.myEventsCalendarMonth = next; },
+    onDayClick: (iso, dayEvents) => dayAgendaModal(iso, dayEvents, {
+      canCreate: false,
+      showRsvp: true,
+      onOpen: (id, returnToDay) => {
+        const event = dayEvents.find((e) => e.kind !== 'task' && e.id === id);
+        if (event) participantEventCard(event, updateAnswer, returnToDay);
+      },
+    }),
+  });
+  calendar.removeAttribute('aria-busy');
 }
 
 // Организатор — вузовская ячейка, если мероприятие её, иначе региональное

@@ -685,6 +685,14 @@ class EventAttendance(Base):
     member: Mapped["Member"] = relationship(back_populates="attendance")
 
 
+class DocumentUploadReceipt(Base):
+    """Keep the original upload claim even if its document is later removed."""
+
+    __tablename__ = "document_upload_receipts"
+    request_ref: Mapped[str] = mapped_column(String(64), primary_key=True)
+    signature: Mapped[str] = mapped_column(String(97))
+
+
 class Document(Base):
     """Файл хранится на диске сервера (STORAGE_DIR), в БД — только метаданные
     и относительный путь. Telegram file_id намеренно не используем (ТЗ §9)."""
@@ -693,6 +701,9 @@ class Document(Base):
     __table_args__ = (Index("ix_documents_region_created_id", "region_id", "created_at", "id"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    upload_request_ref: Mapped[str | None] = mapped_column(
+        ForeignKey("document_upload_receipts.request_ref"), unique=True, index=True, nullable=True,
+    )
     region_id: Mapped[int] = mapped_column(ForeignKey("regions.id"), index=True)
     event_id: Mapped[int | None] = mapped_column(ForeignKey("events.id"), nullable=True, index=True)
     title: Mapped[str] = mapped_column(protected("documents", "title"))

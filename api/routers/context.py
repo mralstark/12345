@@ -36,7 +36,7 @@ from services.news import can_post_news
 from utils.access import AccessDenied, accessible_regions, actor_cell, can_edit_region, require_view
 from utils.balance_calc import get_balance, get_cell_totals, get_totals
 from utils.counters import (
-    new_event_tasks_count,
+    cabinet_task_counts,
     new_purchases_by_region,
     new_tasks_count,
     open_tasks_count,
@@ -103,10 +103,7 @@ async def me(user: User = Depends(get_current_user), session: AsyncSession = Dep
     purchases_by_region = await new_purchases_by_region(session, user, ids)
     region_counters = {str(r.id): {"academy": pending_by_region.get(r.id, 0), "events": events_by_region.get(r.id, 0),
                                   "new_purchases": purchases_by_region.get(r.id, 0)} for r in regions}
-    reviews = (await session.execute(select(func.count(Task.id)).where(
-        Task.from_user_id == user.id, Task.status == "review", Task.review_is_read.is_(False), Task.review_section_seen.is_(False),
-    ))).scalar() or 0
-    incoming = await new_tasks_count(session, user.id) + await new_event_tasks_count(session, user.member_id)
+    reviews, incoming, open_tasks = await cabinet_task_counts(session, user.id, user.member_id)
     from services.funding import scope as funding_scope
     try:
         _, funding_manager, funding_department = await funding_scope(session, user)
@@ -159,7 +156,7 @@ async def me(user: User = Depends(get_current_user), session: AsyncSession = Dep
             # Одна цифра на всю работу: задачи мероприятий теперь приходят
             # в тот же ящик, что и обычные, — значит и кружок у них общий.
             "new_tasks": incoming,
-            "open_tasks": await open_tasks_count(session, user.id),
+            "open_tasks": open_tasks,
             "new_purchases": sum(purchases_by_region.values()),
             # Вкладка «Заявки» пока только у superuser (api/routers/applications.py) —
             # не считаем лишний раз для остальных ролей.

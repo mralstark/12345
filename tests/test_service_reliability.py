@@ -1,8 +1,10 @@
 """Regression tests for exports, expiring media, browser sessions and headcounts."""
+import asyncio
 import io
 import uuid
 import time
 from datetime import date, timedelta
+from threading import Event as ThreadEvent
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
@@ -13,6 +15,8 @@ from sqlalchemy import select, update
 from api.auth import ensure_impersonation_read_only
 from api.main import app
 from api.rate_limit import _limiter
+from api.routers import reports
+from database.db import async_session
 from database.models import BrowserSession, Event, NewsPhoto, NewsPost, Region, User
 from services.browser_login import (
     BROWSER_ACTOR_HEADER, BROWSER_CHANGED_HEADER, COOKIE_NAME, approve, create_session, digest, pending_code,
@@ -369,3 +373,140 @@ async def test_export_limit_covers_legacy_and_new_routes(client, world):
     finally:
         generation_slots.release()
         generation_slots.release()
+
+
+async def test_cancelled_report_holds_its_slot_until_the_renderer_finishes(client, world, monkeypatch, tmp_path):
+    from services import report_downloads
+
+    user = world["leader_moscow"]
+    region_id = world["moscow"].id
+    login(user)
+    loop = asyncio.get_running_loop()
+    started = asyncio.Event()
+    finished = asyncio.Event()
+    release = ThreadEvent()
+    payload = b"synthetic report bytes"
+
+    def render(_report):
+        if not started.is_set():
+            loop.call_soon_threadsafe(started.set)
+            assert release.wait(10)
+            loop.call_soon_threadsafe(finished.set)
+        return payload
+
+    monkeypatch.setattr(reports, "build_region_xlsx", render)
+    monkeypatch.setattr(report_downloads, "STORAGE_DIR", tmp_path)
+    monkeypatch.setattr("utils.private_files.STORAGE_DIR", tmp_path)
+
+    async def prepare():
+        async with async_session() as request_session:
+            return await reports.prepare_region_report(region_id=region_id, format="xlsx", period="year",
+                                                       offset=0, user=user, session=request_session)
+
+    slots = report_downloads.generation_slots
+    await slots.acquire()
+    request = asyncio.create_task(prepare())
+    url = f"/api/reports/region/file?region_id={region_id}"
+    try:
+        await asyncio.wait_for(started.wait(), 5)
+        request.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(request, 3)
+        assert not finished.is_set()
+        assert (await client.post(url)).status_code == 429
+        assert not list(tmp_path.rglob("*.xlsx"))
+    finally:
+        release.set()
+        slots.release()
+
+    await asyncio.wait_for(finished.wait(), 5)
+    retry = await client.post(url)
+    assert retry.status_code == 200
+    assert len(list(tmp_path.rglob("*.xlsx"))) == 1
+    download = await client.get(retry.json()["url"])
+    assert download.status_code == 200 and download.content == payload
+
+
+@pytest.mark.parametrize("fsync_fails", [False, True])
+async def test_cancelled_export_cache_write_removes_only_unpublished_file(
+    client, world, monkeypatch, tmp_path, fsync_fails,
+):
+    from services import report_downloads
+    from utils import private_files
+
+    user = world["leader_moscow"]
+    region_id = world["moscow"].id
+    login(user)
+    payload = b"synthetic report bytes"
+    monkeypatch.setattr(reports, "build_region_xlsx", lambda _report: payload)
+    monkeypatch.setattr(report_downloads, "STORAGE_DIR", tmp_path)
+    monkeypatch.setattr(private_files, "STORAGE_DIR", tmp_path)
+    url = f"/api/reports/region/file?region_id={region_id}"
+    requested_at = int(time.time())
+    prior = await client.post(url)
+    assert prior.status_code == 200 and prior.json()["expires_in"] == report_downloads.TTL
+    signed = parse_qs(urlsplit(prior.json()["url"]).query)["t"][0]
+    expiration = decode_ticket(signed)["exp"]
+    assert requested_at <= expiration - report_downloads.TTL <= int(time.time())
+    existing = set(tmp_path.rglob("*.xlsx"))
+    assert len(existing) == 1
+
+    loop = asyncio.get_running_loop()
+    started = asyncio.Event()
+    write_finished = asyncio.Event()
+    release = ThreadEvent()
+    fsync = private_files.os.fsync
+
+    def stalled_fsync(descriptor):
+        if started.is_set():
+            fsync(descriptor)
+            return
+        loop.call_soon_threadsafe(started.set)
+        assert release.wait(10)
+        try:
+            if fsync_fails:
+                raise OSError("synthetic report fsync failure")
+            fsync(descriptor)
+        finally:
+            loop.call_soon_threadsafe(write_finished.set)
+
+    monkeypatch.setattr(private_files.os, "fsync", stalled_fsync)
+
+    async def prepare():
+        async with async_session() as request_session:
+            return await reports.prepare_region_report(region_id=region_id, format="xlsx", period="year",
+                                                       offset=0, user=user, session=request_session)
+
+    slots = report_downloads.generation_slots
+    await slots.acquire()
+    request = asyncio.create_task(prepare())
+    try:
+        try:
+            await asyncio.wait_for(started.wait(), 5)
+            abandoned, = set(tmp_path.rglob("*.xlsx")) - existing
+            request.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(request, 3)
+            assert not write_finished.is_set()
+            slot_held = slots.locked()
+            cache_lock_held = report_downloads._cache_lock.locked()
+            cached = await client.get(prior.json()["url"])
+            assert cached.status_code == 200 and cached.content == payload
+        finally:
+            release.set()
+
+        await asyncio.wait_for(write_finished.wait(), 5)
+        deadline = loop.time() + 2
+        while (abandoned.exists() or slots.locked()) and loop.time() < deadline:
+            await asyncio.sleep(.01)
+        assert set(tmp_path.rglob("*.xlsx")) == existing
+        assert slot_held and cache_lock_held
+        assert not slots.locked() and not report_downloads._cache_lock.locked()
+        retry = await client.post(url)
+        assert retry.status_code == 200 and retry.json()["expires_in"] == report_downloads.TTL
+        assert len(set(tmp_path.rglob("*.xlsx")) - existing) == 1
+        for ticket in (prior, retry):
+            downloaded = await client.get(ticket.json()["url"])
+            assert downloaded.status_code == 200 and downloaded.content == payload
+    finally:
+        slots.release()

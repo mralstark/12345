@@ -39,7 +39,7 @@ from database.models import (
     User,
 )
 from services.images import AVATAR_MAX_SIDE, PHOTO_MAX_SIDE, prepare_image, suffix_for
-from utils.upload_transaction import track_upload
+from utils.upload_transaction import commit_upload, track_upload, write_tracked_upload
 from services.moderation import check as check_text
 from utils.access import AccessDenied, accessible_region_ids, actor_cell, require_view
 from utils.storage import ensure_storage_capacity
@@ -742,9 +742,7 @@ ALLOWED_AVATAR_TYPES = ("image/jpeg", "image/png", "image/webp")
 AVATAR_DIR = "avatars"
 
 
-async def save_avatar(session: AsyncSession, member: Member, upload) -> str:
-    """Свой круглый аватар. Старый файл удаляем: иначе каждая замена оставляет
-    мусор в STORAGE_DIR."""
+async def stage_avatar(session: AsyncSession, member_id: int, upload) -> Path:
     payload = await _read_upload_limited(
         upload,
         too_large_message=f"Файл больше допустимых {MAX_UPLOAD_BYTES // (1024 * 1024)} МБ",
@@ -755,23 +753,31 @@ async def save_avatar(session: AsyncSession, member: Member, upload) -> str:
     # В отдельном потоке — по той же причине, что и фотографии в attach_photos.
     payload, content_type = await prepare_image(payload, AVATAR_MAX_SIDE)
     ensure_storage_capacity(len(payload))
-    suffix = suffix_for(content_type)
+    stored_name = f"{uuid.uuid4().hex}{suffix_for(content_type)}"
+    relative = Path(AVATAR_DIR) / str(member_id) / stored_name
+    await write_tracked_upload(session, STORAGE_DIR / relative, payload, write_private_file)
+    return relative
 
-    previous = member.avatar_path
-    stored_name = f"{uuid.uuid4().hex}{suffix}"
-    relative = Path(AVATAR_DIR) / str(member.id) / stored_name
-    target = STORAGE_DIR / relative
-    target.parent.mkdir(parents=True, exist_ok=True)
-    await asyncio.to_thread(write_private_file, target, payload)
 
+def _previous_avatar_file(member: Member) -> Path | None:
+    if not member.avatar_path:
+        return None
+    root = STORAGE_DIR.resolve()
+    path = (root / member.avatar_path).resolve()
+    return path if root in path.parents else None
+
+
+async def save_avatar(session: AsyncSession, member: Member, relative: Path) -> None:
+    superseded = _previous_avatar_file(member)
     member.avatar_path = relative.as_posix()
-    await session.commit()
+    await commit_upload(session, STORAGE_DIR / relative, superseded=superseded)
 
-    if previous:
-        old = (STORAGE_DIR / previous).resolve()
-        if old.is_file() and STORAGE_DIR.resolve() in old.parents:
-            old.unlink()
-    return member.avatar_path
+
+async def remove_avatar(session: AsyncSession, member: Member) -> None:
+    if member.avatar_path:
+        superseded = _previous_avatar_file(member)
+        member.avatar_path = None
+        await commit_upload(session, None, superseded=superseded)
 
 
 def avatar_token(member_id: int, ttl: int = PHOTO_URL_TTL_SECONDS) -> str:

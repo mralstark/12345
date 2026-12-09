@@ -4,16 +4,19 @@ import asyncio
 from datetime import date, timedelta
 from io import BytesIO
 from threading import Event as ThreadEvent
+from uuid import uuid4
 
 import pytest
-from sqlalchemy import delete, func, insert, select
+from fastapi import HTTPException
+from sqlalchemy import delete, func, insert, select, text, update
 from sqlalchemy.exc import OperationalError
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from starlette.datastructures import UploadFile
 
 from api.routers import documents
 from database.db import async_session, engine
-from database.models import Document, Event
+from database.models import Document, DocumentUploadReceipt, Event, Region
+from scripts import migrate_document_upload_receipts
 from tests.conftest import login
 
 
@@ -92,6 +95,155 @@ def document_storage(tmp_path, monkeypatch):
     return tmp_path
 
 
+@pytest.mark.parametrize("size", [None, 3])
+async def test_document_read_keeps_entire_file_at_limit(size, monkeypatch):
+    monkeypatch.setattr(documents, "MAX_UPLOAD_BYTES", 3)
+    assert await documents._read_limited(UploadFile(BytesIO(b"abc"), size=size)) == b"abc"
+
+
+@pytest.mark.parametrize(
+    "content,size,status", [(b"abcd", None, 413), (b"abcd", 4, 413), (b"abc", 2, 400), (b"a", 3, 400)],
+)
+async def test_document_read_rejects_larger_or_incomplete_file(content, size, status, monkeypatch):
+    monkeypatch.setattr(documents, "MAX_UPLOAD_BYTES", 3)
+    with pytest.raises(HTTPException) as error:
+        await documents._read_limited(UploadFile(BytesIO(content), size=size))
+    assert error.value.status_code == status
+
+
+async def test_retry_after_lost_document_response_reuses_committed_file(
+    client, session, world, monkeypatch, document_storage,
+):
+    login(world["leader_moscow"])
+    region_id = world["moscow"].id
+    headers = {"Idempotency-Key": str(uuid4())}
+    data = {"region_id": region_id, "title": "Учебная памятка"}
+    files = {"file": ("sample.txt", b"synthetic document", "text/plain")}
+    commit = documents.commit_upload
+
+    async def lose_reply(request_session, target):
+        await commit(request_session, target)
+        raise HTTPException(503, "Synthetic response failure after commit")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(documents, "commit_upload", lose_reply)
+        failed = await client.post("/api/documents", data=data, files=files, headers=headers)
+    assert failed.status_code == 503
+    stored_id = (await session.scalars(select(Document.id))).one()
+    retry = await client.post("/api/documents", data=data, files=files, headers=headers)
+    assert retry.status_code == 200 and retry.json()["id"] == stored_id
+    assert (await session.scalars(select(Document.id))).all() == [stored_id]
+    assert len(list(document_storage.glob("*/*"))) == 1
+    downloaded = await client.get(retry.json()["download_url"])
+    assert downloaded.status_code == 200 and downloaded.content == b"synthetic document"
+
+
+async def test_concurrent_document_retries_are_bound_to_the_same_intent(
+    client, session, world, document_storage,
+):
+    login(world["leader_moscow"])
+    data = {"region_id": world["moscow"].id, "title": "Учебная памятка"}
+    headers = {"Idempotency-Key": str(uuid4())}
+    files = {"file": ("sample.txt", b"unclassified fixture", "text/plain")}
+    first, repeat = await asyncio.gather(*(
+        client.post("/api/documents", data=data, files=files, headers=headers) for _ in range(2)
+    ))
+    assert first.status_code == repeat.status_code == 200
+    document_id = first.json()["id"]
+    assert repeat.json()["id"] == document_id
+    assert len(list(document_storage.glob("*/*"))) == 1
+    receipt = (await session.scalars(select(DocumentUploadReceipt))).one()
+    assert headers["Idempotency-Key"] not in receipt.request_ref
+    assert data["title"] not in receipt.signature
+
+    changed = {"file": ("sample.txt", b"second version", "text/plain")}
+    assert (await client.post("/api/documents", data=data, files=changed, headers=headers)).status_code == 409
+    assert (await client.delete(f"/api/documents/{document_id}")).status_code == 200
+    assert (await client.post("/api/documents", data=data, files=files, headers=headers)).status_code == 410
+    assert await session.scalar(select(func.count()).select_from(Document)) == 0
+    assert not list(document_storage.glob("*/*"))
+
+
+async def test_saved_document_retry_requires_current_region_access(client, session, world, document_storage):
+    owner = world["leader_moscow"]
+    region_id = world["moscow"].id
+    login(owner)
+    data = {"region_id": region_id, "title": "Учебный протокол"}
+    headers = {"Idempotency-Key": str(uuid4())}
+    files = {"file": ("sample.txt", b"synthetic record", "text/plain")}
+    assert (await client.post("/api/documents", data=data, files=files, headers=headers)).status_code == 200
+    await session.execute(update(Region).where(Region.id == region_id).values(leader_user_id=None))
+    await session.commit()
+    assert (await client.post("/api/documents", data=data, files=files, headers=headers)).status_code == 403
+    assert await session.scalar(select(func.count()).select_from(Document)) == 1
+
+
+@pytest.mark.parametrize("with_key", [False, True])
+async def test_upload_rechecks_scope_after_waiting_before_its_first_write(
+    client, session, world, monkeypatch, document_storage, with_key,
+):
+    login(world["leader_moscow"])
+    region_id = world["moscow"].id
+    ready, resume = asyncio.Event(), asyncio.Event()
+    headers = {"Idempotency-Key": str(uuid4())} if with_key else {}
+    if with_key:
+        execute = AsyncSession.execute
+
+        async def wait_on_receipt(request_session, statement, *args, **kwargs):
+            if getattr(statement, "is_insert", False) and getattr(
+                getattr(statement, "table", None), "name", None,
+            ) == DocumentUploadReceipt.__tablename__:
+                ready.set()
+                await resume.wait()
+            return await execute(request_session, statement, *args, **kwargs)
+
+        monkeypatch.setattr(AsyncSession, "execute", wait_on_receipt)
+    else:
+        read = documents._read_limited
+
+        async def wait_on_input(file):
+            payload = await read(file)
+            ready.set()
+            await resume.wait()
+            return payload
+
+        monkeypatch.setattr(documents, "_read_limited", wait_on_input)
+
+    pending = asyncio.create_task(client.post(
+        "/api/documents", data={"region_id": region_id, "title": "Учебный протокол"},
+        files={"file": ("sample.txt", b"synthetic upload", "text/plain")}, headers=headers,
+    ))
+    try:
+        await asyncio.wait_for(ready.wait(), 5)
+        await session.execute(update(Region).where(Region.id == region_id).values(leader_user_id=None))
+        await session.commit()
+    finally:
+        resume.set()
+    assert (await pending).status_code == 403
+    assert await session.scalar(select(func.count()).select_from(Document)) == 0
+    assert await session.scalar(select(func.count()).select_from(DocumentUploadReceipt)) == 0
+    assert not list(document_storage.glob("*/*"))
+
+
+async def test_document_upload_receipt_migration_keeps_older_writes_working(tmp_path, monkeypatch):
+    old = create_async_engine(f"sqlite+aiosqlite:///{(tmp_path / 'old.db').as_posix()}")
+    monkeypatch.setattr(migrate_document_upload_receipts, "engine", old)
+    try:
+        async with old.begin() as conn:
+            await conn.execute(text("CREATE TABLE documents (id INTEGER PRIMARY KEY, title TEXT NOT NULL)"))
+            await conn.execute(text("INSERT INTO documents (title) VALUES ('old document')"))
+        await migrate_document_upload_receipts.migrate()
+        await migrate_document_upload_receipts.migrate()
+        async with old.begin() as conn:
+            await conn.execute(text("INSERT INTO documents (title) VALUES ('old release write')"))
+            assert (await conn.execute(text("SELECT title, upload_request_ref FROM documents ORDER BY id"))).all() == [
+                ("old document", None), ("old release write", None),
+            ]
+            assert (await conn.execute(text("SELECT count(*) FROM document_upload_receipts"))).scalar_one() == 0
+    finally:
+        await old.dispose()
+
+
 async def test_document_upload_rollback_keeps_existing_download(client, session, world, monkeypatch, document_storage):
     owner = world["leader_moscow"]
     region_id = world["moscow"].id
@@ -127,7 +279,7 @@ async def test_document_upload_rollback_keeps_existing_download(client, session,
     assert response.content == b"first synthetic document"
 
 
-async def _upload_in_session(world, payload=b"synthetic document"):
+async def _upload_in_session(world, payload=b"synthetic document", *, request_key=None):
     async with async_session() as request_session:
         await documents.upload_document(
             region_id=world["moscow"].id,
@@ -137,6 +289,7 @@ async def _upload_in_session(world, payload=b"synthetic document"):
             file=UploadFile(BytesIO(payload), filename="sample.txt"),
             user=world["leader_moscow"],
             session=request_session,
+            request_key=request_key,
         )
 
 
@@ -206,11 +359,13 @@ async def test_document_upload_keeps_file_when_request_is_cancelled_during_commi
 
 
 @pytest.mark.parametrize("driver_cancelled", [False, True])
+@pytest.mark.parametrize("with_key", [False, True])
 async def test_document_upload_keeps_file_when_commit_acknowledgement_is_lost(
-    client, session, world, monkeypatch, document_storage, driver_cancelled,
+    client, session, world, monkeypatch, document_storage, driver_cancelled, with_key,
 ):
     dialect = engine.sync_engine.dialect
     commit = dialect.do_commit
+    request_key = str(uuid4()) if with_key else None
 
     def lose_acknowledgement(connection):
         # The database commits but SQLAlchemy never receives a successful result.
@@ -222,10 +377,19 @@ async def test_document_upload_keeps_file_when_commit_acknowledgement_is_lost(
     with monkeypatch.context() as patch:
         patch.setattr(dialect, "do_commit", lose_acknowledgement)
         with pytest.raises(asyncio.CancelledError if driver_cancelled else OperationalError):
-            await _upload_in_session(world)
+            await _upload_in_session(world, request_key=request_key)
 
     document_id = (await session.scalars(select(Document.id))).one()
     assert len(list(document_storage.glob("*/*"))) == 1
     login(world["leader_moscow"])
+    if with_key:
+        retry = await client.post(
+            "/api/documents",
+            data={"region_id": world["moscow"].id, "title": "Учебный документ"},
+            files={"file": ("sample.txt", b"synthetic document", "text/plain")},
+            headers={"Idempotency-Key": request_key},
+        )
+        assert retry.status_code == 200 and retry.json()["id"] == document_id
+        assert len(list(document_storage.glob("*/*"))) == 1
     response = await client.get(f"/api/documents/{document_id}/download")
     assert response.status_code == 200 and response.content == b"synthetic document"

@@ -10,7 +10,7 @@
 import logging
 from pathlib import Path
 
-from sqlalchemy import delete, or_, select, update
+from sqlalchemy import delete, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from config import STORAGE_DIR
@@ -538,12 +538,24 @@ class FundingAuthorConflict(ValueError):
 async def exclude_member(
     session: AsyncSession, member_id: int, *, commit: bool = True
 ) -> set[Path]:
-    member = await session.get(Member, member_id)
+    if session.get_bind().dialect.name == "sqlite":
+        connection = await session.connection()
+        # A physical region deletion may already hold the SQLite write lock.
+        in_transaction = await connection.run_sync(lambda conn: conn.connection.driver_connection.in_transaction)
+        if not in_transaction:
+            await connection.execute(text("BEGIN IMMEDIATE"))
+
+    # Lock in the same order as avatar changes. Permit FK checks while
+    # waiting for the member, then stop new references before deleting.
+    user = await session.scalar(
+        select(User).where(User.member_id == member_id).with_for_update(key_share=True)
+    )
+    member = await session.get(Member, member_id, with_for_update=True, populate_existing=True)
     if member is None:
         raise ValueError("Человек не найден в составе")
 
-    user = await session.scalar(select(User).where(User.member_id == member_id).with_for_update())
     if user is not None:
+        await session.execute(select(User.id).where(User.id == user.id).with_for_update())
         retained = await session.scalar(select(or_(
             select(FundingPlan.id).where(FundingPlan.updated_by_id == user.id).exists(),
             select(FundingEntry.id).where(FundingEntry.created_by_id == user.id).exists(),
