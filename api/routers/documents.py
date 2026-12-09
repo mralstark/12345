@@ -1,30 +1,38 @@
 """Модуль «Документы» (ТЗ §9): файлы лежат на диске сервера, в БД — метаданные."""
 
 import asyncio
+import logging
 import re
 import uuid
 import zipfile
-from xml.parsers import expat
+from datetime import datetime
 from io import BytesIO
 from pathlib import Path
+from xml.parsers import expat
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from anyio import CancelScope
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import Response
-from sqlalchemy import select
+from sqlalchemy import String, select, tuple_, type_coerce
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from utils.private_files import private_file_response, write_private_file
 
 from api.auth import get_current_user, get_db
 from api.serializers import document_dict
 from config import MAX_UPLOAD_BYTES, STORAGE_DIR
 from database.models import Document, Event, User
 from utils.access import require_edit, require_regional_documents
+from utils.private_files import private_file_response, write_private_file
 from utils.storage import ensure_storage_capacity
+from utils.upload_transaction import track_upload, untrack_upload
 
 router = APIRouter(prefix="/documents", tags=["documents"])
+logger = logging.getLogger(__name__)
 
 _SAFE_NAME_RE = re.compile(r"[^\w.\- ]", re.UNICODE)
+_CURSOR_POSITION_RE = re.compile(
+    r"([0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?)\|([1-9][0-9]{0,9})"
+)
 _CHUNK_SIZE = 1024 * 1024
 _ZIP_MAX_FILES = 2_000
 _ZIP_MAX_UNCOMPRESSED_BYTES = 100 * 1024 * 1024
@@ -151,13 +159,20 @@ def _validated_document(payload: bytes, original_name: str) -> tuple[str, str]:
 async def list_documents(
     region_id: int,
     event_id: int | None = None,
+    limit: int = Query(default=1_000, ge=1, le=1_000),
+    cursor: str | None = Query(default=None, max_length=100),
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
 ) -> dict:
     await require_regional_documents(session, user, region_id)
 
+    # SQLite stores a database-generated timestamp without the trailing .000000
+    # that SQLAlchemy adds to datetime parameters. Keep its exact stored value.
+    sqlite = session.get_bind().dialect.name == "sqlite"
+    created_at = type_coerce(Document.created_at, String) if sqlite else Document.created_at
+    scope = f"{region_id}|{event_id if event_id is not None else ''}|"
     stmt = (
-        select(Document, User.full_name, Event.id, Event.title)
+        select(Document, User.full_name, Event.id, Event.title, created_at.label("cursor_created_at"))
         .join(User, User.id == Document.author_id, isouter=True)
         .join(Event, (Event.id == Document.event_id) & (Event.region_id == Document.region_id), isouter=True)
         .where(Document.region_id == region_id)
@@ -165,13 +180,68 @@ async def list_documents(
     if event_id is not None:
         stmt = stmt.where(Event.id == event_id)
 
-    result = await session.execute(stmt.order_by(Document.created_at.desc()).limit(1_000))
+    if cursor is not None:
+        match = _CURSOR_POSITION_RE.fullmatch(cursor[len(scope):]) if cursor.startswith(scope) else None
+        if match is None or int(match[2]) > 2_147_483_647:
+            raise HTTPException(422, "Некорректный курсор документов")
+        try:
+            timestamp = datetime.fromisoformat(match[1])
+        except ValueError as exc:
+            raise HTTPException(422, "Некорректный курсор документов") from exc
+        stmt = stmt.where(tuple_(created_at, Document.id) < (match[1] if sqlite else timestamp, int(match[2])))
+
+    rows = (await session.execute(stmt.order_by(Document.created_at.desc(), Document.id.desc()).limit(limit + 1))).all()
+    next_cursor = None
+    if len(rows) > limit:
+        rows = rows[:limit]
+        document, _, _, _, position = rows[-1]
+        if not sqlite:
+            position = position.isoformat(sep=" ")
+        next_cursor = f"{scope}{position}|{document.id}"
     return {
         "items": [
             document_dict(document, author_name=author, event_title=event_title) | {"event_id": linked_event_id}
-            for document, author, linked_event_id, event_title in result.all()
-        ]
+            for document, author, linked_event_id, event_title, _ in rows
+        ],
+        "next_cursor": next_cursor,
     }
+
+
+async def _commit_document_upload(session: AsyncSession, target: Path) -> None:
+    # Separate the INSERT from COMMIT so an INSERT failure always rolls back
+    # the file. A lost COMMIT acknowledgement can leave a committed reference.
+    await session.flush()
+
+    async def commit() -> None:
+        try:
+            await session.commit()
+        except (DBAPIError, ConnectionError, TimeoutError, asyncio.CancelledError) as exc:
+            if (
+                not isinstance(exc, DBAPIError)
+                or exc.connection_invalidated
+                or getattr(exc.orig, "sqlstate", None) in {"08007", "40003"}
+            ):
+                untrack_upload(session, target)
+                logger.warning("Kept a document file after an indeterminate database commit")
+            raise
+
+    committing = asyncio.create_task(commit())
+    try:
+        await asyncio.shield(committing)
+    except asyncio.CancelledError:
+        # Keep the transaction alive until COMMIT finishes even if the request
+        # receives another cancellation. The caller still receives its first one.
+        with CancelScope(shield=True):
+            while not committing.done():
+                try:
+                    await asyncio.shield(committing)
+                except asyncio.CancelledError:
+                    continue
+                except Exception:
+                    break
+            if not committing.cancelled():
+                committing.exception()
+        raise
 
 
 @router.post("")
@@ -208,8 +278,6 @@ async def upload_document(
     target = _regional_file(region_id, relative_path.as_posix())
     if target is None:
         raise HTTPException(503, "Хранилище документов региона недоступно")
-    target.parent.mkdir(parents=True, exist_ok=True)
-    await asyncio.to_thread(write_private_file, target, payload)
 
     document = Document(
         region_id=region_id,
@@ -223,7 +291,24 @@ async def upload_document(
         author_id=user.id,
     )
     session.add(document)
-    await session.commit()
+    writing = asyncio.create_task(asyncio.to_thread(write_private_file, target, payload))
+    try:
+        await asyncio.shield(writing)
+    except asyncio.CancelledError:
+        # A request can end while the worker is still writing. Clean up after
+        # the worker finishes, only if it successfully created this file.
+        def remove_cancelled_upload(task):
+            if task.cancelled() or task.exception() is not None:
+                return
+            try:
+                target.unlink(missing_ok=True)
+            except OSError:
+                logger.warning("Could not remove a cancelled document upload")
+
+        writing.add_done_callback(remove_cancelled_upload)
+        raise
+    track_upload(session, target)
+    await _commit_document_upload(session, target)
     await session.refresh(document)
     return document_dict(document, author_name=user.full_name)
 

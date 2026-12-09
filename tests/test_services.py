@@ -1,6 +1,6 @@
 """Поведение сервисов: подбор категории, повторы, уведомления о днях рождения."""
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from unittest.mock import AsyncMock
 
 import pytest
@@ -32,7 +32,9 @@ from utils.tz import today as tz_today
 @pytest.fixture(autouse=True)
 def accepted_telegram_delivery(monkeypatch):
     # These tests exercise successful delivery, not a missing transport returning None.
-    monkeypatch.setattr("services.notifier.notify_telegram", AsyncMock(return_value=True))
+    send = AsyncMock(return_value=True)
+    monkeypatch.setattr("services.notifier.notify_telegram", send)
+    return send
 
 
 async def test_default_categories_created_once(session, world):
@@ -220,9 +222,12 @@ async def test_event_reminder_sent_once_per_day_only_to_those_going(session, wor
     assert event.reminder_sent_on == today
 
 
-async def test_event_reminder_respects_exact_time_not_just_day(session, world):
-    """С указанным time напоминание — ровно за 24 часа до него, а не «в
-    любой момент дня накануне» (как для мероприятий без времени)."""
+async def test_event_reminder_respects_start_time_and_shows_actual_schedule(
+    session, world, monkeypatch, accepted_telegram_delivery,
+):
+    """Окно отправки отсчитывается от времени начала мероприятия."""
+    now = datetime(2026, 12, 6, 17, tzinfo=tz_now().tzinfo)
+    monkeypatch.setattr("services.notifier.tz_now", lambda: now)
     region_id = world["moscow"].id
     going = Member(region_id=region_id, full_name="Идущая Мария")
     session.add(going)
@@ -230,7 +235,6 @@ async def test_event_reminder_respects_exact_time_not_just_day(session, world):
     await session.refresh(going)
     session.add(User(full_name=going.full_name, role=ROLE_PARTICIPANT, member_id=going.id, telegram_id=2003))
 
-    now = tz_now()
     too_early = now + timedelta(hours=25)
     due = now + timedelta(hours=23)
 
@@ -255,8 +259,13 @@ async def test_event_reminder_respects_exact_time_not_just_day(session, world):
     assert await check_event_reminders(bot=None) == 1
     await session.refresh(near_event)
     await session.refresh(far_event)
-    assert near_event.reminder_sent_on == tz_today()
+    assert near_event.reminder_sent_on == now.date()
     assert far_event.reminder_sent_on is None
+    accepted_telegram_delivery.assert_awaited_once()
+    recipient, text = accepted_telegram_delivery.await_args.args
+    assert recipient == 2003
+    assert "«Скоро» состоится 7 декабря 2026 в 16:00" in text
+    assert "через 24 часа" not in text
 
 
 async def test_task_notification_targets_are_users(session, world):

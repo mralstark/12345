@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+    branches: [main, feat/cabinet-messenger-rebuild]
   schedule:
     - cron: "41 2 * * 2"
 

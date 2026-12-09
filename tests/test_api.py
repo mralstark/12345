@@ -98,6 +98,29 @@ async def test_members_crud_and_search(client, world):
     assert (await client.get(f"/api/members?region_id={region_id}")).json()["items"] == []
 
 
+async def test_member_patch_validates_name_without_changing_omitted_values(client, world):
+    login(world["leader_moscow"])
+    region_id = world["moscow"].id
+    created = await client.post(
+        "/api/members", json={"region_id": region_id, "full_name": "Учебный Участник"},
+    )
+    assert created.status_code == 200, created.text
+    member_url = f"/api/members/{created.json()['id']}"
+
+    for invalid_name in (None, "  ", " Я "):
+        response = await client.patch(member_url, json={"full_name": invalid_name})
+        assert response.status_code == 422, response.text
+        assert response.json()["detail"][0]["loc"] == ["body", "full_name"]
+
+    omitted = await client.patch(member_url, json={"comment": "Учебная запись"})
+    assert omitted.status_code == 200, omitted.text
+    assert omitted.json()["full_name"] == "Учебный Участник"
+
+    renamed = await client.patch(member_url, json={"full_name": "  Другое Имя  "})
+    assert renamed.status_code == 200, renamed.text
+    assert renamed.json()["full_name"] == "Другое Имя"
+
+
 async def test_member_milestone_dates_required_for_matching_status(client, world):
     """Присваивая статус «член Братства»/«выпускник», руководитель обязан
     заполнить соответствующую веху (Посвящение/Выпуск) — план «3 даты»."""

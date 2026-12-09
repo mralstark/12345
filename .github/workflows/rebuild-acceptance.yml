@@ -2,7 +2,7 @@ name: Cabinet acceptance
 on:
   workflow_dispatch:
   pull_request:
-    branches: [main]
+    branches: [main, feat/cabinet-messenger-rebuild]
     paths:
       - 'api/**'
       - 'database/**'
@@ -62,7 +62,7 @@ jobs:
         with:
           python-version: '3.12'
           cache: pip
-      - run: python -m pip install --require-hashes -r requirements.lock
+      - run: python -m pip install --require-hashes -r requirements.lock -r requirements-dev.lock
       - name: Exercise PostgreSQL and recover a separate database
         shell: bash
         run: |
@@ -74,6 +74,9 @@ jobs:
           bin=/usr/lib/postgresql/16/bin
           python -m scripts.preview_postgres --bin "$bin" -- python -m scripts.check_messaging_postgres --out test-artifacts/postgres/results.json
           python -m scripts.preview_postgres --bin "$bin" -- python -m scripts.qa_messaging_restore --out test-artifacts/postgres/recovery.json
+          baseline="$RUNNER_TEMP/cabinet-backend-baseline"
+          git worktree add --quiet --detach "$baseline" b08337ce5240df44e7e1a09a4849367e9a44dfd9
+          MESSENGER_ENABLED=0 python -m scripts.preview_postgres --bin "$bin" -- python -m scripts.check_backend_audit_postgres --baseline "$baseline" --out test-artifacts/postgres/backend-audit.json
       - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
         with:
           name: postgres-acceptance

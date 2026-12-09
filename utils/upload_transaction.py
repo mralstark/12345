@@ -16,6 +16,13 @@ def track_upload(session, path):
     sync.info.setdefault(_KEY, set()).add(path)
 
 
+def untrack_upload(session, path):
+    """Keep this file when the database may already reference it."""
+    paths = session.sync_session.info.get(_KEY)
+    if paths is not None:
+        paths.discard(path)
+
+
 def _committed(session):
     session.info.pop(_KEY, None)
 

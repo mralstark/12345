@@ -23,41 +23,89 @@ import {
 
 // --- Документы ------------------------------------------------------------
 
-async function renderDocuments(gen) {
-  if (needRegion(gen)) return;
-  const data = await api('/documents?region_id=' + state.regionId);
-
-  const rows = data.items.length ? data.items.map((doc) =>
+function documentRows(items, editable) {
+  return items.map((doc) =>
     '<div class="row"><div class="row__main"><div class="row__title">' + esc(doc.title) + '</div>' +
     '<div class="row__sub">' + esc(doc.doc_type || 'Без типа') + ' · ' + Math.max(1, Math.round(doc.size_bytes / 1024)) + ' КБ' +
     (doc.event_title ? ' · ' + esc(doc.event_title) : '') +
     (doc.author_name ? ' · ' + esc(doc.author_name) : '') + '</div></div>' +
     '<div class="row__side"><button class="btn-icon" aria-label="Скачать документ" data-doc-download="' + doc.id + '" data-name="' + esc(doc.original_name) + '"><svg class="btn__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M5 16v4h14v-4"/></svg></button>' +
-    (canEdit() ? '<button class="btn-icon" aria-label="Удалить документ «' + esc(doc.title) + '»" data-doc-delete="' + doc.id + '">' + tabIcon('trash') + '</button>' : '') +
-    '</div></div>').join('') : '<div class="empty">Документов нет</div>';
+    (editable ? '<button class="btn-icon" aria-label="Удалить документ «' + esc(doc.title) + '»" data-doc-delete="' + doc.id + '">' + tabIcon('trash') + '</button>' : '') +
+    '</div></div>').join('');
+}
+
+async function renderDocuments(gen) {
+  if (needRegion(gen)) return;
+  const regionId = state.regionId;
+  const query = new URLSearchParams({region_id:regionId, limit:50});
+  const data = await api('/documents?' + query);
+  if (gen !== viewGen || state.regionId !== regionId) return;
+  const editable = canEdit();
+  let nextCursor = data.next_cursor;
 
   setView(
-    (canEdit() ? '<button class="btn btn--block" id="uploadDoc">' + tabIcon('upload') + '<span>Загрузить документ</span></button>' : '') +
-    '<div class="card">' + rows + '</div>'
+    (editable ? '<button class="btn btn--block" id="uploadDoc">' + tabIcon('upload') + '<span>Загрузить документ</span></button>' : '') +
+    '<div class="card" id="documentRows"></div>' +
+    '<button type="button" class="btn btn--ghost btn--block" id="documentsMore" aria-controls="documentRows" hidden>Показать ещё</button>'
   , gen);
+  const rows = document.getElementById('documentRows');
+  const more = document.getElementById('documentsMore');
+  const current = () => gen === viewGen && state.regionId === regionId && rows.isConnected;
+  const showEmpty = () => { rows.innerHTML = '<div class="empty">Документов нет</div>'; };
 
-  on('[data-doc-download]', 'click', (event) => {
-    const id = event.currentTarget.dataset.docDownload;
-    download('/documents/' + id + '/download', event.currentTarget.dataset.name).catch(fail);
-  });
-  if (canEdit()) {
-    document.getElementById('uploadDoc').onclick = () => uploadModal().catch(fail);
+  function appendRows(items) {
+    const template = document.createElement('template');
+    template.innerHTML = documentRows(items, editable);
+    const fragment = template.content;
+    const firstDownload = fragment.querySelector('[data-doc-download]');
+    on('[data-doc-download]', 'click', (event) => {
+      const button = event.currentTarget;
+      return download('/documents/' + button.dataset.docDownload + '/download', button.dataset.name);
+    }, fragment);
     on('[data-doc-delete]', 'click', (event) => {
-      const id = event.currentTarget.dataset.docDelete;
+      const button = event.currentTarget;
       confirmAction({title:'Удалить документ?', body:'Документ будет удалён из раздела.', confirmLabel:'Удалить документ'}, async () => {
         const checkpoint = pendingUiCheckpoint();
         try {
-          await api('/documents/' + id, { method: 'DELETE' });
-          if (isUiCheckpointCurrent(checkpoint)) startRender(renderDocuments);
-        } catch (error) { fail(error); }
+          await api('/documents/' + button.dataset.docDelete, {method:'DELETE'});
+          if (!current() || !isUiCheckpointCurrent(checkpoint)) return;
+          const row = button.closest('.row');
+          const restoreFocus = document.activeElement === button;
+          row.remove();
+          if (!rows.firstElementChild && !nextCursor) showEmpty();
+          if (restoreFocus) {
+            const nextControl = rows.querySelector('[data-doc-download]') || (more.hidden ? document.getElementById('uploadDoc') : more);
+            nextControl?.focus({preventScroll:true});
+          }
+        } catch (error) { if (current()) fail(error); }
       });
-    });
+    }, fragment);
+    rows.append(fragment);
+    return firstDownload;
   }
+
+  appendRows(data.items);
+  if (!data.items.length) showEmpty();
+  more.hidden = !nextCursor;
+  if (editable) document.getElementById('uploadDoc').onclick = () => uploadModal().catch(fail);
+  more.onclick = async () => {
+    if (!current() || !nextCursor || more.hasAttribute('aria-disabled')) return;
+    more.setAttribute('aria-disabled', 'true');
+    try {
+      query.set('cursor', nextCursor);
+      const page = await api('/documents?' + query);
+      if (!current()) return;
+      const firstDownload = appendRows(page.items);
+      nextCursor = page.next_cursor;
+      if (document.activeElement === more) {
+        const nextControl = firstDownload || (nextCursor ? null : rows.querySelector('[data-doc-download]') || document.getElementById('uploadDoc'));
+        nextControl?.focus({preventScroll:true});
+      }
+      more.hidden = !nextCursor;
+      if (!rows.firstElementChild && !nextCursor) showEmpty();
+    } catch (error) { if (current()) fail(error); }
+    finally { more.removeAttribute('aria-disabled'); }
+  };
 }
 
 async function uploadModal() {

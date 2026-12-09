@@ -565,7 +565,10 @@ class Transaction(Base):
 
 class Event(Base):
     __tablename__ = "events"
-    __table_args__ = (CheckConstraint("total_attendees >= 0 AND total_attendees <= 1000000", name="ck_event_total_attendees"),)
+    __table_args__ = (
+        CheckConstraint("total_attendees >= 0 AND total_attendees <= 1000000", name="ck_event_total_attendees"),
+        Index("uq_events_recurrence_occurrence", "recurrence_parent_id", "recurrence_occurrence_key", unique=True),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     region_id: Mapped[int] = mapped_column(ForeignKey("regions.id"), index=True)
@@ -592,6 +595,8 @@ class Event(Base):
     recurrence_rule: Mapped[str | None] = mapped_column(String(16), nullable=True)  # weekly / biweekly / monthly
     recurrence_until: Mapped[date_ | None] = mapped_column(Date, nullable=True)
     recurrence_parent_id: Mapped[int | None] = mapped_column(ForeignKey("events.id"), nullable=True)
+    # The series slot stays the same when the displayed event date is changed.
+    recurrence_occurrence_key: Mapped[str | None] = mapped_column(String(32), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     # Напоминание за 24 часа тем, кто отметился «иду» (services/notifier.py
     # ::check_event_reminders) — дата отправки как идемпотентность (тот же
@@ -685,6 +690,7 @@ class Document(Base):
     и относительный путь. Telegram file_id намеренно не используем (ТЗ §9)."""
 
     __tablename__ = "documents"
+    __table_args__ = (Index("ix_documents_region_created_id", "region_id", "created_at", "id"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     region_id: Mapped[int] = mapped_column(ForeignKey("regions.id"), index=True)
@@ -703,10 +709,21 @@ class Document(Base):
     author: Mapped["User | None"] = relationship()
 
 
+class TaskCreateReceipt(Base):
+    """Retain the request claim after a task is removed."""
+
+    __tablename__ = "task_create_receipts"
+    request_ref: Mapped[str] = mapped_column(String(64), primary_key=True)
+    signature: Mapped[str] = mapped_column(String(97))
+
+
 class Task(Base):
     __tablename__ = "tasks"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    create_request_ref: Mapped[str | None] = mapped_column(
+        ForeignKey("task_create_receipts.request_ref"), unique=True, index=True, nullable=True,
+    )
     from_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
     to_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
     title: Mapped[str] = mapped_column(protected("tasks", "title"))

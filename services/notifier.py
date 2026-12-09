@@ -211,7 +211,7 @@ async def check_event_reminders(bot: Bot) -> int:
             starts_at = datetime.combine(event.date, event.time or time_(0, 0), tzinfo=now.tzinfo)
             if starts_at - EVENT_REMINDER_LEAD > now or starts_at <= now:
                 continue
-            when = format_date_ru(event.date) + (event.time.strftime(', %H:%M') if event.time else '')
+            when = format_date_ru(event.date) + (event.time.strftime(' в %H:%M') if event.time else '')
             attendees = await session.execute(
                 select(EventAttendance, User.telegram_id, User.full_name)
                 .select_from(EventAttendance)
@@ -226,8 +226,8 @@ async def check_event_reminders(bot: Bot) -> int:
                 receipt = await notify_telegram(
                     telegram_id,
                     f"📅 <b>Напоминание</b>\n\n{escape_telegram_html(first_and_patronymic(full_name))}, "
-                    f"через 24 часа — «{escape_telegram_html(event.title)}» "
-                    f"({escape_telegram_html(when)}). Вы отметились как «иду».",
+                    f"мероприятие «{escape_telegram_html(event.title)}» состоится "
+                    f"{escape_telegram_html(when)}. Вы отметились как «иду».",
                     bot=bot,
                 )
                 if receipt:

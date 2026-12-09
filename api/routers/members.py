@@ -3,7 +3,7 @@
 from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -77,6 +77,13 @@ class MemberPatch(BaseModel):
     education_level: str | None = Field(default=None, max_length=32)
     study_years: int | None = Field(default=None, ge=1, le=10)
     workplace: str | None = Field(default=None, max_length=255)
+
+    @field_validator("full_name", mode="before")
+    @classmethod
+    def normalize_full_name(cls, value: object) -> object:
+        if value is None:
+            raise ValueError("Укажите ФИО")
+        return value.strip() if isinstance(value, str) else value
 
 
 def _validate_status(status: str) -> str:

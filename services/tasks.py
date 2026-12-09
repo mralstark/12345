@@ -1,8 +1,14 @@
 """«Задачи» (ТЗ §10.2): постановка, смена статуса, уведомления обеим сторонам."""
 
+import hashlib
+import hmac
+import json
 from datetime import date
 
-from sqlalchemy import update
+from fastapi import HTTPException
+from sqlalchemy import select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 import config
 
@@ -14,9 +20,11 @@ from database.models import (
     TASK_STATUS_OVERDUE,
     TASK_STATUS_REVIEW,
     Task,
+    TaskCreateReceipt,
     User,
 )
 from utils.access import AccessDenied, can_message
+from utils.data_crypto import keyring
 from utils.notify import escape_telegram_html, notify_telegram
 from utils.parser import format_date_ru
 from utils.tz import now, today
@@ -31,6 +39,52 @@ ASSIGNEE_STATUSES = (TASK_STATUS_IN_PROGRESS, TASK_STATUS_REVIEW)
 AUTHOR_STATUSES = (TASK_STATUS_NEW, TASK_STATUS_IN_PROGRESS, TASK_STATUS_DONE)
 
 
+async def _claim_task_creation(
+    session: AsyncSession,
+    author_id: int,
+    request_key: str,
+    assignee_id: int,
+    title: str,
+    description: str | None,
+    deadline: date | None,
+) -> tuple[str, Task | None]:
+    request_ref = hashlib.sha256(f"{author_id}:{request_key}".encode()).hexdigest()
+    active, keys = keyring()
+    message = json.dumps(
+        [request_ref, assignee_id, title, description, deadline.isoformat() if deadline else None],
+        separators=(",", ":"), ensure_ascii=False,
+    ).encode()
+
+    def signature(key_id: str) -> str:
+        # Keep the original payload verifiable without retaining another copy of task text.
+        signing_key = hmac.digest(keys[key_id], b"tasks.create.request.v1", "sha256")
+        return key_id + ":" + hmac.new(signing_key, message, hashlib.sha256).hexdigest()
+
+    insert = sqlite_insert if session.get_bind().dialect.name == "sqlite" else pg_insert
+    claim = (
+        insert(TaskCreateReceipt).values(request_ref=request_ref, signature=signature(active))
+        .on_conflict_do_nothing(index_elements=["request_ref"])
+        .returning(TaskCreateReceipt.request_ref)
+    )
+    if (await session.execute(claim)).scalar_one_or_none() is not None:
+        return request_ref, None
+
+    # The insert can wait for a competing transaction. Evaluate current actor and
+    # assignee permissions before inspecting or replaying the committed result.
+    current_author = await session.get(User, author_id, populate_existing=True)
+    if current_author is None or not await can_message(session, current_author, assignee_id):
+        raise AccessDenied("Этому человеку нельзя ставить задачи")
+
+    receipt = await session.get(TaskCreateReceipt, request_ref)
+    key_id = receipt.signature.partition(":")[0]
+    if key_id not in keys or not hmac.compare_digest(receipt.signature, signature(key_id)):
+        raise HTTPException(409, "Этот запрос уже использован. Проверьте поставленные задачи")
+    task = await session.scalar(select(Task).where(Task.create_request_ref == request_ref))
+    if task is None:
+        raise HTTPException(410, "Ранее поставленная задача снята")
+    return request_ref, task
+
+
 async def create_task(
     session: AsyncSession,
     author: User,
@@ -38,6 +92,8 @@ async def create_task(
     title: str,
     text: str | None = None,
     deadline: date | None = None,
+    *,
+    request_key: str | None = None,
 ) -> Task:
     title = title.strip()
     if not title:
@@ -45,15 +101,25 @@ async def create_task(
     if not await can_message(session, author, assignee_id):
         raise AccessDenied("Этому человеку нельзя ставить задачи")
 
+    description = (text or "").strip() or None
+    if config.MESSENGER_ENABLED:
+        await writer(session)
+    request_ref = None
+    if request_key is not None:
+        request_ref, existing = await _claim_task_creation(
+            session, author.id, request_key, assignee_id, title, description, deadline,
+        )
+        if existing is not None:
+            return existing
+
     task = Task(
+        create_request_ref=request_ref,
         from_user_id=author.id,
         to_user_id=assignee_id,
         title=title,
-        text=(text or "").strip() or None,
+        text=description,
         deadline=deadline,
     )
-    if config.MESSENGER_ENABLED:
-        await writer(session)
     session.add(task)
     if config.MESSENGER_ENABLED:
         await session.flush()

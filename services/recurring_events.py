@@ -3,14 +3,18 @@
 Запись, у которой стоит is_recurring, играет роль шаблона: она же — первое
 проведение. Порождённые ею записи обычные (is_recurring=False) и ссылаются
 на шаблон через recurrence_parent_id — их можно править и отменять поштучно,
-не ломая расписание.
+не ломая расписание. recurrence_occurrence_key фиксирует исходную дату
+проведения, даже если его дата в календаре впоследствии изменится.
 """
 
 import calendar
 import logging
 from datetime import date, timedelta
+from itertools import batched
 
 from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from database.models import EVENT_STATUS_PLANNED, Event
@@ -21,6 +25,8 @@ logger = logging.getLogger(__name__)
 # На сколько вперёд материализуем повторы. Больше — незачем: список мероприятий
 # засорится записями на год вперёд, меньше — руководитель не увидит ближайшие.
 HORIZON_DAYS = 90
+# Keep a single statement below both databases’ parameter limits.
+INSERT_BATCH_SIZE = 50
 
 RECURRENCE_RULES = ("weekly", "biweekly", "monthly")
 RECURRENCE_LABELS = {"weekly": "Еженедельно", "biweekly": "Раз в две недели", "monthly": "Ежемесячно"}
@@ -51,34 +57,51 @@ async def materialize_event(session: AsyncSession, template: Event, today: date 
     if template.recurrence_until and template.recurrence_until < horizon:
         horizon = template.recurrence_until
 
-    result = await session.execute(
-        select(func.max(Event.date)).where(Event.recurrence_parent_id == template.id)
+    last_key = await session.scalar(
+        select(func.max(Event.recurrence_occurrence_key)).where(
+            Event.recurrence_parent_id == template.id,
+            Event.recurrence_occurrence_key.not_like("legacy:%"),
+        )
     )
-    last_date = result.scalar() or template.date
+    last_date = date.fromisoformat(last_key) if last_key else template.date
 
-    created: list[Event] = []
+    dates: list[date] = []
     cursor = next_occurrence(last_date, template.recurrence_rule)
     while cursor <= horizon:
-        event = Event(
-            region_id=template.region_id,
-            cell_id=template.cell_id,
-            title=template.title,
-            date=cursor,
-            time=template.time,
-            location=template.location,
-            description=template.description,
-            responsible_member_id=template.responsible_member_id,
-            status=EVENT_STATUS_PLANNED,
-            planned_budget=template.planned_budget,
-            is_recurring=False,
-            recurrence_parent_id=template.id,
-        )
-        session.add(event)
-        created.append(event)
+        dates.append(cursor)
         cursor = next_occurrence(cursor, template.recurrence_rule)
 
+    if not dates:
+        return []
+
+    fields = {
+        "region_id": template.region_id,
+        "cell_id": template.cell_id,
+        "title": template.title,
+        "time": template.time,
+        "location": template.location,
+        "description": template.description,
+        "responsible_member_id": template.responsible_member_id,
+        "status": EVENT_STATUS_PLANNED,
+        "planned_budget": template.planned_budget,
+        "is_recurring": False,
+        "recurrence_parent_id": template.id,
+    }
+    insert = sqlite_insert if session.get_bind().dialect.name == "sqlite" else pg_insert
+    created: list[Event] = []
+    for batch in batched(dates, INSERT_BATCH_SIZE):
+        statement = (
+            insert(Event)
+            .values([dict(fields, date=day, recurrence_occurrence_key=day.isoformat()) for day in batch])
+            .on_conflict_do_nothing(index_elements=[Event.recurrence_parent_id, Event.recurrence_occurrence_key])
+            .returning(Event)
+        )
+        # The bot and the API can read the same last key. The unique index
+        # lets only one of their writers claim each next occurrence.
+        created.extend((await session.scalars(statement)).all())
+
+    await session.commit()
     if created:
-        await session.commit()
         logger.info("Повторяющееся мероприятие #%s: создано записей — %s", template.id, len(created))
     return created
 

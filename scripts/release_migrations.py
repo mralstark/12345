@@ -14,6 +14,8 @@ STEPS = (
     ("migrate_cell_status", {}), ("migrate_ball", {}),
     ("migrate_event_location", {}), ("migrate_funding", {}),
     ("migrate_task_section_seen", {}), ("migrate_finance_requests", {}),
+    ("migrate_task_create_receipts", {}), ("migrate_event_occurrence", {}),
+    ("migrate_document_list_index", {}),
     ("migrate_messaging", {}),
 )
 

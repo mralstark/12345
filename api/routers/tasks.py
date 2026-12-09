@@ -10,7 +10,7 @@ from datetime import date, datetime
 import re
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import and_, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -333,13 +333,17 @@ async def add_task(
     personal: bool = False,
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
+    request_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ) -> dict:
     # Отказ приходит и на прямой запрос, не только кнопка спрятана: из личного
     # кабинета задачи не ставят, даже если права на это есть.
     if personal:
         raise AccessDenied("Задачи ставят из кабинета управления")
-    task = await create_task(session, user, payload.to_user_id, payload.title, payload.text, payload.deadline)
-    assignee = await session.get(User, payload.to_user_id)
+    task = await create_task(
+        session, user, payload.to_user_id, payload.title, payload.text, payload.deadline,
+        request_key=request_key or None,
+    )
+    assignee = await session.get(User, task.to_user_id)
     return task_dict(task, author=user, assignee=assignee)
 
 

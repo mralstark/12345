@@ -47,6 +47,9 @@ class IdempotencyStore:
         if not _KEY_RE.fullmatch(raw_key):
             return JSONResponse(status_code=400, content={"detail": "Некорректный ключ идемпотентности"})
         path = request.url.path
+        if path == "/api/tasks" and request.method.upper() == "POST":
+            # Task creation checks current permissions and uses a database receipt.
+            return await call_next(request)
         if path == "/api/news" and request.method.upper() == "POST":
             # The publisher compares the submitted gallery with the saved one.
             # Replaying a 200 for a reused key could confirm different photos.
