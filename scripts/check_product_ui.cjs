@@ -764,8 +764,16 @@ async function scenario(browser, role, membership, width, variant = 'content', o
     }
     if (options.hoverCheck) return runHoverChecks();
     if (options.touchCheck) {
-      assert(await page.evaluate(()=>navigator.maxTouchPoints>0&&matchMedia('(hover:none)').matches),'Touch case requires touch emulation');
+      assert(await page.evaluate(() => matchMedia('(hover: none) and (pointer: coarse)').matches),
+        'Touch case requires mobile pointer media queries');
+      await page.evaluate(() => {
+        document.addEventListener('pointerdown', event => {
+          document.documentElement.dataset.fixturePointerType = event.isTrusted ? event.pointerType : '';
+        }, {capture:true, once:true});
+      });
       const selection = await checkSelectionMaterials(true);
+      assert.equal(await page.locator('html').getAttribute('data-fixture-pointer-type'), 'touch',
+        'The first tap must dispatch a trusted touch pointer event');
       await audit('touch-tasks');
       return {mode:'touch',selection};
     }
