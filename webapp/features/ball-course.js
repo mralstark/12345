@@ -34,6 +34,8 @@ export function openCourse(root, course, isCurrent, leaveCourse) {
   let previousQuiz = null, pending = Promise.resolve(), clearMedia = () => {}, disposed = false;
   let generation = 0, checking = null;
   let refreshedAt = Date.now(), rehearsalIndex = 0;
+  const markSaves = new Map();
+  const markKey = (danceId, chapterId) => danceId + '/' + chapterId;
   const pair = course.dances.slice(0,2).map(item => item.id);
   const view = root.closest('#view');
   const live = () => !disposed && root.isConnected && isCurrent();
@@ -99,16 +101,17 @@ export function openCourse(root, course, isCurrent, leaveCourse) {
     pending = task.catch(() => {});
     return task;
   }
-  function reportSaveError(error, retry, screenGeneration) {
+  function reportSaveError(error, retry, screenGeneration, target = '.course-save-status') {
     if (!live()) return;
     if ([401,403,404].includes(error.status)) { checkOnReturn(); }
     if (screenGeneration !== generation) return;
-    const status = root.querySelector('.course-save-status');
+    const status = root.querySelector(target);
     status.innerHTML = '<p>Не удалось сохранить отметку.</p>' + button('retry-save','Повторить сохранение');
     status.querySelector('button').onclick = event => {
       event.stopPropagation();
+      const hadFocus = document.activeElement === event.currentTarget;
       status.replaceChildren();
-      retry();
+      retry(hadFocus);
     };
   }
   function remember(danceId, chapterId) {
@@ -209,14 +212,16 @@ export function openCourse(root, course, isCurrent, leaveCourse) {
   function chapterView() {
     const i = dance.chapters.indexOf(chapter);
     const related = dance.questions.find(item => item.chapter_id === chapter.id);
+    const next = i + 1 < dance.chapters.length ? button('chapter','Следующий фрагмент',dance.chapters[i+1].id,'btn') :
+      dance.questions.length ? button('start-quiz','К самопроверке','','btn') : button('back','К танцу','','btn');
     return back(dance.title) + heading('Фрагмент ' + (i + 1) + ' из ' + dance.chapters.length,chapter.title,'') +
       player({asset:chapter.clip || dance.video,poster:chapter.still || dance.poster,alt:chapter.still_alt,
         label:'Смотреть фрагмент',start:chapter.clip ? 0 : chapter.start,end:chapter.clip ? 0 : chapter.end,fragment:true}) +
-      '<div class="course-instruction"><p>' + esc(chapter.tip) + '</p><h3>На репетиции</h3><p>' + esc(chapter.practice) + '</p></div>' +
+      '<div class="course-practice" role="group" aria-label="Действия с фрагментом">' +
       '<div class="course-marks">' + button('practiced','Отметить репетицию') + button('review','Хочу повторить') + '</div>' +
-      (related ? button('related','Проверить себя',related.id,'btn btn--ghost course-check') : '') +
-      '<div class="course-next">' + (i + 1 < dance.chapters.length ? button('chapter','Следующий фрагмент',dance.chapters[i+1].id,'btn') :
-        dance.questions.length ? button('start-quiz','К самопроверке','','btn') : button('back','К танцу','','btn')) + '</div>';
+      '<div class="course-mark-status" role="status"></div><div class="course-next">' + next + '</div></div>' +
+      '<div class="course-instruction"><p>' + esc(chapter.tip) + '</p><h3>На репетиции</h3><p>' + esc(chapter.practice) + '</p></div>' +
+      (related ? button('related','Проверить себя',related.id,'btn btn--ghost course-check') : '');
   }
   function updateMarks() {
     if (!live() || screen !== 'chapter') return;
@@ -227,6 +232,38 @@ export function openCourse(root, course, isCurrent, leaveCourse) {
       const pressed = matches(action,dance.id,chapter.id);
       control.setAttribute('aria-pressed',String(pressed));
       control.textContent = labels[Number(pressed)];
+    }
+  }
+  function showMarkStatus() {
+    if (screen !== 'chapter') return;
+    const mark = markSaves.get(markKey(dance.id, chapter.id));
+    const status = root.querySelector('.course-mark-status');
+    root.querySelectorAll('.course-marks button, .course-practice .course-next button, .course-check')
+      .forEach(button => { button.disabled = Boolean(mark?.saving); });
+    if (mark?.saving) status.textContent = 'Сохраняем отметку…';
+    else if (mark?.error) {
+      reportSaveError(mark.error, focus => saveMark(mark, focus), generation, '.course-mark-status');
+    } else status.replaceChildren();
+  }
+  async function saveMark(mark, restoreFocus) {
+    const key = markKey(mark.danceId, mark.chapterId);
+    if (!live() || markSaves.get(key)?.saving) return;
+    const panel = root.querySelector('.course-practice');
+    mark.saving = true;
+    markSaves.set(key, mark);
+    showMarkStatus();
+    try {
+      await save(mark.action, mark.danceId, mark.chapterId, mark.value);
+      markSaves.delete(key);
+    } catch (error) {
+      mark.saving = false;
+      mark.error = error;
+    }
+    if (!live() || screen !== 'chapter' || markKey(dance.id, chapter.id) !== key) return;
+    showMarkStatus();
+    if (restoreFocus && panel === root.querySelector('.course-practice') && document.activeElement === document.body) {
+      (panel.querySelector('.course-mark-status button') || panel.querySelector('[data-course-action="' + mark.action + '"]'))
+        .focus({preventScroll:true});
     }
   }
   function quiz() {
@@ -280,7 +317,7 @@ export function openCourse(root, course, isCurrent, leaveCourse) {
       screen === 'chapter' ? chapterView() : screen === 'quiz' ? quiz() : finish();
     root.innerHTML = body + '<div class="course-save-status" role="status"></div>';
     clearMedia = bindMedia(root, live, error => { if (error.status === 404) checkOnReturn(); else revoke(); }, renew);
-    updateMarks(); syncTelegramBack();
+    updateMarks(); showMarkStatus(); syncTelegramBack();
     if (focus) {
       root.querySelector('h2').focus({preventScroll:true});
       root.scrollIntoView({block:'start'});
@@ -322,18 +359,10 @@ export function openCourse(root, course, isCurrent, leaveCourse) {
         await pending;
         if (live() && control.isConnected) { previousQuiz = null; screen = 'finish'; render(); }
         break;
-      case 'review': case 'practiced': {
-        const seq = generation, danceId = dance.id, chapterId = chapter.id;
-        const value = !matches(action,danceId,chapterId);
-        const attempt = async () => {
-          control.disabled = true;
-          try { await save(action,danceId,chapterId,value); }
-          catch (error) { reportSaveError(error,attempt,seq); }
-          finally { control.disabled = false; }
-        };
-        await attempt();
+      case 'review': case 'practiced':
+        await saveMark({action,danceId:dance.id,chapterId:chapter.id,value:!matches(action,dance.id,chapter.id)},
+          document.activeElement === control);
         break;
-      }
     }
   };
   render(false);

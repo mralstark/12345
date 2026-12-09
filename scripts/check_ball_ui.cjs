@@ -8,7 +8,10 @@ const root = path.resolve(__dirname, '..', 'webapp');
 const output = path.resolve(process.argv[2] || path.join(__dirname, '..', 'test-artifacts', 'private-ball'));
 const origin = 'http://127.0.0.1:8349';
 const course = {
-  dances: [{ id: 'demo', title: 'Учебный танец', duration: 40, chapters: [], questions: [] }],
+  dances: [{ id: 'demo', title: 'Учебный танец', duration: 40, chapters: [
+    {id:'turn',title:'Поворот в паре',start:0,end:20,tip:'Следите за счётом.',practice:'Повторите в медленном темпе.'},
+    {id:'finish',title:'Завершение поворота',start:20,end:40,tip:'Завершите движение вместе.',practice:'Остановитесь на последний счёт.'},
+  ], questions: [] }],
   progress: { revision: 0, resume: null, completed: [], practiced: [], review: [] },
 };
 fs.mkdirSync(output, { recursive: true });
@@ -23,6 +26,9 @@ async function scenario(browser, role, invited, width, browserEntry = false) {
   ];
   let materialRequests = 0;
   let mutations = 0;
+  let markWrites = 0;
+  let markGate;
+  let progress = {...course.progress};
   const context = await browser.newContext({ viewport: { width, height: 940 }, reducedMotion: 'reduce' });
   await context.addInitScript(() => {
     window.__externalLinks = [];
@@ -53,7 +59,20 @@ async function scenario(browser, role, invited, width, browserEntry = false) {
     else if (url.pathname === '/api/ball/course') {
       materialRequests++;
       status = invited ? 200 : 404;
-      body = invited ? course : { detail: 'Раздел недоступен' };
+      body = invited ? {...course, progress} : {detail:'Раздел недоступен'};
+    } else if (url.pathname === '/api/ball/course/progress') {
+      const {action,dance_id,item_id,value,revision} = route.request().postDataJSON();
+      assert.equal(revision,progress.revision);
+      if (action === 'practiced' && ++markWrites === 1) {
+        await markGate;
+        status = 503;
+        body = {detail:'Учебный сбой сохранения'};
+      } else {
+        progress = {...progress, revision:revision + 1};
+        if (action === 'resume') progress.resume = {dance_id,chapter_id:item_id};
+        if (action === 'practiced') progress.practiced = value ? [{dance_id,item_id}] : [];
+        body = progress;
+      }
     } else if (url.pathname === '/api/ball/admin') {
       const selected = url.searchParams.get('status');
       const query = (url.searchParams.get('q') || '').toLowerCase();
@@ -94,6 +113,39 @@ async function scenario(browser, role, invited, width, browserEntry = false) {
       await page.getByRole('button', { name: /Учебный танец/ }).waitFor();
       assert.equal(await page.locator('.ball-course a[target="_blank"]').count(), 0);
       await page.screenshot({ path: path.join(output, `invited-${role}-${width}.png`), fullPage: true });
+      if (role === 'participant' && width === 390 && !browserEntry) {
+        await page.getByRole('button',{name:/Учебный танец/}).click();
+        await page.getByRole('button',{name:/Поворот в паре/}).click();
+        const practice = page.locator('.course-practice');
+        const next = practice.getByRole('button',{name:'Следующий фрагмент'});
+        const mark = practice.locator('[data-course-action="practiced"]');
+        const feedback = practice.locator('.course-mark-status');
+        assert(await practice.evaluate(node => Boolean(node.compareDocumentPosition(
+          document.querySelector('.course-instruction')) & Node.DOCUMENT_POSITION_FOLLOWING)));
+        let releaseFailure;
+        markGate = new Promise(resolve => { releaseFailure = resolve; });
+        await mark.click();
+        await feedback.getByText('Сохраняем отметку…',{exact:true}).waitFor();
+        assert(await next.isDisabled());
+        await page.locator('.course-back').click();
+        await page.getByRole('button',{name:/Поворот в паре/}).click();
+        await feedback.getByText('Сохраняем отметку…',{exact:true}).waitFor();
+        assert(await next.isDisabled());
+        releaseFailure();
+        const retry = feedback.getByRole('button',{name:'Повторить сохранение'});
+        await retry.waitFor();
+        assert(await next.isEnabled());
+        assert.equal(await mark.getAttribute('aria-pressed'),'false');
+        await retry.click();
+        await practice.getByRole('button',{name:'Отрепетировано'}).waitFor();
+        assert.equal(markWrites,2);
+        assert.equal(await feedback.textContent(),'');
+        await mark.click();
+        await practice.getByRole('button',{name:'Отметить репетицию'}).waitFor();
+        assert.equal(markWrites,3);
+        await next.click();
+        await page.getByRole('heading',{name:'Завершение поворота'}).waitFor();
+      }
       invited = false;
       await page.getByRole('button', { name: 'Библиотека', exact: true }).click();
       await page.locator('.academy-materials').waitFor();
