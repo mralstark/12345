@@ -215,6 +215,11 @@ def exercise():
         env=env,
         check=True,
     )
+    subprocess.run(
+        [sys.executable, "-B", "-m", "scripts.release_migrations"],
+        env=env,
+        check=True,
+    )
     asyncio.run(seed())
     backup = work / "backup-set"
     backup.mkdir(mode=0o700)

@@ -11,7 +11,7 @@ import {
   toast
 } from "../ui/format.js";
 import {
-  viewGen
+  invalidateSessionRendering, viewGen
 } from "./navigation.js";
 import {
   closeModal,
@@ -75,6 +75,7 @@ function changedAccountError() {
 function reopenBrowserCabinet() {
   if (browserAccountChanged) return;
   browserAccountChanged = true;
+  invalidateSessionRendering();
   state.me = null;
   recentMutations.clear();
   suspendBrowserBack();
@@ -161,12 +162,13 @@ async function api(path, options) {
         error.status = response.status;
         throw error;
       }
+      const data = response.status === 204 ? null : await (blobResponse ? response.blob() : response.json());
+      if (browserAccountChanged) throw changedAccountError();
       if (mutating && state.me && !messaging && !['/me/seen', '/character/me/seen', '/ball/course/progress'].includes(path)) scheduleCountersRefresh();
       if (path === '/auth/browser/logout') forgetMessengerAccount();
-      if (response.status === 204) return null;
-      if (blobResponse) return await response.blob();
-      return await response.json();
+      return data;
     } catch (error) {
+      if (browserAccountChanged) throw changedAccountError();
       if (controller.signal.aborted) {
         throw new Error(mutating
           ? 'Ответ не получен вовремя. Проверьте результат в разделе перед повторным действием.'

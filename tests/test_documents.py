@@ -4,6 +4,8 @@ import asyncio
 from datetime import date, timedelta
 from io import BytesIO
 from threading import Event as ThreadEvent
+from threading import get_ident
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -18,6 +20,7 @@ from database.db import async_session, engine
 from database.models import Document, DocumentUploadReceipt, Event, Region
 from scripts import migrate_document_upload_receipts
 from tests.conftest import login
+from utils import storage
 
 
 async def test_documents_paginate_through_tied_timestamps_in_scope(client, session, world):
@@ -162,6 +165,67 @@ async def test_concurrent_document_retries_are_bound_to_the_same_intent(
     assert (await client.post("/api/documents", data=data, files=files, headers=headers)).status_code == 410
     assert await session.scalar(select(func.count()).select_from(Document)) == 0
     assert not list(document_storage.glob("*/*"))
+
+
+async def test_document_delete_preserves_success_when_only_file_cleanup_fails(
+    client, session, world, monkeypatch, document_storage,
+):
+    login(world["leader_moscow"])
+    data = {"region_id": world["moscow"].id, "title": "Учебная памятка"}
+    files = {"file": ("sample.txt", b"synthetic document", "text/plain")}
+    headers = {"Idempotency-Key": str(uuid4())}
+    created = await client.post("/api/documents", data=data, files=files, headers=headers)
+    assert created.status_code == 200
+    document_id = created.json()["id"]
+    stored, = document_storage.glob("*/*")
+    cleanup_calls = []
+
+    def temporarily_locked(*, missing_ok):
+        cleanup_calls.append(missing_ok)
+        raise PermissionError("synthetic document file is temporarily busy")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(documents, "_regional_file", lambda *_: SimpleNamespace(
+            is_file=stored.is_file, unlink=temporarily_locked,
+        ))
+        deleted = await client.delete(f"/api/documents/{document_id}")
+
+    assert deleted.status_code == 200 and deleted.json() == {"ok": True}
+    assert cleanup_calls == [True] and stored.is_file()
+    assert await session.get(Document, document_id) is None
+    assert (await client.get(created.json()["download_url"])).status_code == 404
+    retried = await client.post("/api/documents", data=data, files=files, headers=headers)
+    assert retried.status_code == 410
+    assert list(document_storage.glob("*/*")) == [stored]
+
+
+async def test_document_quota_checks_once_off_event_loop_and_releases_retry_key(
+    client, session, world, monkeypatch, document_storage,
+):
+    login(world["leader_moscow"])
+    data = {"region_id": world["moscow"].id, "title": "Проверка хранилища"}
+    files = {"file": ("sample.txt", b"synthetic document", "text/plain")}
+    headers = {"Idempotency-Key": str(uuid4())}
+    scans = []
+    event_loop_thread = get_ident()
+    full = True
+
+    def folder_size():
+        scans.append(get_ident())
+        return storage.MAX_STORAGE_BYTES if full else 0
+
+    monkeypatch.setattr(storage, "storage_size_bytes", folder_size)
+    refused = await client.post("/api/documents", data=data, files=files, headers=headers)
+    assert refused.status_code == 507
+    assert await session.scalar(select(func.count()).select_from(DocumentUploadReceipt)) == 0
+    assert not list(document_storage.glob("*/*"))
+
+    full = False
+    retry = await client.post("/api/documents", data=data, files=files, headers=headers)
+    assert retry.status_code == 200
+    assert len(scans) == 2 and all(scan != event_loop_thread for scan in scans)
+    download = await client.get(retry.json()["download_url"])
+    assert download.status_code == 200 and download.content == b"synthetic document"
 
 
 async def test_saved_document_retry_requires_current_region_access(client, session, world, document_storage):

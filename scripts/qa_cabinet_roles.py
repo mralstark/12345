@@ -65,10 +65,10 @@ def main():
             if commit is not None:
                 failed_reply = False
 
-                async def fail_first_document_reply(session, target):
+                async def fail_first_document_reply(session, target, *, superseded=None):
                     nonlocal failed_reply
-                    await commit(session, target)
-                    if not failed_reply:
+                    await commit(session, target, superseded=superseded)
+                    if target is not None and not failed_reply:
                         failed_reply = True
                         raise HTTPException(503, "Учебный обрыв ответа после сохранения")
 

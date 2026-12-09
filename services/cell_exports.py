@@ -9,6 +9,8 @@ from fastapi import HTTPException
 from database.models import UniversityCell, University, Region, Member, User, Transaction, MEMBER_STATUS_LABELS
 from utils.access import accessible_region_ids, actor_cell, AccessDenied
 
+MAX_EXPORT_MEMBERS = 20_000
+
 STATUSES = {'registered': 'Зарегистрированная ячейка', 'administration_support': 'Поддержка администрации', 'forming': 'В процессе формирования'}
 
 async def export_scope(session, user, region_id=None):
@@ -42,18 +44,22 @@ async def prepare_cells(session, user, region_id, mode, cell_id=None, *, render)
     if include_roster:
         members = (await session.execute(
             select(Member.id, Member.region_id, Member.cell_id, Member.full_name, Member.status)
-            .where(*membership_scope).limit(20001)
+            .where(*membership_scope).limit(MAX_EXPORT_MEMBERS + 1)
         )).all()
         for member in members:
             members_by_cell[member.region_id, member.cell_id].append(member)
         member_totals = {cell_scope: len(people) for cell_scope, people in members_by_cell.items()}
     else:
+        counted_members = (
+            select(Member.region_id, Member.cell_id).where(*membership_scope)
+            .limit(MAX_EXPORT_MEMBERS + 1).subquery()
+        )
         counts = (await session.execute(
-            select(Member.region_id, Member.cell_id, func.count()).where(*membership_scope)
-            .group_by(Member.region_id, Member.cell_id)
+            select(counted_members.c.region_id, counted_members.c.cell_id, func.count())
+            .group_by(counted_members.c.region_id, counted_members.c.cell_id)
         )).all()
         member_totals = {(region, cell): total for region, cell, total in counts}
-    if sum(member_totals.values()) > 20000:
+    if sum(member_totals.values()) > MAX_EXPORT_MEMBERS:
         raise HTTPException(413, 'Слишком большой состав. Выберите один регион')
     regions = {r.id: r.name for r in (await session.execute(select(Region).where(Region.id.in_(ids)))).scalars()}
     universities = {u.id: u.name for u in (await session.execute(select(University).where(University.id.in_([c.university_id for c in cells if c.university_id])))).scalars()}

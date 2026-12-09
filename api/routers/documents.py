@@ -27,7 +27,7 @@ from utils.access import require_edit, require_regional_documents
 from utils.data_crypto import keyring
 from utils.permissions import has_role
 from utils.private_files import private_file_response, write_private_file
-from utils.storage import ensure_storage_capacity
+from utils.storage import StorageCapacityError
 from utils.upload_transaction import commit_upload, write_tracked_upload
 
 router = APIRouter(prefix="/documents", tags=["documents"])
@@ -303,10 +303,6 @@ async def upload_document(
             raise HTTPException(400, "Мероприятие не принадлежит этому региону")
 
     content_type, suffix = _validated_document(payload, original_name)
-    try:
-        ensure_storage_capacity(len(payload))
-    except ValueError as exc:
-        raise HTTPException(507, str(exc)) from exc
     stored_name = f"{uuid.uuid4().hex}{suffix}"
     relative_path = Path(str(region_id)) / stored_name
 
@@ -327,7 +323,12 @@ async def upload_document(
         author_id=user.id,
     )
     session.add(document)
-    await write_tracked_upload(session, target, payload, write_private_file)
+    try:
+        await write_tracked_upload(session, target, payload, write_private_file)
+    except StorageCapacityError as exc:
+        raise HTTPException(507, str(exc)) from exc
+    except OSError as exc:
+        raise HTTPException(503, "Хранилище документов временно недоступно. Повторите загрузку") from exc
     await commit_upload(session, target)
     await session.refresh(document)
     return document_dict(document, author_name=user.full_name)
@@ -373,7 +374,5 @@ async def delete_document(
 
     path = _regional_file(document.region_id, document.stored_path)
     await session.delete(document)
-    await session.commit()
-    if path is not None and path.is_file():
-        path.unlink(missing_ok=True)
+    await commit_upload(session, None, superseded=path if path is not None and path.is_file() else None)
     return {"ok": True}

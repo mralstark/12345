@@ -30,6 +30,7 @@ import {
 // вправе только самый свежий рендер.
 
 let viewGen = 0;
+let sessionRenderingInvalidated = false;
 
 // Метка, которой сворачивается устаревший рендер. Именно бросаем, а не
 // молча пропускаем запись: иначе рендерер пошёл бы дальше и навесил свои
@@ -135,9 +136,20 @@ function restoreScreenPosition(key, gen, top, afterRestore) {
   });
 }
 
+// The browser reload replaces this document after a change of account.
+function invalidateSessionRendering() {
+  sessionRenderingInvalidated = true;
+  viewGen++;
+  queuedNavigation = null;
+  queuedRender = null;
+  pendingScreenKey = null;
+  pendingSectionAction = null;
+}
+
 // Queue intent before changing application state. A fast third tap replaces
 // the second queued tap, while the page already moving completes normally.
 function requestNavigation(action) {
+  if (sessionRenderingInvalidated) return;
   if (pageSuspended || document.visibilityState === 'hidden') { queuedNavigation = action; queuedRender = null; return; }
   if (pageTransition) finishPageTransition();
   queuedNavigation = null; queuedRender = null;
@@ -301,6 +313,7 @@ window.addEventListener('resize', () => {
 // Единственная дверь к рендеру экрана: поднимает номер и отдаёт его
 // рендереру, чтобы тот пометил им свою запись.
 function startRender(renderer, navigation = false) {
+  if (sessionRenderingInvalidated) return;
   if (pageTransition || pageSuspended || document.visibilityState === 'hidden') { if (!queuedNavigation) queuedRender = renderer; return; }
   // An old page remains visible while a destination fetches. Its local
   // refresh must not replace that destination with the old renderer.
@@ -354,7 +367,7 @@ function associateFieldLabels(root) {
 }
 
 function setView(html, gen, {skeleton = false} = {}) {
-  if (gen !== undefined && gen !== viewGen) throw STALE_RENDER;
+  if (sessionRenderingInvalidated || (gen !== undefined && gen !== viewGen)) throw STALE_RENDER;
   if (disconnectFeed) { disconnectFeed(); disconnectFeed = null; }
   disposeMessengerScreen();
   finishStartup();
@@ -447,7 +460,7 @@ function on(selector, event, handler, root) {
 
 export {
   PAGE_DURATION, STALE_RENDER, animateSurface, associateFieldLabels, cabinetSections,
-  displayedScreenKey, finishPageTransition, loadScreenModule, motionPreference, on, pageTransition,
+  displayedScreenKey, finishPageTransition, invalidateSessionRendering, loadScreenModule, motionPreference, on, pageTransition,
   pendingSectionAction, pendingViewInert, registerFeedCleanup, rememberSectionAction,
   requestNavigation, screenKey, screenScopeKey, setView, showPageLoading,
   startRender, stopMotion,

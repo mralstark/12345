@@ -2,7 +2,10 @@ from datetime import date
 from io import BytesIO
 import pytest
 from openpyxl import load_workbook
+from sqlalchemy import event as sqlalchemy_event
+from database.db import engine
 from database.models import Member, Transaction, UniversityCell, User
+from services import cell_exports
 from tests.conftest import login
 
 async def prepared(client, mode='all', region_id=None):
@@ -89,6 +92,41 @@ async def test_cell_workbook_counts_and_order_use_cell_and_region(client, sessio
             assert roster == ["Анна Тестова", "Яков Тестов"]
             operations = [row[4] for row in workbook["Операции"].iter_rows(values_only=True) if row[1] == cell.name]
             assert operations == [3, 1]
+
+@pytest.mark.parametrize("mode", ["list", "finance"])
+async def test_cell_summary_limits_input_before_grouping(client, session, world, monkeypatch, mode):
+    monkeypatch.setattr(cell_exports, "MAX_EXPORT_MEMBERS", 2)
+    cell = world["mgimo"]
+    session.add_all(
+        Member(region_id=cell.region_id, cell_id=cell.id, full_name=name)
+        for name in ("Учебный участник один", "Учебный участник два")
+    )
+    await session.commit()
+    login(world["leader_moscow"])
+
+    aggregates = []
+
+    def observe_members(_conn, _cursor, statement, params, _context, _many):
+        sql = " ".join(statement.lower().split())
+        if "count(" in sql and "from members" in sql and "group by" in sql:
+            aggregates.append((sql, params))
+
+    sqlalchemy_event.listen(engine.sync_engine, "before_cursor_execute", observe_members)
+    try:
+        assert (await prepared(client, mode, cell.region_id)).status_code == 200
+        session.add(Member(region_id=cell.region_id, cell_id=cell.id, full_name="Учебный участник три"))
+        await session.commit()
+        denied = await prepared(client, mode, cell.region_id)
+        assert denied.status_code == 413
+        assert "Слишком большой состав" in denied.json()["detail"]
+    finally:
+        sqlalchemy_event.remove(engine.sync_engine, "before_cursor_execute", observe_members)
+
+    assert len(aggregates) == 2
+    for sql, params in aggregates:
+        assert "limit" in sql.split("group by", 1)[0]
+        assert 3 in params
+
 
 async def test_status_validation_and_empty_forming_cell(client, session, world):
     login(world['leader_moscow']);cell=world['mgimo']

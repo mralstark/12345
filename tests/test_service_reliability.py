@@ -427,6 +427,31 @@ async def test_cancelled_report_holds_its_slot_until_the_renderer_finishes(clien
     assert download.status_code == 200 and download.content == payload
 
 
+async def test_report_recovers_when_cache_directory_is_available_again(client, world, monkeypatch, tmp_path):
+    from services import report_downloads
+    from utils import private_files
+
+    login(world["leader_moscow"])
+    region_id = world["moscow"].id
+    payload = b"synthetic report bytes"
+    monkeypatch.setattr(reports, "build_region_xlsx", lambda _report: payload)
+    monkeypatch.setattr(report_downloads, "STORAGE_DIR", tmp_path)
+    monkeypatch.setattr(private_files, "STORAGE_DIR", tmp_path)
+    directory = report_downloads.cache_dir()
+    directory.write_bytes(b"synthetic volume unavailable")
+    url = f"/api/reports/region/file?region_id={region_id}"
+    failed = await client.post(url)
+    assert failed.status_code == 503 and "url" not in failed.json()
+    assert not report_downloads._cache_lock.locked()
+    assert not report_downloads.generation_slots.locked()
+
+    directory.unlink()
+    retry = await client.post(url)
+    assert retry.status_code == 200
+    download = await client.get(retry.json()["url"])
+    assert download.status_code == 200 and download.content == payload
+
+
 @pytest.mark.parametrize("fsync_fails", [False, True])
 async def test_cancelled_export_cache_write_removes_only_unpublished_file(
     client, world, monkeypatch, tmp_path, fsync_fails,

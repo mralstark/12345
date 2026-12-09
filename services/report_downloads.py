@@ -19,7 +19,7 @@ from pathlib import Path
 from fastapi import HTTPException
 
 from config import BOT_TOKEN, MEDIA_SIGNING_KEY, STORAGE_DIR
-from utils.storage import ensure_storage_capacity
+from utils.storage import StorageCapacityError
 from utils.private_files import write_private_file
 from utils.data_crypto import DataEncryptionError, decrypt_bytes, encrypt_bytes
 
@@ -147,10 +147,6 @@ async def save_export(payload: bytes, user_id: int, region_id: int, format: str,
                 used += file.stat().st_size
         if used + len(payload) + 128 > MAX_CACHE_BYTES:
             raise HTTPException(503, "Сейчас формируется много отчётов. Попробуйте через несколько минут")
-        try:
-            ensure_storage_capacity(len(payload))
-        except ValueError as exc:
-            raise HTTPException(507, str(exc)) from exc
         file_id = secrets.token_hex(24) + "." + suffix
         path = export_path(file_id)
 
@@ -185,6 +181,10 @@ async def save_export(payload: bytes, user_id: int, region_id: int, format: str,
             data["includes_department"] = True
         raw = encrypt_bytes(json.dumps(data, ensure_ascii=False).encode(), "download-ticket")
         return raw + "." + _signature(raw)
+    except StorageCapacityError as exc:
+        raise HTTPException(507, str(exc)) from exc
+    except OSError as exc:
+        raise HTTPException(503, "Хранилище отчётов временно недоступно. Попробуйте ещё раз") from exc
     finally:
         if not cleanup_owns_lock:
             _cache_lock.release()

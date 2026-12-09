@@ -6,6 +6,10 @@ from pathlib import Path
 from config import MAX_STORAGE_BYTES, MIN_FREE_STORAGE_BYTES, STORAGE_DIR
 
 
+class StorageCapacityError(ValueError):
+    """The available storage cannot accommodate a write."""
+
+
 def _existing_parent(path: Path) -> Path:
     candidate = path.resolve()
     while not candidate.exists() and candidate.parent != candidate:
@@ -31,7 +35,7 @@ def ensure_storage_capacity(incoming_bytes: int) -> None:
     if incoming_bytes < 0:
         raise ValueError("Некорректный размер файла")
     if storage_size_bytes() + incoming_bytes > MAX_STORAGE_BYTES:
-        raise ValueError("Хранилище заполнено: обратитесь к администратору")
+        raise StorageCapacityError("Хранилище заполнено: обратитесь к администратору")
     free = shutil.disk_usage(_existing_parent(STORAGE_DIR)).free
     if free - incoming_bytes < MIN_FREE_STORAGE_BYTES:
-        raise ValueError("На сервере недостаточно свободного места для загрузки")
+        raise StorageCapacityError("На сервере недостаточно свободного места для загрузки")
