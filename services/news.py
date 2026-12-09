@@ -15,6 +15,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from sqlalchemy import and_, case, func, or_, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from config import BOT_TOKEN, MAX_UPLOAD_BYTES, MEDIA_SIGNING_KEY, STORAGE_DIR
@@ -711,14 +713,18 @@ async def mark_viewed(session: AsyncSession, user: User, post_ids: list[int]) ->
             )
         ).scalars().all()
     )
-    added = False
-    for post_id in set(post_ids) - seen:
+    views = []
+    # Acquire conflicting unique keys in the same order across overlapping batches.
+    for post_id in sorted(set(post_ids) - seen):
         post = await session.get(NewsPost, post_id)
-        if post is None or not await can_see_post(session, user, post):
-            continue
-        session.add(NewsView(post_id=post_id, user_id=user.id))
-        added = True
-    if added:
+        if post is not None and await can_see_post(session, user, post):
+            views.append({"post_id": post_id, "user_id": user.id})
+    if views:
+        insert = sqlite_insert if session.get_bind().dialect.name == "sqlite" else pg_insert
+        statement = insert(NewsView).values(views).on_conflict_do_nothing(
+            index_elements=[NewsView.post_id, NewsView.user_id],
+        )
+        await session.execute(statement)
         await session.commit()
 
 
