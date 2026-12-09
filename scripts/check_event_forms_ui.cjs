@@ -21,7 +21,7 @@ async function scenario(browser, host, width) {
   page.on('pageerror', err => errors.push(err.message));
   const writes = [];
   const first = {id: 7, title, region_name: 'Учебный регион', description: 'Обсуждение прочитанной главы.', date: '2034-01-11',
-    status: 'planned', status_label: 'Запланировано', tasks: [], members, attended_member_ids: [], total_attendees: null};
+    status: 'planned', status_label: 'Запланировано', going: null, tasks: [], members, attended_member_ids: [], total_attendees: null};
   const items = [first];
   const past = {...first, id:3, date:'2020-01-11', title:'Прошлая встреча'};
   const personalEvents = [past, first];
@@ -64,6 +64,10 @@ async function scenario(browser, host, width) {
           first.total_attendees = payload.total_attendees;
           return json({ok:true,attended:first.attended_member_ids});
         }
+        if (p.endsWith('/rsvp')) {
+          first.going = payload.going;
+          return json({ok:true, going:first.going});
+        }
         const item = match ? first : {...first,id:8};
         Object.assign(item,payload);
         if (!match) items.push(item);
@@ -100,6 +104,29 @@ async function scenario(browser, host, width) {
     await page.locator('[data-my-scope="upcoming"][aria-pressed="true"]').waitFor();
     assert.deepEqual(await page.locator('#myEventList [data-my-event]').evaluateAll(nodes=>nodes.map(n=>n.dataset.myEvent)), ['7','8']);
     check('Из рабочей очереди открыты предстоящие события', {newCount:1, upcomingRows:2});
+    await click('#myEventList [data-my-event="7"]');
+    await click('#rsvpYes');
+    await expectText('#rsvpStatus', 'Вы идёте');
+    assert.equal(await modalTitle(), title);
+    handleWrite = route => route.fulfill({status:503, json:{detail:'Ответ не сохранился. Попробуйте ещё раз.'}});
+    await click('#rsvpNo');
+    await expectText('#modal .action-error', 'Ответ не сохранился');
+    assert.equal(await page.locator('#rsvpStatus').textContent(), 'Вы идёте');
+    handleWrite = null;
+    await click('#rsvpNo');
+    await expectText('#rsvpStatus', 'Вы не идёте');
+    await click('#rsvpYes');
+    await expectText('#rsvpStatus', 'Вы идёте');
+    assert.equal(await page.locator('#modal .action-error').count(), 0);
+    assert.equal(await page.locator('#myEventList [data-my-event="7"] [data-event-answer]').textContent(), 'иду');
+    await click('#rsvpCancel');
+    await expectText('#rsvpStatus', 'Отметка снята');
+    assert.deepEqual(writes.filter(write => write.path.endsWith('/rsvp')).map(write => write.payload.going),
+      [true, false, false, true, null]);
+    await back();
+    await page.locator('#modal').waitFor({state:'hidden'});
+    assert.equal(await page.locator('#myEventList [data-my-event="7"] [data-event-answer]').textContent(), 'нет отметки');
+    check('Ответ сохраняется в открытой карточке, его можно исправить, повторить и снять', {rsvpWrites:5});
     await click('#cabinetSwitch');
     await click('[data-cabinet="region:1"]');
     await page.locator('#view[data-screen="dashboard"]').waitFor();

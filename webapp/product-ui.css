@@ -120,7 +120,23 @@ body.product-ui {
 .product-ui .region-open .tab__icon { flex: none; width: 16px; }
 .product-ui .event-when-where { font-size: 1rem; line-height: 1.5; overflow-wrap: anywhere; }
 .product-ui .event-when-where > div + div { color: var(--hint); }
-.product-ui .event-answer { margin: 0 0 6px; font-size: 1rem; font-weight: 600; }
+.product-ui .event-rsvp {
+  display: grid; gap: 10px; padding: 14px; border: 1px solid var(--border);
+  border-radius: 16px; background: var(--glass-panel);
+}
+.product-ui .event-rsvp[data-going="true"] {
+  border-color: color-mix(in srgb, var(--success) 32%, transparent);
+  background: color-mix(in srgb, var(--success) 7%, var(--glass-panel));
+}
+.product-ui .event-rsvp__status { margin: 0; font-size: 1.0625rem; font-weight: 650; line-height: 1.35; }
+.product-ui .event-rsvp[data-going="true"] .event-rsvp__status { color: var(--success); }
+.product-ui .event-rsvp__choices {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.5rem), 1fr)); gap: 8px; margin: 0;
+}
+.product-ui .event-rsvp__choices .btn { min-width: 0; min-height: 44px; margin: 0; white-space: normal; }
+.product-ui .event-rsvp__choices [hidden] { display: none; }
+.product-ui .event-rsvp .action-error { margin: 0; }
+.product-ui .agenda-event { width: 100%; min-height: 44px; text-align: start; }
 .product-ui .event-contacts { display: grid; }
 .product-ui .event-contacts a {
   display: inline-flex; align-items: center; justify-self: end; min-height: 44px;

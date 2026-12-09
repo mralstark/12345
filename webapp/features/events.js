@@ -12,7 +12,7 @@ import {
   toast
 } from "../ui/format.js";
 import {
-  on, screenKey, screenScopeKey, setView, startRender,
+  on, screenScopeKey, setView, startRender,
   viewGen
 } from "../core/navigation.js";
 import {
@@ -183,7 +183,7 @@ function renderCalendarGrid(container, events, monthDate, handlers) {
   }, container);
 }
 
-// options: { canCreate, onOpen(eventId), onCreate(iso) }
+// options: { canCreate, showRsvp, onOpen(eventId), onCreate(iso) }
 function dayAgendaModal(iso, dayEvents, options) {
   const returnToDay = () => dayAgendaModal(iso, dayEvents, options);
   const rows = dayEvents.length ? dayEvents.map((item) =>
@@ -191,13 +191,14 @@ function dayAgendaModal(iso, dayEvents, options) {
       ? '<button type="button" class="row row--clickable" data-agenda-task="' + esc(item.id) + '"><span class="row__main">' +
         '<div class="row__title">' + esc(item.title) + '</div>' +
         '<span class="row__sub">Срок задачи · ' + esc(item.status_label) + '</span></span></button>'
-      : '<div class="row row--clickable" data-agenda-event="' + item.id + '">' +
-        '<div class="row__main"><div class="row__title">' + esc(item.title) + (item.is_recurring ? ' 🔁' : '') + '</div>' +
-        '<div class="row__sub">' + esc(item.status_label) + '</div></div></div>'
+      : '<button type="button" class="row row--clickable agenda-event" data-agenda-event="' + item.id + '">' +
+        '<span class="row__main"><span class="row__title">' + esc(item.title) + (item.is_recurring ? ' 🔁' : '') + '</span>' +
+        '<span class="row__sub">' + esc(item.status_label) + (options.showRsvp
+          ? ' · <span data-event-answer>' + participantAnswer(item.going) + '</span>' : '') + '</span></span></button>'
   ).join('') : '<div class="empty">Ничего не назначено</div>';
 
   modal(dateRu(iso),
-    '<div class="card">' + rows + '</div>' +
+    '<div class="card card--rows"' + (options.showRsvp ? ' id="participantAgenda"' : '') + '>' + rows + '</div>' +
     (options.canCreate ? '<button class="btn btn--block" id="agendaAdd"><svg class="btn__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Создать на этот день</button>' : '') +
     '<div class="btn-row"><button class="btn btn--ghost" id="agendaClose">Закрыть</button></div>',
     () => {
@@ -207,8 +208,15 @@ function dayAgendaModal(iso, dayEvents, options) {
         if (item) taskCard(item.task, returnToDay);
       });
       on('[data-agenda-event]', 'click', (event) => {
+        const id = Number(event.currentTarget.dataset.agendaEvent);
+        const scrollTop = document.getElementById('modal').scrollTop;
         closeModal();
-        options.onOpen(Number(event.currentTarget.dataset.agendaEvent), returnToDay);
+        options.onOpen(id, () => {
+          returnToDay();
+          const agenda = document.getElementById('modal');
+          agenda.scrollTop = scrollTop;
+          agenda.querySelector('[data-agenda-event="' + id + '"]')?.focus({preventScroll:true});
+        });
       });
       if (options.canCreate) {
         document.getElementById('agendaAdd').onclick = () => options.onCreate(iso, returnToDay);
@@ -276,6 +284,12 @@ async function renderEvents(gen) {
 // Только просмотр региона + своя отметка «иду/не иду» — никакого
 // редактирования (см. api/routers/events.py::list_my_events, set_rsvp).
 
+const pendingRsvps = new Map();
+
+function participantAnswer(going) {
+  return going === true ? 'иду' : going === false ? 'не иду' : 'нет отметки';
+}
+
 // Список под календарём: в клетке видно только точку, а список показывает
 // дату, время и текущий статус мероприятия. Если мероприятие перенесли или
 // отменили, здесь это видно сразу — в отличие от новости о нём, которая
@@ -285,11 +299,10 @@ function participantEventRows(items, scope) {
     upcoming:'Пока нет предстоящих мероприятий', past:'Прошедших мероприятий пока нет', all:'Мероприятий пока нет',
   })[scope] + '</div>';
   return items.map((event) => {
-    const mark = event.going === true ? 'иду' : event.going === false ? 'не иду' : 'нет отметки';
     return '<button type="button" class="row row--clickable participant-event" data-my-event="' + event.id + '">' +
       '<span class="row__main"><span class="row__title">' + esc(event.title) + '</span>' +
       '<span class="row__sub">' + dateRu(event.date) + (event.time ? ', ' + esc(event.time) : '') +
-      ' · ' + esc(event.status_label || '') + ' · ' + mark + '</span>' +
+      ' · ' + esc(event.status_label || '') + ' · <span data-event-answer>' + participantAnswer(event.going) + '</span></span>' +
       '<span class="row__sub">' + esc(eventOrganizerLabel(event)) + '</span></span></button>';
   }).join('');
 }
@@ -299,6 +312,8 @@ async function renderParticipantEvents(gen) {
     state.myEventsCalendarMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
   }
   if (!state.myEventsScope) state.myEventsScope = 'upcoming';
+  const scope = screenScopeKey();
+  const pendingAtLoad = new Map(pendingRsvps);
   const [data, deadlines] = await Promise.all([api('/events/mine?scope=all'), taskDeadlines()]);
 
   const today = new Date();
@@ -321,18 +336,32 @@ async function renderParticipantEvents(gen) {
     '<div class="card" id="calRootMine"></div>'
   , gen);
 
+  const list = document.getElementById('myEventList');
+  const updateAnswer = (event, going) => {
+    event.going = going;
+    if (!list.isConnected || screenScopeKey() !== scope) return;
+    const listAnswer = list.querySelector('[data-my-event="' + event.id + '"] [data-event-answer]');
+    const dayAnswer = document.querySelector('#participantAgenda [data-agenda-event="' + event.id + '"] [data-event-answer]');
+    if (listAnswer) listAnswer.textContent = participantAnswer(going);
+    if (dayAnswer) dayAnswer.textContent = participantAnswer(going);
+  };
+  for (const event of data.items) {
+    const key = scope + ':' + event.id;
+    const pending = pendingRsvps.get(key) || pendingAtLoad.get(key);
+    if (pending) pending.then(({going}) => updateAnswer(event, going), () => {});
+  }
   renderCalendarGrid(document.getElementById('calRootMine'), data.items.concat(deadlines), state.myEventsCalendarMonth, {
     onMonthChange: (next) => { state.myEventsCalendarMonth = next; },
     onDayClick: (iso, dayEvents) => dayAgendaModal(iso, dayEvents, {
       canCreate: false,
+      showRsvp: true,
       onOpen: (id, returnToDay) => {
         const event = dayEvents.find((e) => e.kind !== 'task' && e.id === id);
-        if (event) participantEventCard(event, returnToDay);
+        if (event) participantEventCard(event, updateAnswer, returnToDay);
       },
     }),
   });
   acknowledgeSection('events', data.seen_cursor);
-  const list = document.getElementById('myEventList');
   let visibleCount = 3;
   const more = document.getElementById('myEventsMore');
   function showEvents() {
@@ -359,7 +388,7 @@ async function renderParticipantEvents(gen) {
     const target = event.target.closest('[data-my-event]');
     if (!target) return;
     const found = data.items.find((e) => e.id === Number(target.dataset.myEvent));
-    if (found) participantEventCard(found);
+    if (found) participantEventCard(found, updateAnswer);
   };
 }
 
@@ -384,16 +413,17 @@ function eventContactRow(event) {
   return contacts.length ? '<div class="row"><div class="row__main">Контакты</div><div class="row__side event-contacts">' + contacts.join('') + '</div></div>' : '';
 }
 
-function participantEventCard(event, back = closeModal) {
-  const origin = screenKey();
+function participantEventCard(event, updateAnswer, back = closeModal) {
   const rsvpLabel = event.going === true ? 'Иду' : event.going === false ? 'Не иду' : 'Ответа пока нет';
+  const backLabel = back === closeModal ? 'К списку событий' : 'К событиям дня';
   modal(event.title,
     eventWhenWhere(event) +
     (event.status === 'planned'
-      ? '<p class="event-answer">' + (event.going == null ? 'Вы пойдёте?' : 'Ваш ответ · ' + rsvpLabel) + '</p><div class="btn-row">' +
-        (event.going !== true ? '<button class="btn" id="rsvpYes">Иду</button>' : '') +
-        (event.going !== false ? '<button class="btn btn--ghost" id="rsvpNo">Не иду</button>' : '') +
-        (event.going != null ? '<button class="btn btn--ghost" id="rsvpCancel">Снять отметку</button>' : '') + '</div>'
+      ? '<div class="event-rsvp"><p id="rsvpStatus" class="event-rsvp__status" role="status" tabindex="-1"></p>' +
+        '<div class="btn-row event-rsvp__choices" role="group" aria-label="Участие в событии">' +
+        '<button type="button" class="btn" id="rsvpYes">Иду</button>' +
+        '<button type="button" class="btn btn--ghost" id="rsvpNo">Не иду</button>' +
+        '<button type="button" class="btn btn--ghost" id="rsvpCancel">Снять отметку</button></div></div>'
       : '') +
     '<div class="card event-details">' +
     '<div class="row"><div class="row__main">Организатор</div><div class="row__side">' + esc(eventOrganizerLabel(event)) + '</div></div>' +
@@ -402,38 +432,67 @@ function participantEventCard(event, back = closeModal) {
     (event.status !== 'planned' ? '<div class="row"><div class="row__main">Моя отметка</div><div class="row__side">' + esc(rsvpLabel) + '</div></div>' : '') +
     '</div>' +
     (event.description ? '<div class="card">' + esc(event.description) + '</div>' : '') +
-    '<div class="btn-row"><button class="btn btn--ghost" id="evClose">Закрыть</button></div>',
+    '<div class="btn-row"><button class="btn btn--ghost" id="evClose">' + backLabel + '</button></div>',
     () => {
       document.getElementById('evClose').onclick = back;
       if (event.status !== 'planned') return;
       const dialog = document.getElementById('modal');
-      const choices = Array.from(dialog.querySelectorAll('#rsvpYes,#rsvpNo,#rsvpCancel'));
-      let saving = false;
-      const rsvp = async (going) => {
-        if (saving) return;
-        saving = true;
+      const panel = dialog.querySelector('.event-rsvp');
+      const status = panel.querySelector('#rsvpStatus');
+      const yes = panel.querySelector('#rsvpYes');
+      const no = panel.querySelector('#rsvpNo');
+      const cancel = panel.querySelector('#rsvpCancel');
+      const choices = [yes, no, cancel];
+      const key = screenScopeKey() + ':' + event.id;
+
+      const renderAnswer = (cleared = false) => {
+        panel.dataset.going = String(event.going);
+        status.textContent = event.going === true ? 'Вы идёте' : event.going === false ? 'Вы не идёте' :
+          cleared ? 'Отметка снята' : 'Вы пойдёте?';
+        yes.hidden = event.going === true;
+        yes.classList.toggle('btn--ghost', event.going === false);
+        no.hidden = event.going === false;
+        cancel.hidden = event.going == null;
+      };
+      const observeSave = async (request, control) => {
+        const keepFocus = control && document.activeElement === control;
+        panel.querySelector('.action-error')?.remove();
         choices.forEach(button => { button.disabled = true; });
+        status.textContent = 'Сохраняем ответ…';
         try {
-          await api('/events/' + event.id + '/rsvp', { method: 'PUT', body: { going: going } });
+          const result = await request;
+          updateAnswer(event, result.going);
           if (isCurrentDialog(dialog)) {
-            closeModal();
-            toast(going === true ? 'Отмечено: иду' : going === false ? 'Отмечено: не иду' : 'Отметка снята');
+            renderAnswer(event.going == null);
+            if (keepFocus && document.activeElement === document.body) status.focus({preventScroll:true});
           }
-          if (screenKey() === origin) startRender(renderParticipantEvents);
         } catch (error) {
           if (isCurrentDialog(dialog)) {
-            saving = false;
+            renderAnswer();
+            fail(error, control || choices.find(button => !button.hidden));
+          }
+        } finally {
+          if (isCurrentDialog(dialog)) {
             choices.forEach(button => { button.disabled = false; });
-            fail(error, choices[0]);
+            if (keepFocus && control && !control.hidden && document.activeElement === document.body) {
+              control.focus({preventScroll:true});
+            }
           }
         }
       };
-      const yes = document.getElementById('rsvpYes');
-      if (yes) yes.onclick = () => rsvp(true);
-      const cancel = document.getElementById('rsvpCancel');
-      if (cancel) cancel.onclick = () => rsvp(null);
-      const no = document.getElementById('rsvpNo');
-      if (no) no.onclick = () => rsvp(false);
+      const rsvp = (going, control) => {
+        if (pendingRsvps.has(key)) return;
+        const request = api('/events/' + event.id + '/rsvp', {method:'PUT', body:{going}})
+          .finally(() => pendingRsvps.delete(key));
+        pendingRsvps.set(key, request);
+        observeSave(request, control);
+      };
+      renderAnswer();
+      const pending = pendingRsvps.get(key);
+      if (pending) observeSave(pending);
+      yes.onclick = () => rsvp(true, yes);
+      no.onclick = () => rsvp(false, no);
+      cancel.onclick = () => rsvp(null, cancel);
     }, back);
 }
 

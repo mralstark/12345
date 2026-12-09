@@ -156,7 +156,7 @@ async function api(path, options) {
     recentMutations.set(fingerprint, entry);
     // These controls can go A → B → A. Coalesce only concurrent requests,
     // since replaying a completed response would skip the last change.
-    if (/^\/news\/\d+\/reactions$/.test(path) || (method === 'PUT' && /^\/events\/\d+\/attendance$/.test(path)) ||
+    if (/^\/news\/\d+\/reactions$/.test(path) || (method === 'PUT' && /^\/events\/\d+\/(attendance|rsvp)$/.test(path)) ||
         (method === 'PATCH' && (path === '/profile/me' || /^\/events\/\d+$/.test(path)))) {
       const release = () => { if (recentMutations.get(fingerprint) === entry) recentMutations.delete(fingerprint); };
       promise.then(release, release);
