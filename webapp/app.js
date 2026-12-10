@@ -692,6 +692,7 @@
 
   // Session-only positions contain no profile data and never leave memory.
   const screenPositions = new Map();
+  const chatPreview = document.body.hasAttribute('data-chat-preview');
   const screenPreviews = new Map();
   const cabinetSections = new Map();
   let displayedScreenKey = null;
@@ -707,6 +708,7 @@
   let pendingScreenKey = null;
   let pageLoading = null;
   let disconnectFeed = null;
+  let disconnectChats = null;
   let pendingViewInert = null;
   let pendingSectionAction = null;
   const PAGE_DURATION = 320;
@@ -787,7 +789,8 @@
     clearPageLoading();
     const node = view();
     const destination = screenKey();
-    if (displayedScreenKey !== destination) {
+    const fromAcademy = isAcademyToEvents();
+    if (displayedScreenKey !== destination && !fromAcademy) {
       if (displayedScreenKey && node.dataset.preview !== 'true' && node.getAttribute('aria-busy') !== 'true') {
         const snapshot = node.cloneNode(true);
         snapshot.querySelectorAll(':scope > .screen-heading, :scope > .management-guide').forEach(item => item.remove());
@@ -808,9 +811,9 @@
       node.innerHTML = '<div class="screen-loading" role="status"><span class="screen-loading__spinner" aria-hidden="true"></span><span>Загрузка…</span></div>';
       return;
     }
-    // Do not let controls from another region submit using the new region ID.
-    // Navigation and scrolling remain available; this lock ends before motion.
-    if (displayedScopeKey !== screenScopeKey()) {
+    // Keep Academy visible while Events load so the real page can animate in.
+    // Controls from the outgoing section or region stay inactive until the swap.
+    if (fromAcademy || displayedScopeKey !== screenScopeKey()) {
       const modalBaseline = modalBackgroundState.find(entry => entry[0] === node);
       pendingViewInert = {node, original:modalBaseline ? modalBaseline[1] : node.inert}; node.inert = true;
     }
@@ -869,6 +872,7 @@
     for (const animation of transition.animations) animation.cancel();
     transition.ghost.shell.remove();
     transition.node.style.transform = '';
+    if (transition.eventsSlide) transition.node.style.opacity = '';
     transition.node.style.willChange = '';
     transition.node.removeAttribute('data-page-transition');
     document.body.classList.remove('page-transition-active');
@@ -877,17 +881,18 @@
     // their turn before executing the next requested navigation.
     Promise.resolve().then(flushNavigation);
   }
-  function beginPageTransition(node, ghost, direction) {
+  function beginPageTransition(node, ghost, direction, eventsSlide) {
     const sign = direction === 'left' ? -1 : 1;
     const distance = Math.max(1, Math.min(node.getBoundingClientRect().width, window.innerWidth));
     const nested = Boolean(direction);
-    const duration = nested ? PAGE_DURATION : 150;
-    const transition = {node,ghost,animations:[],timer:0};
+    const duration = eventsSlide ? 225 : nested ? PAGE_DURATION : 170;
+    const transition = {node,ghost,eventsSlide,animations:[],timer:0};
     pageTransition = transition;
     node.dataset.pageTransition = 'incoming';
     document.body.classList.add('page-transition-active');
     if (nested) node.style.transform = 'translate3d(' + (sign*distance) + 'px,0,0)';
-    node.style.willChange = nested ? 'transform' : 'opacity';
+    if (eventsSlide) node.style.opacity = '0';
+    node.style.willChange = eventsSlide ? 'opacity, transform' : nested ? 'transform' : 'opacity';
     // The document clips horizontal overflow. A clip-path here would create a
     // backdrop root and flatten glass panels until the transition ends.
     transition.timer = setTimeout(finishPageTransition, duration + 180);
@@ -895,8 +900,26 @@
       if (pageTransition !== transition) return;
       if (motionPreference.matches || pageSuspended || document.visibilityState === 'hidden') { finishPageTransition(); return; }
       const options = {duration,easing:'cubic-bezier(.32,.72,0,1)'};
-      const outgoing = animateSurface(ghost.page, nested ? [{transform:'translate3d(0,0,0)'},{transform:'translate3d(' + (-sign*distance) + 'px,0,0)'}] : [{opacity:1},{opacity:0}],options);
-      const incoming = animateSurface(node,nested ? [{transform:'translate3d(' + (sign*distance) + 'px,0,0)'},{transform:'translate3d(0,0,0)'}] : [{opacity:0},{opacity:1}],options);
+      let outFrames = [{opacity:1}, {opacity:0}];
+      let inFrames = [{opacity:0}, {opacity:1}];
+      if (eventsSlide) {
+        const switchAt = .36;
+        const leaving = {transform:'translateX(-8px)',opacity:0};
+        const entering = {transform:'translateX(14px)',opacity:0};
+        outFrames = [
+          {transform:'none',opacity:1,easing:'ease-in'}, {...leaving,offset:switchAt}, leaving
+        ];
+        inFrames = [
+          entering, {...entering,offset:switchAt,easing:options.easing}, {transform:'none',opacity:1}
+        ];
+        options.easing = 'linear';
+        options.fill = 'both';
+      } else if (nested) {
+        outFrames = [{transform:'translate3d(0,0,0)'}, {transform:'translate3d(' + (-sign*distance) + 'px,0,0)'}];
+        inFrames = [{transform:'translate3d(' + (sign*distance) + 'px,0,0)'}, {transform:'translate3d(0,0,0)'}];
+      }
+      const outgoing = animateSurface(ghost.page, outFrames, options);
+      const incoming = animateSurface(node, inFrames, options);
       transition.animations = [outgoing,incoming].filter(Boolean);
       if (!transition.animations.length) { finishPageTransition(); return; }
       Promise.all(transition.animations.map(animation => animation.finished.catch(() => {}))).then(() => { if (pageTransition === transition) finishPageTransition(); });
@@ -967,6 +990,10 @@
   let lastRenderedCabinet = null;
   let fieldLabelSequence = 0;
 
+  function isAcademyToEvents() {
+    return lastRenderedTab === 'character' && state.tab === 'myEvents';
+  }
+
   function associateFieldLabels(root) {
     root.querySelectorAll('.field label').forEach((label) => {
       if (label.htmlFor || label.control) return;
@@ -982,10 +1009,12 @@
   function setView(html, gen) {
     if (gen !== undefined && gen !== viewGen) throw STALE_RENDER;
     if (disconnectFeed) { disconnectFeed(); disconnectFeed = null; }
+    if (disconnectChats) { disconnectChats(); disconnectChats = null; }
     finishStartup();
     const node = view();
     const cabinet = (state.cabinetMode || 'personal') + ':' + (state.regionId || '');
     const changed = lastRenderedTab !== state.tab || lastRenderedCabinet !== cabinet;
+    const eventsSlide = isAcademyToEvents();
     const from = tabDirection(lastRenderedTab, state.tab);
     const nextScreenKey = screenKey();
     if (!scrollTrackingPaused) rememberScreenPosition();
@@ -1017,7 +1046,7 @@
     // WAAPI owns the surface transform, so CSS never runs a second animation.
     node.classList.remove('view--enter', 'view--from-right', 'view--from-left');
     node.style.animation = 'none';
-    const startMotion = ghost ? beginPageTransition(node, ghost, from) : null;
+    const startMotion = ghost ? beginPageTransition(node, ghost, from, eventsSlide) : null;
     restoreScreenPosition(nextScreenKey, gen, screenChanged, () => {
       if (returnViewFocus && document.activeElement === document.body && !document.body.classList.contains('has-modal')) {
         if (!node.hasAttribute('tabindex')) node.tabIndex = -1;
@@ -1161,6 +1190,10 @@
       const search = view().querySelector('#feedSearchToggle[aria-expanded="true"]');
       if (search) return () => search.click();
     }
+    if (state.tab === 'chats') {
+      const back = view().querySelector('[data-chat-back]:not([hidden])');
+      if (back && back.getClientRects().length) return () => back.click();
+    }
     if (state.tab === 'profile' && state.profileEdit) return () => {
       state.profileEdit = false;
       startRender(renderProfile);
@@ -1250,7 +1283,7 @@
     return dismiss;
   }
 
-  function modal(title, bodyHtml, onMount, onDismiss) {
+  function modal(title, bodyHtml, onMount, onDismiss, {directional = false} = {}) {
     modalRevision++;
     closeModal(true);
     modalReturnFocus = document.activeElement;
@@ -1268,6 +1301,7 @@
       bodyHtml +
       '</div></div>';
     const backdrop = root.querySelector('.modal-backdrop');
+    backdrop.classList.toggle('motion-task-modal', directional);
     backdrop.requestDismiss = onDismiss || (() => closeModal());
     const dismiss = () => backdrop.requestDismiss();
     backdrop.releaseBack = pushBackLayer(dismiss);
@@ -1284,11 +1318,14 @@
     // Keep the parent opaque as a compositing layer: parent opacity would
     // prevent the sheet's glass from sampling the page behind it.
     animateSurface(backdrop, [{backgroundColor:scaledDimmerColor(dimmerColor,0)}, {backgroundColor:dimmerColor}], {duration:180});
-    animateSurface(dialog, [
+    animateSurface(dialog, directional ? [
+      {transform:'translateX(64px)', opacity:.6},
+      {transform:'none', opacity:1},
+    ] : [
       {transform:'translate3d(0,26px,0) scale(.985)', opacity:.78},
       {transform:'translate3d(0,-.5px,0) scale(1)', opacity:1, offset:.84},
       {transform:'translate3d(0,0,0) scale(1)', opacity:1},
-    ], {duration:340});
+    ], {duration:directional ? 270 : 340});
     dialog.focus({preventScroll: true});
     wireSheetDrag(backdrop, dialog, dimmerColor);
     backdrop.addEventListener('keydown', (event) => {
@@ -1414,13 +1451,14 @@
     backdrop.classList.add('modal-backdrop--closing');
     const dialog = backdrop.querySelector('.modal');
     const transform = window.getComputedStyle(dialog).transform;
+    const directional = backdrop.classList.contains('motion-task-modal');
     let y = 0;
     try { y = new DOMMatrixReadOnly(transform).m42; } catch (error) { /* Older WebViews. */ }
     const dimmerColor = window.getComputedStyle(backdrop).backgroundColor;
     animateSurface(backdrop, [{backgroundColor:dimmerColor}, {backgroundColor:scaledDimmerColor(dimmerColor,0)}], {duration:160});
     const animation = animateSurface(dialog, [
       {transform, opacity:window.getComputedStyle(dialog).opacity},
-      {transform:'translate3d(0,' + (y + 24) + 'px,0) scale(.99)', opacity:0},
+      {transform:directional ? 'translateX(64px)' : 'translate3d(0,' + (y + 24) + 'px,0) scale(.99)', opacity:0},
     ], {duration:160});
     if (animation) animation.finished.then(finish, finish); else finish();
     // Backgrounded WebViews do not guarantee animation completion callbacks.
@@ -1466,13 +1504,15 @@
     if (state.cabinetMode === 'personal') {
       // Five daily destinations stay visible for every personal account.
       // Shopping and account settings are secondary actions in the profile.
-      return [
+      const personal = [
         { id: 'home', label: 'Новости', badge: (state.me.counters || {}).news },
         { id: 'tasks', label: 'Задачи', badge: (state.me && state.me.counters || {}).new_tasks },
         { id: 'character', label: 'Академия' },
         { id: 'myEvents', label: 'События', badge: (state.me.counters || {}).personal_events },
         { id: 'profile', label: 'Профиль' },
       ];
+      if (chatPreview) personal.splice(1, 0, { id:'chats', label:'Чаты' });
+      return personal;
     }
 
     const counters = (state.me && state.me.counters) || {};
@@ -1549,6 +1589,7 @@
   // 24×24 — так они одинаково читаются и перекрашиваются вместе с текстом
   // через currentColor, в отличие от эмодзи.
   const TAB_ICON_PATHS = {
+    chat: '<path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H5l1.5-3.4A7.5 7.5 0 1 1 20 11.5Z"/><path d="M9 10.5h7m-7 3h4"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
     upload: '<path d="M12 16V3m-5 5 5-5 5 5M4 15v6h16v-6"/>',
     edit: '<path d="m16 3 5 5M4 20l4-1L20 7a2.1 2.1 0 0 0-3-3L5 16z"/>',
@@ -1599,6 +1640,7 @@
     applications: 'inbox',
     bureau: 'star',
     news: 'news',
+    chats: 'chat',
     character: 'shield',
     academyManage: 'shield',
     shop: 'bag',
@@ -1618,7 +1660,10 @@
   // теряется: на «Ещё» загорается точка.
   const NAV_SLOTS = 5;
   function navigationCapacity() {
-    return innerWidth < 430 && parseFloat(getComputedStyle(document.documentElement).fontSize) >= 20 ? 3 : NAV_SLOTS;
+    const rootFont = parseFloat(getComputedStyle(document.documentElement).fontSize);
+    if (innerWidth < 430 && rootFont >= 20) return 3;
+    if (chatPreview && state.cabinetMode === 'personal' && innerWidth >= 365 && rootFont < 20) return 6;
+    return NAV_SLOTS;
   }
 
   // Подложка активной вкладки переезжает, а не перескакивает. Живёт
@@ -2139,6 +2184,7 @@
       analytics: renderAnalytics,
       reports: renderReports,
       profile: renderProfile,
+      chats: renderChats,
       home: renderHome,
       person: renderPersonPage,
       bureau: renderBureau,
@@ -2161,6 +2207,14 @@
     if (state.regionId) return false;
     setView('<div class="empty">Регион не назначен. Обратитесь к координатору.</div>', gen);
     return true;
+  }
+
+  async function renderChats(gen) {
+    await window.CabinetModules.ensure('chats');
+    setView('<div class="chat-workspace"></div>', gen);
+    disconnectChats = window.CabinetChats.mount(view().querySelector('.chat-workspace'), {
+      api, esc, idempotencyKey, syncBack:syncTelegramBack, icon:tabIcon
+    });
   }
 
   // --- Сводка ---------------------------------------------------------------
@@ -4736,7 +4790,7 @@
             else refreshList();
           } catch (error) { if (isCurrentDialog(originDialog)) fail(error); }
         });
-      }, back);
+      }, back, {directional:true});
   }
 
   // Keep an unconfirmed submission in this cabinet until the server confirms
@@ -6932,7 +6986,7 @@
       const item = data.items && data.items[0];
       if (!item) throw new Error('Публикация недоступна');
       if (item.content_kind === 'article') { await articleUI.open(id); return; }
-      modal('Публикация', '<div id="linkedPost">' + newsPostHtml(item, data.reaction_set || []) + '</div>', root => {
+      modal('Публикация', '<div id="linkedPost">' + newsPostHtml(item, data.reaction_set || [], false) + '</div>', root => {
         const node = root.querySelector('[data-post]');
         node.querySelector('.post__text')?.classList.remove('post__text--clamped');
         node.querySelector('.post__more')?.remove();
@@ -7191,6 +7245,7 @@
         fragment.innerHTML = fresh.map(item => newsPostHtml(item, results.reaction_set)).join('');
         const newNodes = Array.from(fragment.content.children);
         archive.append(fragment.content);
+        window.CabinetGlassMotion?.results(newNodes);
         observeResults(newNodes);
         nextOffset = found.has_more ? found.next_offset : null;
         more.hidden = nextOffset === null;
@@ -7271,17 +7326,20 @@
       field.value = prefs.query;
       filterFeed(true, returning);
     }
-    toggle.onclick = () => {
-      showSearch(!prefs.searching);
+    function toggleSearch(open) {
+      const applySearchState = () => showSearch(open);
+      if (window.CabinetGlassMotion) window.CabinetGlassMotion.search(toggle, field.parentElement, open, applySearchState);
+      else applySearchState();
       if (prefs.searching) field.focus(); else toggle.focus({preventScroll:true});
-    };
+    }
+    toggle.onclick = () => toggleSearch(!prefs.searching);
     field.oninput = event => {
       prefs.query = field.value;
       if (!event.isComposing) filterFeed(false);
     };
     field.oncompositionend = () => { prefs.query = field.value; filterFeed(false); };
     field.onkeydown = event => {
-      if (event.key === 'Escape') { event.preventDefault(); showSearch(false); toggle.focus({preventScroll:true}); }
+      if (event.key === 'Escape') { event.preventDefault(); toggleSearch(false); }
       if (event.key === 'Enter' && !event.isComposing) {
         event.preventDefault();
         if (archiveMode()) searchArchive(false);
@@ -7304,7 +7362,7 @@
     if (recentMark && !archiveMode()) requestAnimationFrame(restoreChronology);
   }
 
-  function newsPostHtml(item, reactionSet) {
+  function newsPostHtml(item, reactionSet, showActionsMenu = true) {
     const reactions = item.reactions || [];
     const liked = reactions.find((r) => r.emoji === '❤️' && r.mine);
     const likeCount = reactions.reduce((sum, r) => sum + r.count, 0);
@@ -7319,6 +7377,7 @@
       '<span class="post__identity"><span class="post__byline">' + esc(item.byline || item.author_name || '') + '</span>' +
       '<time class="post__time" datetime="' + esc(item.created_at || '') + '">' + timeRu(item.created_at) + '</time></span>' +
       '</div>' +
+      (showActionsMenu && window.CabinetGlassMotion ? '<button type="button" class="btn-icon motion-post-trigger" data-motion-post-menu aria-label="Действия с публикацией" aria-expanded="false">⋯</button>' : '') +
       (item.can_delete
         ? '<button type="button" class="post__menu" data-del-news="' + item.id + '" aria-label="Удалить публикацию" title="Удалить публикацию">' + tabIcon('trash') + '</button>'
         : '') +
@@ -7582,6 +7641,26 @@
   function wirePost(node, data) {
     const postId = node.dataset.post;
     const post = data.items.find((i) => String(i.id) === String(postId));
+
+    const menuTrigger = node.querySelector('[data-motion-post-menu]');
+    if (menuTrigger) menuTrigger.onclick = () => {
+      const reaction = node.querySelector('[data-like]');
+      const read = node.querySelector('[data-read-article]');
+      const actions = [
+        {label:'Скопировать ссылку', run:async () => {
+          const link = new URL('/', location.origin);
+          link.searchParams.set(read ? 'article' : 'post', postId);
+          try { await navigator.clipboard.writeText(link.href); toast('Ссылка скопирована'); }
+          catch { toast('Не удалось скопировать ссылку'); }
+        }}
+      ];
+      if (reaction) actions.unshift({
+        label:reaction.getAttribute('aria-pressed') === 'true' ? 'Убрать отметку' : 'Поддержать',
+        run:() => reaction.click()
+      });
+      if (read) actions.unshift({label:'Читать статью', run:() => read.click()});
+      window.CabinetGlassMotion?.postMenu(menuTrigger, actions);
+    };
 
     on('[data-like]', 'click', () => sendReaction(postId, '❤️'), node);
     on('[data-read-article]', 'click', event => { articleUI.open(Number(postId), event.currentTarget).catch(fail); }, node);

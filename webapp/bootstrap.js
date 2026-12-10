@@ -189,6 +189,7 @@
     articles: {source: script.dataset.articles || '/static/articles.js', ready: () => typeof window.CabinetArticles === 'function'},
     funding: {source: script.dataset.funding || '/static/funding.js', ready: () => Boolean(window.CabinetFunding)},
     ball: {source: script.dataset.ball || '/static/ball.js', ready: () => Boolean(window.BratstvoBall)},
+    chats: {source: script.dataset.chats || '/static/cabinet-chats.js', ready: () => Boolean(window.CabinetChats)},
   };
   const pending = new Map();
   window.CabinetModules = {

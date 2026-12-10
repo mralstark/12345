@@ -30,9 +30,17 @@ async def test_only_public_interface_assets_are_compressed(path, compressed):
 
 
 async def test_actual_frontend_assets_keep_security_headers(client):
-    for path in ['/', '/static/app.js', '/static/styles.css']:
+    for path in ['/', '/static/app.js', '/static/styles.css', '/static/liquid-glass.css',
+                 '/static/liquid-glass.js', '/static/liquid-glass-motion.js']:
         response = await client.get(path, headers={'Accept-Encoding': 'gzip'})
         assert response.status_code == 200
         assert response.headers['Content-Encoding'] == 'gzip'
         assert response.headers['X-Content-Type-Options'] == 'nosniff'
         assert 'Content-Security-Policy' in response.headers
+
+
+async def test_cabinet_entry_versions_liquid_glass_assets(client):
+    response = await client.get('/')
+    assert response.status_code == 200
+    for asset in ('liquid-glass.css', 'liquid-glass.js', 'liquid-glass-motion.js'):
+        assert f'"/static/{asset}?v=' in response.text

@@ -91,6 +91,7 @@ window.CabinetArticles = function (deps) {
     }
     function close() {
       if (!root.isConnected) return;
+      if (root.querySelector('#articleBack')) window.CabinetGlassMotion?.leaveArticle(root);
       root.remove(); document.body.classList.remove('article-open'); document.documentElement.classList.remove('article-open'); document.removeEventListener('keydown', key);
       if (viewport) { viewport.removeEventListener('resize', resizeViewport); viewport.removeEventListener('scroll', resizeViewport); }
       bg.forEach((el, i) => { el.inert = oldInert[i]; });
@@ -196,6 +197,7 @@ window.CabinetArticles = function (deps) {
     const pane = mount(opener);
     pane.root.innerHTML = '<div class="article-topbar">' + backButton(returnLabel, 'articleBack') + '</div><div class="loader">Открываем статью…</div>';
     pane.root.querySelector('#articleBack').onclick = pane.close;
+    window.CabinetGlassMotion?.enterArticle(pane.root);
     try {
       const article = await api('/news/articles/' + id);
       if (!pane.root.isConnected) return;

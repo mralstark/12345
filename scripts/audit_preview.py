@@ -137,7 +137,10 @@ def serve(directory: Path, role: str, listener: socket.socket) -> None:
     configure(directory, role, listener.getsockname()[1])
     import uvicorn
     from api.main import app
+    from scripts.preview_chats import register_preview_chats
 
+    if role == "participant":
+        register_preview_chats(app)
     server = uvicorn.Server(uvicorn.Config(app, host=HOST, proxy_headers=False, access_log=False))
     server.run(sockets=[listener])
 

@@ -6,6 +6,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 ASSET_ROOT = Path(__file__).resolve().parents[1] / 'webapp'
 ENTRY_ASSETS = ('index.html', 'bootstrap.js', 'app.js', 'styles.css', 'product-ui.css',
+                'liquid-glass.css', 'liquid-glass.js', 'liquid-glass-motion.js', 'cabinet-chats.js', 'cabinet-chats.css',
                 'articles.js', 'funding.js', 'ball.js', 'ball.css',
                 'vendor/telegram-web-app.js', 'entry-mark.webp',
                 'backgrounds/entry-graphite.webp', 'fonts/forum-entry-v1.woff2')

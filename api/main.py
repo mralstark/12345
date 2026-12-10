@@ -246,6 +246,13 @@ if WEBAPP_DIR.exists():
         """Подставляем в ссылки на app.js/styles.css версию по mtime файла —
         адрес меняется сам при каждом деплое. index.html отдаём с no-store."""
         html = (WEBAPP_DIR / "index.html").read_text(encoding="utf-8")
-        for asset in ("app.js", "styles.css", "product-ui.css", "articles.js", "funding.js", "ball.js", "ball.css", "bootstrap.js", "vk-platform.js", "vendor/vk-bridge.min.js", "vendor/telegram-web-app.js"):
+        if getattr(app.state, "chat_preview", False):
+            html = html.replace('<body class="product-ui">', '<body class="product-ui" data-chat-preview>')
+        for asset in (
+            "app.js", "styles.css", "product-ui.css", "liquid-glass.css",
+            "liquid-glass.js", "liquid-glass-motion.js", "cabinet-chats.js", "cabinet-chats.css", "articles.js", "funding.js",
+            "ball.js", "ball.css", "bootstrap.js", "vk-platform.js",
+            "vendor/vk-bridge.min.js", "vendor/telegram-web-app.js",
+        ):
             html = html.replace(f"/static/{asset}", f"/static/{asset}?v={_asset_version(asset)}")
         return HTMLResponse(html, headers={"Cache-Control": "no-store"})
