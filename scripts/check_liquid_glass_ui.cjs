@@ -175,8 +175,7 @@ async function surface(page, selector, foregroundSelector = selector) {
     const element = document.querySelector(selector);
     const foreground = document.querySelector(foregroundSelector);
     if (!element || !foreground) throw new Error('Нет поверхности: ' + selector);
-    // Flush style before collecting transitions. Reduced motion leaves 0.01ms
-    // transitions, so the first computed color can still belong to the old theme.
+    // Flush style before collecting transitions from the theme change.
     const paint = () => {
       const style = getComputedStyle(element);
       return {
@@ -242,7 +241,6 @@ async function opaque(page, selectors) {
     }, fallback);
     if (fallback === 'contrast') await page.emulateMedia({ contrast: 'more' });
     try {
-      // The global reduced-motion rule leaves 0.01ms CSS transitions in effect.
       // Read the applied fallback after the browser has painted the new state.
       await afterPaint(page);
       checks[fallback] = [];

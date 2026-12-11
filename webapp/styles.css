@@ -2529,7 +2529,12 @@ body[data-cabinet-mode="own"] .row, body[data-cabinet-mode="region"] .row { padd
   .duty__act, .bureau__act { min-height: 44px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+  *, *::before, *::after {
+    animation-duration: 0s !important;
+    animation-iteration-count: 1 !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
 }
 /* Browser sign-in uses the same typography and controls as the cabinet. */
 .browser-login { max-width: 480px; margin: 32px auto; }
