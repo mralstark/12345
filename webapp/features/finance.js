@@ -7,7 +7,7 @@ import {
   wireDownloadLink
 } from "../core/http.js";
 import {
-  canEdit, dateRu, dateShort, esc, fail, fieldError, money, parseRubles,
+  canEdit, compactAction, dateRu, dateShort, esc, fail, fieldError, money, parseRubles,
   toast
 } from "../ui/format.js";
 import {
@@ -100,7 +100,8 @@ async function renderFinance(gen) {
     periodControls(period, 'fin') + '<div id="financeOverview" aria-live="polite"></div>' +
     '<section class="card"><h2 class="card__title" id="journalTitle">Операции</h2><div id="financeRows"></div><div id="financeMore" aria-live="polite"></div></section>' +
     (withFunding ? '<section class="card funding-region-summary"><h2 class="card__title" id="financePlanTitle">Планы и выдачи</h2><div id="financePlan" aria-live="polite"></div>' +
-      '<button class="btn btn--ghost" id="openRegionFunding">Открыть финансирование</button></section>' : '') +
+      '<button class="btn btn--ghost" id="openRegionFunding" title="Открыть финансирование">' +
+      compactAction('Открыть финансирование', tabIcon('funding'), 'Финансирование') + '</button></section>' : '') +
     '<div id="financeBreakdown"></div>', gen);
   const summary = document.getElementById('financeOverview'), breakdown = document.getElementById('financeBreakdown');
   const rows = document.getElementById('financeRows'), more = document.getElementById('financeMore');
@@ -354,7 +355,8 @@ async function transactionForm(initialType = 'expense', tx = null) {
             if (!conflict) {
               conflict = document.createElement('div');
               conflict.dataset.txConflict = '';
-              conflict.innerHTML = '<p role="alert">Операцию уже исправили. Ваши изменения не записаны.</p><button class="btn btn--ghost" type="button">Вернуться к актуальному журналу</button>';
+              conflict.innerHTML = '<p role="alert">Операцию уже исправили. Ваши изменения не записаны.</p><button class="btn btn--ghost" type="button" title="Вернуться к актуальному журналу">' +
+                compactAction('Вернуться к актуальному журналу', tabIcon('arrowLeft'), 'К журналу') + '</button>';
               formDialog.append(conflict);
               conflict.querySelector('button').onclick = () => {
                 closeModal();

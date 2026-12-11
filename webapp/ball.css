@@ -101,3 +101,72 @@
   .ball-filters { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
   .ball-filters__region { grid-column: 1 / -1; }
 }
+
+/* The course controls and cards follow the cabinet material. The native
+   player's black matte and sizing stay independent of the page theme. */
+body[data-liquid-glass] .ball-course {
+  --course-panel-face: var(--liquid-glass-solid);
+  --course-panel-frost: none;
+}
+
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :where(html:not(.lightweight-glass)) body[data-liquid-glass]:where(:not([data-glass-opaque="true"])) .ball-course {
+    --course-panel-face: var(--liquid-panel);
+    --course-panel-frost: blur(5px) saturate(1.1);
+  }
+}
+
+body[data-liquid-glass] .ball-course :is(.course-list, .course-cover, .course-option, .course-answer:not(:empty), .course-mark-status:not(:empty)) {
+  background: var(--course-panel-face);
+  box-shadow: inset 0 0 0 1px var(--liquid-glass-edge);
+}
+
+body[data-liquid-glass] .ball-course :is(.course-list, .course-answer:not(:empty)) {
+  -webkit-backdrop-filter: var(--course-panel-frost);
+  backdrop-filter: var(--course-panel-frost);
+}
+
+body[data-liquid-glass] .course-resume {
+  background: linear-gradient(var(--liquid-lens-face), var(--liquid-lens-face)), var(--liquid-glass-solid);
+  box-shadow: inset 0 0 0 1px var(--liquid-glass-edge);
+}
+
+body[data-liquid-glass] .course-play {
+  border-color: var(--liquid-glass-edge);
+  color: var(--liquid-lens-ink);
+  background: linear-gradient(var(--liquid-lens-face), var(--liquid-lens-face)), var(--liquid-glass-solid);
+  box-shadow: var(--liquid-glass-bevel);
+}
+
+body[data-liquid-glass] :is(.course-playback button, .course-retry-frame) {
+  background: var(--liquid-glass-solid);
+  box-shadow: inset 0 0 0 1px var(--liquid-glass-edge);
+}
+
+body[data-liquid-glass] :is(.course-playback, .course-marks) [aria-pressed='true'] {
+  background: linear-gradient(var(--liquid-lens-face), var(--liquid-lens-face)), var(--liquid-glass-solid);
+  color: var(--liquid-lens-ink);
+  box-shadow: inset 0 0 0 1px var(--liquid-glass-focus);
+}
+
+body[data-liquid-glass] .ball-management .ball-person + .ball-person {
+  border-top-color: var(--liquid-line-soft);
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  body[data-liquid-glass] .ball-course {
+    --course-panel-face: var(--liquid-glass-solid);
+    --course-panel-frost: none;
+  }
+}
+
+@media (forced-colors: active) {
+  body[data-liquid-glass] .course-play,
+  body[data-liquid-glass] :is(.course-playback, .course-marks) [aria-pressed='true'],
+  body[data-liquid-glass] .course-choice.is-correct {
+    background: Highlight;
+    color: HighlightText;
+    box-shadow: none;
+    outline: 1px solid Highlight;
+  }
+}

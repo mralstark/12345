@@ -1,0 +1,60 @@
+/* Material accents on controls that have their own legacy backgrounds. */
+body[data-liquid-glass] :is(.funding-toolbar, .report-choice__value) {
+  background: var(--liquid-glass-solid);
+  color: var(--liquid-glass-ink);
+  box-shadow: inset 0 0 0 1px var(--liquid-glass-edge);
+}
+
+body[data-liquid-glass] .funding-toolbar :is(input, select) {
+  background: var(--liquid-glass-solid);
+  border-color: var(--liquid-line-soft);
+  color: var(--liquid-glass-ink);
+}
+
+body[data-liquid-glass] :is(.funding-entry, .funding-totals, .funding-pagination, .funding-history article) {
+  border-color: var(--liquid-line-soft);
+}
+
+body[data-liquid-glass] .funding-warning {
+  background: linear-gradient(var(--liquid-lens-face), var(--liquid-lens-face)), var(--liquid-glass-solid);
+  border-color: var(--liquid-glass-edge);
+}
+
+body[data-liquid-glass] :is(.funding-overrun :is(dt, dd), .funding-form-error) {
+  color: var(--liquid-danger);
+}
+
+body[data-liquid-glass] .management-shortcut {
+  background-color: var(--liquid-glass-tint);
+  box-shadow: inset 0 0 0 1px var(--liquid-glass-edge);
+}
+
+body[data-liquid-glass] :is(.register-card, .browser-login) .btn--vk {
+  background-color: var(--liquid-glass-solid);
+  border-color: var(--liquid-glass-edge);
+  color: var(--liquid-glass-ink);
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  body[data-liquid-glass] .management-shortcut {
+    background: var(--liquid-glass-solid);
+  }
+}
+
+body[data-liquid-glass][data-glass-opaque="true"] .management-shortcut {
+  background: var(--liquid-glass-solid);
+}
+
+@media (forced-colors: active) {
+  body[data-liquid-glass] :is(.funding-toolbar, .funding-warning) {
+    background: Canvas;
+    color: CanvasText;
+    box-shadow: none;
+  }
+
+  body[data-liquid-glass] .management-shortcut {
+    background: ButtonFace;
+    color: ButtonText;
+    box-shadow: none;
+  }
+}

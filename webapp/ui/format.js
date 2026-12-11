@@ -12,6 +12,13 @@ function esc(value) {
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
+// Keep the description in the accessible name when the compact icon is shown.
+function compactAction(label, icon, shortLabel = '') {
+  return '<span class="compact-action__icon" aria-hidden="true">' + icon +
+    '</span><span class="compact-action__label">' + esc(label) + '</span>' +
+    (shortLabel ? '<span class="compact-action__short" aria-hidden="true">' + esc(shortLabel) + '</span>' : '');
+}
+
 // Маска телефона: всегда +7, ровно 10 цифр после неё (11 всего, как в
 // российском мобильном номере). "8" в начале молча меняем на "7" —
 // так обычно вводят номер по привычке.
@@ -196,7 +203,7 @@ function canManageUniversities() {
 }
 
 export {
-  applyDateMask, applyPhoneMask, birthDateProblem, canEdit, dateNum, dateRu, dateShort, esc,
+  applyDateMask, applyPhoneMask, birthDateProblem, canEdit, compactAction, dateNum, dateRu, dateShort, esc,
   fail, fieldError, isoToRuDate, meHasRole, money, parseRubles, ruDateToIso,
   toast
 };

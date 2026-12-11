@@ -7,7 +7,7 @@ import {
   universityNameProblem
 } from "../core/http.js";
 import {
-  applyDateMask, applyPhoneMask, birthDateProblem, esc, fail, fieldError,
+  applyDateMask, applyPhoneMask, birthDateProblem, compactAction, esc, fail, fieldError,
   toast
 } from "../ui/format.js";
 import {
@@ -15,7 +15,7 @@ import {
   viewGen
 } from "../core/navigation.js";
 import {
-  beginVkLogin, boot, renderBrowserLogin,
+  beginVkLogin, boot, renderBrowserLogin, tabIcon,
   wireMiniPairEntry
 } from "../app.js";
 
@@ -61,9 +61,12 @@ async function renderRegisterView(gen, prefillRegionId) {
 
   const vkRegistration = data.provider === 'vk' || data.provider === 'vk_mini';
   const vkLabel = vkMini ? 'ВКонтакте' : 'VK ID';
+  const existingCabinet = (variant = '') =>
+    '<button type="button" class="btn btn--block' + variant + '" id="miniExistingCabinet" title="У меня уже есть кабинет в Telegram">' +
+    compactAction('У меня уже есть кабинет в Telegram', tabIcon('link'), 'Telegram') + '</button>';
   if (data.application && data.application.state === 'pending') {
     forgetDraft();
-    setView('<div class="card register-card"><div class="card__title">Заявка на рассмотрении</div><p>Руководитель отделения проверит анкету. После одобрения здесь откроется ваш кабинет.</p><div class="btn-row"><button type="button" class="btn" id="registerRefresh">Проверить статус</button>' + (vkRegistration && !vkMini ? '<button type="button" class="btn btn--ghost" id="registerLogout">Выйти</button>' : '') + '</div>' + (vkMini ? '<button type="button" class="btn btn--ghost btn--block" id="miniExistingCabinet">У меня уже есть кабинет в Telegram</button>' : '') + '</div>', gen);
+    setView('<div class="card register-card"><div class="card__title">Заявка на рассмотрении</div><p>Руководитель отделения проверит анкету. После одобрения здесь откроется ваш кабинет.</p><div class="btn-row"><button type="button" class="btn" id="registerRefresh">Проверить статус</button>' + (vkRegistration && !vkMini ? '<button type="button" class="btn btn--ghost" id="registerLogout">Выйти</button>' : '') + '</div>' + (vkMini ? existingCabinet(' btn--ghost') : '') + '</div>', gen);
     wireMiniPairEntry();
     document.getElementById('registerRefresh').onclick = () => startRender((next) => renderRegisterView(next, prefillRegionId));
     const logout = document.getElementById('registerLogout');
@@ -72,11 +75,12 @@ async function renderRegisterView(gen, prefillRegionId) {
   }
   if (vkRegistration && data.existing_account) {
     if (vkMini) {
-      setView('<div class="card register-card"><div class="card__title">У вас уже есть кабинет</div><p>Подключите ВКонтакте к существующему кабинету Telegram. Повторная регистрация не требуется.</p><button type="button" class="btn btn--block" id="miniExistingCabinet">У меня уже есть кабинет в Telegram</button><p class="row__sub">Роли и история сохранятся. Если Telegram недоступен, обратитесь к руководителю отделения.</p></div>', gen);
+      setView('<div class="card register-card"><div class="card__title">У вас уже есть кабинет</div><p>Подключите ВКонтакте к существующему кабинету Telegram. Повторная регистрация не требуется.</p>' + existingCabinet() + '<p class="row__sub">Роли и история сохранятся. Если Telegram недоступен, обратитесь к руководителю отделения.</p></div>', gen);
       wireMiniPairEntry();
       return;
     }
-    setView('<div class="card register-card"><div class="card__title">У вас уже есть кабинет</div><p>Войдите через Telegram, откройте меню кабинетов → «Способы входа» и подключите VK ID. Так сохранятся ваши роли и история.</p><p class="row__sub">Если Telegram недоступен, обратитесь к руководителю отделения. По одному совпадению телефона доступ не выдаётся.</p><button type="button" class="btn" id="registerChooseOther">Выбрать другой способ входа</button></div>', gen);
+    setView('<div class="card register-card"><div class="card__title">У вас уже есть кабинет</div><p>Войдите через Telegram, откройте меню кабинетов → «Способы входа» и подключите VK ID. Так сохранятся ваши роли и история.</p><p class="row__sub">Если Telegram недоступен, обратитесь к руководителю отделения. По одному совпадению телефона доступ не выдаётся.</p><button type="button" class="btn" id="registerChooseOther" title="Выбрать другой способ входа">' +
+      compactAction('Выбрать другой способ входа', tabIcon('key'), 'Другой способ') + '</button></div>', gen);
     document.getElementById('registerChooseOther').onclick = async (event) => { const button = event.currentTarget; button.disabled = true; try { await api('/auth/browser/logout',{method:'POST'}); location.href='/'; } catch (error) { fail(error); button.disabled = false; } };
     return;
   }
@@ -84,7 +88,7 @@ async function renderRegisterView(gen, prefillRegionId) {
   setView(
     '<div class="card register-card"><h1 class="card__title">Создание личного кабинета</h1>' +
     '<p class="register-lead">Руководитель отделения проверит вашу анкету.</p>' +
-    (vkMini ? '<button type="button" class="btn btn--ghost btn--block" id="miniExistingCabinet">У меня уже есть кабинет в Telegram</button><p class="row__sub">Подключите его один раз и входите через VK без повторной регистрации.</p>' : '') +
+    (vkMini ? existingCabinet(' btn--ghost') + '<p class="row__sub">Подключите его один раз и входите через VK без повторной регистрации.</p>' : '') +
     (data.application && data.application.state === 'rejected' ? '<div class="notice notice--warn">Предыдущая заявка отклонена. ' + esc(data.application.reason || 'Уточните данные у руководителя перед повторной подачей.') + '</div>' : '') +
     '<div class="field"><label for="rPhone">' + (vkMini ? 'Контактный телефон' : 'Телефон') + '</label><div class="phone-verify"><input id="rPhone" maxlength="32" autocomplete="tel" aria-describedby="rPhoneStatus" />' +
     '<button type="button" class="btn btn--ghost" id="rVerifyPhone">Подтвердить через Telegram</button></div>' +
@@ -191,7 +195,9 @@ async function renderRegisterView(gen, prefillRegionId) {
         ? 'Нажмите кнопку — Telegram покажет системное подтверждение'
         : (inTelegram ? 'Отправьте команду /phone в чат с ботом и снова откройте форму' : 'Введите номер телефона'));
     phoneStatus.classList.toggle('field-hint--success', phoneVerified);
-    phoneButton.textContent = vkMini ? 'Получить из VK' : vkRegistration ? 'Подтвердить через ' + vkLabel : 'Подтвердить через Telegram';
+    const phoneLabel = vkMini ? 'Получить из VK' : vkRegistration ? 'Подтвердить через ' + vkLabel : 'Подтвердить через Telegram';
+    phoneButton.title = phoneLabel;
+    phoneButton.innerHTML = compactAction(phoneLabel, tabIcon('key'), vkMini ? 'VK' : vkRegistration ? vkLabel : 'Telegram');
     phoneButton.hidden = phoneVerified || (!vkRegistration && !canRequestContact);
     phoneButton.disabled = false;
     phoneChat.hidden = phoneVerified || !inTelegram || canRequestContact;

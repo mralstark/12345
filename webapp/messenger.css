@@ -554,3 +554,120 @@
     border: 1px solid ButtonText;
   }
 }
+
+/* In the live workspace the list and details are the glass panels. Bubbles
+   and controls use surface colors so long conversations need no extra blur. */
+body[data-liquid-glass] .chat-workspace {
+  --chat-panel-face: var(--liquid-glass-solid);
+  --chat-panel-frost: none;
+}
+
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :where(html:not(.lightweight-glass)) body[data-liquid-glass]:where(:not([data-glass-opaque="true"])) .chat-workspace {
+    --chat-panel-face: var(--liquid-panel);
+    --chat-panel-frost: blur(6px) saturate(1.12);
+  }
+}
+
+body[data-liquid-glass] :is(.chat-list, .chat-details) {
+  border-radius: var(--radius);
+  background: var(--chat-panel-face);
+  box-shadow: inset 0 0 0 1px var(--liquid-glass-edge), var(--liquid-glass-bevel);
+  -webkit-backdrop-filter: var(--chat-panel-frost);
+  backdrop-filter: var(--chat-panel-frost);
+}
+
+body[data-liquid-glass] .chat-list :is(.chat-heading, .chat-switch) {
+  padding-inline: .45rem;
+}
+
+body[data-liquid-glass] :is(.chat-room-header, .chat-composer, .chat-invitation) {
+  background: var(--liquid-rail);
+}
+
+body[data-liquid-glass] .chat-room-header {
+  box-shadow: inset 0 -1px var(--liquid-line-soft);
+}
+
+body[data-liquid-glass] :is(.chat-composer, .chat-invitation) {
+  box-shadow: inset 0 1px var(--liquid-line-soft);
+}
+
+body[data-liquid-glass] .chat-workspace :is(input:not([type='file']), textarea),
+body[data-liquid-glass] .chat-dialog :is(input:not([type='checkbox']), textarea, select) {
+  background: var(--liquid-glass-solid);
+  border-color: var(--liquid-line-soft);
+  color: var(--liquid-glass-ink);
+}
+
+body[data-liquid-glass] :is(.chat-workspace, .chat-dialog) :focus-visible {
+  outline-color: var(--liquid-glass-focus);
+}
+
+body[data-liquid-glass] :is(.chat-row[aria-current='true'], .chat-switch button[aria-pressed='true'], .chat-reaction[aria-pressed='true']) {
+  background: linear-gradient(var(--liquid-lens-face), var(--liquid-lens-face)), var(--liquid-glass-solid);
+  color: var(--liquid-lens-ink);
+  box-shadow: inset 0 0 0 1px var(--liquid-glass-edge);
+}
+
+body[data-liquid-glass] .chat-bubble {
+  background: var(--liquid-glass-solid);
+  box-shadow: inset 0 0 0 1px var(--liquid-line-soft);
+}
+
+body[data-liquid-glass] .chat-message--own .chat-bubble {
+  background: linear-gradient(var(--liquid-lens-face), var(--liquid-lens-face)), var(--liquid-glass-solid);
+  box-shadow: inset 0 0 0 1px var(--liquid-glass-edge);
+}
+
+body[data-liquid-glass] :is(.chat-primary, .chat-send) {
+  background: linear-gradient(var(--liquid-lens-face), var(--liquid-lens-face)), var(--liquid-glass-solid);
+  color: var(--liquid-lens-ink);
+  box-shadow: inset 0 0 0 1px var(--liquid-glass-edge);
+}
+
+body[data-liquid-glass] :is(.chat-primary, .chat-send):disabled {
+  background: var(--liquid-glass-solid);
+  color: var(--liquid-glass-muted);
+  box-shadow: inset 0 0 0 1px var(--liquid-line-soft);
+}
+
+body[data-liquid-glass] .chat-danger {
+  background: var(--liquid-glass-solid);
+  color: var(--liquid-danger);
+}
+
+@media (hover: hover) {
+  body[data-liquid-glass] .chat-row:not([aria-current='true']):hover {
+    background: var(--liquid-glass-tint);
+  }
+}
+
+:where(.lightweight-glass) body[data-liquid-glass] :is(.chat-room-header, .chat-composer, .chat-invitation),
+body[data-liquid-glass][data-glass-opaque="true"] :is(.chat-room-header, .chat-composer, .chat-invitation) {
+  background: var(--liquid-glass-solid);
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  body[data-liquid-glass] .chat-workspace {
+    --chat-panel-face: var(--liquid-glass-solid);
+    --chat-panel-frost: none;
+  }
+
+  body[data-liquid-glass] :is(.chat-room-header, .chat-composer, .chat-invitation) {
+    background: var(--liquid-glass-solid);
+  }
+}
+
+@media (forced-colors: active) {
+  body[data-liquid-glass] :is(.chat-list, .chat-details, .chat-room-header, .chat-composer, .chat-invitation, .chat-bubble) {
+    background: Canvas;
+    color: CanvasText;
+    box-shadow: none;
+  }
+
+  body[data-liquid-glass] :is(.chat-row[aria-current='true'], .chat-switch button[aria-pressed='true'], .chat-reaction[aria-pressed='true']) {
+    background: Highlight;
+    color: HighlightText;
+  }
+}

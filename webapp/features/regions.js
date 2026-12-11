@@ -6,7 +6,7 @@ import {
   api
 } from "../core/http.js";
 import {
-  applyDateMask, applyPhoneMask, dateRu, esc, fail, fieldError, isoToRuDate, ruDateToIso,
+  applyDateMask, applyPhoneMask, compactAction, dateRu, esc, fail, fieldError, isoToRuDate, ruDateToIso,
   toast
 } from "../ui/format.js";
 import {
@@ -307,7 +307,8 @@ async function renderRegionsTab(gen) {
             : act('data-assign-coord', r.id, 'Назначить', 'go'))
         : '')) +
     (data.can_create_region
-      ? '<button type="button" class="duty__act" data-edit-region="' + r.id + '">Переименовать или архивировать</button>'
+      ? '<button type="button" class="duty__act" data-edit-region="' + r.id + '" title="Переименовать или архивировать">' +
+        compactAction('Переименовать или архивировать', tabIcon('edit')) + '</button>'
       : '') + '</details></div>').join('');
 
   const archivedRows = archivedRegions.length

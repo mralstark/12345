@@ -1,0 +1,312 @@
+/* LiquidGlass cabinet. Copper light belongs to the scene and selected controls.
+   Reading surfaces use a denser glass so moving content stays legible. */
+body.product-ui[data-liquid-glass] {
+  --liquid-ease: cubic-bezier(.2,.8,.2,1);
+  --liquid-scene: #110d0b;
+  --liquid-scene-light: #57260f;
+  --liquid-glass-ink: #fff3e8;
+  --liquid-glass-muted: #e0c7b5;
+  --liquid-glass-focus: #ffc088;
+  --liquid-glass-tint: rgb(33 21 16 / 66%);
+  --liquid-glass-solid: #2b1d16;
+  --liquid-panel: rgb(30 20 16 / 82%);
+  --liquid-rail: rgb(24 15 11 / 65%);
+  --liquid-card-tint: var(--liquid-panel);
+  --liquid-card-rim: rgb(255 215 183 / 20%);
+  --liquid-glass-edge: rgb(255 202 156 / 29%);
+  --liquid-line-soft: rgb(255 210 181 / 15%);
+  --liquid-lens-glint: rgb(255 199 134 / 78%);
+  --liquid-lens-face: rgb(231 96 24 / 42%);
+  --liquid-lens-ink: #fff0d9;
+  --liquid-lens-rim: rgb(255 172 101 / 56%);
+  --liquid-danger: #ffb9b0;
+  --liquid-glass-bevel: inset 0 1px 1px rgb(255 223 194 / 19%),
+    inset 0 -1px 2px rgb(255 183 122 / 12%), 0 9px 24px rgb(0 0 0 / 29%);
+  --liquid-highlight: linear-gradient(155deg, rgb(255 202 158 / 13%), transparent 48%);
+  --liquid-pale-face: var(--liquid-highlight), var(--liquid-glass-tint);
+  --bg: var(--liquid-scene);
+  --surface: var(--liquid-glass-solid);
+  --surface-raised: #38281f;
+  --secondary-bg: #211710;
+  --text: var(--liquid-glass-ink);
+  --hint: var(--liquid-glass-muted);
+  --accent: var(--liquid-glass-focus);
+  --link: #ffd1a8;
+  --accent-soft: rgb(226 112 40 / 19%);
+  --border: var(--liquid-line-soft);
+  --glass-panel: var(--liquid-panel);
+  --glass-chrome: var(--liquid-rail);
+  --work-surface: var(--liquid-glass-solid);
+  --readable-field: #3b2a21;
+  --field-bg: rgb(16 10 8 / 50%);
+  --control-fill: rgb(255 213 180 / 8%);
+  --control-edge: var(--liquid-glass-edge);
+  --control-bevel: inset 0 1px 0 rgb(255 225 201 / 13%), 0 3px 12px rgb(8 3 2 / 20%);
+  --control-light: var(--liquid-highlight);
+  --local-selection: rgb(255 213 180 / 17%);
+  --primary-fill: rgb(111 54 28 / 86%);
+  --primary-ink: #fff3e8;
+  --button: #f0ad77;
+  --button-text: #2b170d;
+  --selection-ink: var(--liquid-lens-ink);
+  --selection-fill: linear-gradient(112deg, rgb(255 152 77 / 26%),
+    rgb(255 210 147 / 36%), rgb(216 95 39 / 34%));
+  --danger: var(--liquid-danger);
+  --danger-bg: #592e29;
+  --panel-shadow: 0 12px 30px rgb(0 0 0 / 25%);
+}
+
+[data-theme="light"] body.product-ui[data-liquid-glass] {
+  --liquid-scene: #fff0df;
+  --liquid-scene-light: #efb17f;
+  --liquid-glass-ink: #321a12;
+  --liquid-glass-muted: #634237;
+  --liquid-glass-focus: #8d400e;
+  --liquid-glass-tint: rgb(255 248 241 / 78%);
+  --liquid-glass-solid: #fff2e4;
+  --liquid-panel: rgb(255 248 241 / 86%);
+  --liquid-rail: rgb(255 240 225 / 77%);
+  --liquid-card-rim: rgb(141 64 14 / 20%);
+  --liquid-glass-edge: rgb(141 64 14 / 30%);
+  --liquid-line-soft: rgb(132 71 38 / 19%);
+  --liquid-lens-glint: rgb(255 248 228 / 88%);
+  --liquid-lens-face: rgb(213 102 39 / 28%);
+  --liquid-lens-ink: #421d0c;
+  --liquid-lens-rim: rgb(157 76 27 / 42%);
+  --liquid-danger: #8e2d24;
+  --liquid-glass-bevel: inset 0 1px 2px rgb(255 255 255 / 85%),
+    inset 0 -1px 1px rgb(171 94 52 / 12%), 0 9px 24px rgb(89 43 23 / 18%);
+  --liquid-highlight: linear-gradient(155deg, rgb(255 255 255 / 66%), transparent 59%);
+  --surface-raised: #fff8f1;
+  --secondary-bg: #efdbca;
+  --link: #843d16;
+  --accent-soft: rgb(153 73 28 / 12%);
+  --field-bg: rgb(111 58 31 / 8%);
+  --readable-field: #f3e2d2;
+  --control-fill: rgb(111 58 31 / 10%);
+  --control-bevel: inset 0 1px 0 rgb(255 255 255 / 64%), 0 3px 12px rgb(84 45 22 / 10%);
+  --local-selection: rgb(111 58 31 / 17%);
+  --primary-fill: #8a421e;
+  --primary-ink: #fff6ea;
+  --button: #8d400e;
+  --button-text: #fff6ea;
+  --selection-fill: linear-gradient(112deg, rgb(228 152 83 / 24%),
+    rgb(222 147 74 / 36%), rgb(217 133 63 / 27%));
+  --danger-bg: #f4d5cc;
+  --panel-shadow: 0 12px 30px rgb(91 49 27 / 12%);
+}
+
+.product-ui[data-liquid-glass]::before {
+  background:
+    linear-gradient(180deg, rgb(8 6 6 / 75%), rgb(14 8 6 / 48%) 37%, transparent 64%, rgb(8 5 5 / 62%)),
+    radial-gradient(ellipse at 8% 68%, rgb(240 88 17 / 55%), transparent 60%),
+    radial-gradient(ellipse at 98% 20%, rgb(217 87 27 / 48%), transparent 55%),
+    var(--liquid-scene) url('/static/backgrounds/graphite-folds-20261130.webp') center / cover no-repeat;
+  background-blend-mode: normal, screen, color, normal;
+  filter: none;
+  opacity: 1;
+}
+.product-ui[data-liquid-glass]::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: url('/static/emblem-transparent.png') center 67% / min(83vw, 410px, 60vh) auto no-repeat;
+  filter: hue-rotate(-19deg) saturate(.88);
+  opacity: .25;
+}
+[data-theme="light"] .product-ui[data-liquid-glass]::before {
+  background-image: linear-gradient(155deg, rgb(255 242 225 / 93%), rgb(255 222 190 / 83%)),
+    url('/static/backgrounds/graphite-folds-20261130.webp');
+  background-blend-mode: normal;
+}
+[data-theme="light"] .product-ui[data-liquid-glass]::after { opacity: .14; }
+
+.product-ui[data-liquid-glass] .topbar:not(.topbar--empty) {
+  margin: 0 clamp(8px, 2.4vw, 18px);
+  border: 1px solid var(--liquid-glass-edge);
+  border-radius: 0 0 22px 22px;
+  background: var(--liquid-highlight), var(--liquid-rail);
+  box-shadow: var(--liquid-glass-bevel);
+  -webkit-backdrop-filter: blur(12px) saturate(1.16);
+  backdrop-filter: blur(12px) saturate(1.16);
+}
+.product-ui[data-liquid-glass] .topbar__row:has(#browserLogout):not(:has(.topbar__identity,.topbar__context:not([hidden]),#cabinetSwitch:not([hidden])))::before {
+  content: '';
+  width: 30px;
+  height: 34px;
+  flex: none;
+  background: url('/static/entry-mark.webp') center / contain no-repeat;
+}
+.product-ui[data-liquid-glass] #view > :is(.card,.hero-card,.profile-top,.stat),
+.product-ui[data-liquid-glass] #view :is(.post,.grid > .stat,.funding-account,.course-module) {
+  min-width: 0;
+  background: var(--liquid-highlight), var(--liquid-card-tint);
+  border: 1px solid var(--liquid-card-rim);
+  border-radius: var(--radius);
+  box-shadow: var(--panel-shadow), inset 0 1px 0 var(--liquid-line-soft);
+}
+.product-ui[data-liquid-glass] #view .profile-top { padding-inline: clamp(14px, 4vw, 24px); }
+.product-ui[data-liquid-glass] #view[data-screen="dashboard"] .grid > .stat {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.product-ui[data-liquid-glass] :is(.modal,.modal__header,.article-overlay,.article-preview-pane,.toast) {
+  background-color: var(--work-surface);
+  color: var(--text);
+}
+.product-ui[data-liquid-glass] .modal {
+  border-color: var(--liquid-card-rim);
+  box-shadow: var(--liquid-glass-bevel), 0 18px 48px rgb(0 0 0 / 32%);
+}
+.product-ui[data-liquid-glass] :is(.academy-search,.tasks-search,#feedSearchBox > .field,.more-search) {
+  background: var(--liquid-pale-face);
+  border: 1px solid var(--liquid-glass-edge);
+  border-radius: 999px;
+  box-shadow: var(--control-bevel);
+}
+.product-ui[data-liquid-glass] #feedSearchBox > .field { padding-inline: 14px; }
+.product-ui[data-liquid-glass] #feedSearchBox:not([hidden]) > .field {
+  animation: liquid-search-reveal 180ms var(--liquid-ease) both;
+}
+@keyframes liquid-search-reveal {
+  from { opacity: 0; transform: translateY(-4px) scale(.99); }
+}
+.product-ui[data-liquid-glass] :is(.academy-search,.tasks-search,#feedSearchBox > .field,.more-search) input[type="search"] {
+  min-inline-size: 0;
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+.product-ui[data-liquid-glass] :is(.academy-search,.tasks-search,#feedSearchBox > .field,.more-search):focus-within {
+  outline: 2px solid var(--liquid-glass-focus);
+  outline-offset: 2px;
+}
+.product-ui[data-liquid-glass] :is(.academy-search,.tasks-search,#feedSearchBox > .field,.more-search) input[type="search"]:focus-visible {
+  outline: 0;
+}
+
+.product-ui[data-liquid-glass] :is(.btn,.btn-icon,.cabinet,.modal__close,.post__menu,
+  .post__more,.act:not(.act--views),.article-tool,.article-remove-photo,.calendar__nav button,.back-link) {
+  border-color: var(--control-edge);
+  background-image: var(--control-light);
+  box-shadow: var(--control-bevel);
+}
+.product-ui[data-liquid-glass] :is(.btn,.chip,.back-link,.duty__act,.bureau__act,.management-shortcut) {
+  align-items: center;
+  justify-content: center;
+  min-block-size: 44px;
+  max-inline-size: 100%;
+  text-align: center;
+  white-space: nowrap;
+  overflow-wrap: normal;
+  line-height: 1.25;
+}
+.product-ui[data-liquid-glass] .btn { border-radius: 999px; padding-inline: clamp(11px, 3.5vw, 17px); }
+.product-ui[data-liquid-glass] .btn-row > .btn { flex-shrink: 0; }
+.product-ui[data-liquid-glass] :is(.btn--block,.btn--ghost,.btn--small,.chip) { min-inline-size: 44px; }
+.product-ui[data-liquid-glass] .chip {
+  border-color: var(--control-edge);
+  border-radius: 999px;
+  background-image: none;
+  box-shadow: var(--control-bevel);
+}
+.product-ui[data-liquid-glass] .chip--active { color: var(--text); background: var(--local-selection); }
+.product-ui[data-liquid-glass] :is(.management-shortcut,.duty__act) { display: inline-flex; }
+.product-ui[data-liquid-glass] .btn--vk { color: var(--text); }
+.product-ui[data-liquid-glass] .btn--danger { color: var(--danger); background: var(--danger-bg); }
+.product-ui[data-liquid-glass] :is(.btn,.btn-icon,.cabinet,.chip,.management-shortcut,
+  .more-list__item,.academy-search,.tasks-search,.post__menu,.act,.duty__act) {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.product-ui[data-liquid-glass] .topbar__title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.product-ui[data-liquid-glass] :is(.btn,.btn-icon,.cabinet,.chip,.back-link,.compact-action):focus-visible {
+  outline: 2px solid var(--liquid-glass-focus);
+  outline-offset: 2px;
+}
+.product-ui[data-liquid-glass] .event-rsvp__choices { grid-template-columns: repeat(auto-fit,minmax(min(100%,8.5rem),1fr)); }
+.product-ui[data-liquid-glass] .event-rsvp__choices .btn { white-space: nowrap; }
+.product-ui[data-liquid-glass] .cabinet__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+/* A set of peer actions can wrap between buttons at enlarged text sizes. */
+.product-ui[data-liquid-glass] .btn-row { max-inline-size: 100%; }
+.product-ui[data-liquid-glass] .compact-action__icon { display: none; flex: none; inline-size: 20px; block-size: 20px; }
+.product-ui[data-liquid-glass] .compact-action__icon svg { display: block; inline-size: 100%; block-size: 100%; }
+.product-ui[data-liquid-glass] .compact-action__label { min-inline-size: 0; }
+.product-ui[data-liquid-glass] .compact-action__short { display: none; }
+@media (max-width: 570px) {
+  .product-ui[data-liquid-glass] .compact-action__icon { display: inline-flex; }
+  .product-ui[data-liquid-glass] .compact-action__short { display: inline; }
+  .product-ui[data-liquid-glass] .compact-action__label {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+@media (hover: hover) {
+  .product-ui[data-liquid-glass] :is(.btn,.chip,.btn-icon,.cabinet):not(:disabled):hover {
+    border-color: var(--liquid-lens-rim);
+  }
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  body.product-ui[data-liquid-glass] {
+    --liquid-glass-tint: var(--liquid-glass-solid);
+    --liquid-panel: var(--liquid-glass-solid);
+    --liquid-rail: var(--liquid-glass-solid);
+    --liquid-card-rim: var(--liquid-glass-edge);
+    --liquid-highlight: none;
+  }
+  .product-ui[data-liquid-glass]::before,
+  .product-ui[data-liquid-glass]::after { display: none; }
+  .product-ui[data-liquid-glass] .topbar:not(.topbar--empty) { backdrop-filter: none; -webkit-backdrop-filter: none; }
+  .product-ui[data-liquid-glass] #view :is(.card,.post,.hero-card,.profile-top,.stat) {
+    background: var(--liquid-glass-solid);
+    box-shadow: none;
+  }
+}
+@media (forced-colors: active) {
+  body.product-ui[data-liquid-glass] {
+    --liquid-glass-solid: Canvas;
+    --liquid-glass-tint: Canvas;
+    --liquid-panel: Canvas;
+    --liquid-rail: Canvas;
+    --liquid-glass-edge: CanvasText;
+    --liquid-glass-ink: CanvasText;
+    --liquid-glass-muted: CanvasText;
+    --liquid-glass-focus: Highlight;
+    --liquid-lens-ink: Highlight;
+    --liquid-highlight: none;
+  }
+  .product-ui[data-liquid-glass]::before,
+  .product-ui[data-liquid-glass]::after { display: none; }
+  .product-ui[data-liquid-glass] .topbar:not(.topbar--empty) {
+    background: Canvas;
+    box-shadow: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+:where(.lightweight-glass) .product-ui[data-liquid-glass] .topbar:not(.topbar--empty) {
+  background: var(--liquid-glass-solid);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .product-ui[data-liquid-glass] #feedSearchBox:not([hidden]) > .field { animation: none; }
+}

@@ -38,7 +38,7 @@ function applyTheme() {
   const theme = themeChoice === 'system' ? system : themeChoice;
   document.documentElement.dataset.theme = theme;
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.content = theme === 'light' ? '#f5f3ee' : '#101012';
+  if (meta) meta.content = theme === 'light' ? '#fff0df' : '#110d0b';
 }
 applyTheme();
 systemLight.addEventListener?.('change', applyTheme);

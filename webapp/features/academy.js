@@ -7,7 +7,7 @@ import {
   download
 } from "../core/http.js";
 import {
-  dateRu, esc, fail, fieldError,
+  compactAction, dateRu, esc, fail, fieldError,
   toast
 } from "../ui/format.js";
 import {
@@ -249,7 +249,9 @@ function prepBody(item, reviewing) {
   }
   if (reviewable && item.eligible && ['ready','recommended','waitlist'].includes(item.status)) actions +=
     '<div class="field prep-decision"><label for="prepDecision">Дальнейшие шаги и обратная связь</label><textarea id="prepDecision" maxlength="2000">' + esc(item.decision) + '</textarea></div>' +
-    '<button class="btn" data-prep-action="recommend">Рекомендовать к менторству</button><button class="btn btn--ghost" data-prep-action="waitlist">Ожидание места</button>';
+    '<button class="btn" data-prep-action="recommend" title="Рекомендовать к менторству">' +
+    compactAction('Рекомендовать к менторству', tabIcon('academy')) +
+    '</button><button class="btn btn--ghost" data-prep-action="waitlist">Ожидание места</button>';
   if (reviewable && item.eligible && item.status === 'withdrawn') actions += '<div class="field prep-decision"><label for="prepDecision">Новое приглашение</label><textarea id="prepDecision" maxlength="2000"></textarea></div><button class="btn" data-prep-action="reinvite">Пригласить повторно</button>';
   return '<div class="card prep-overview" data-prep-revision="' + item.revision + '"><h2>' + (reviewing ? esc(item.name) : 'Подготовка к менторству') + '</h2>' +
     '<p class="prep-status">' + esc(item.status_label) + '</p><details class="prep-about"' + (item.status === 'invited' ? ' open' : '') + '><summary>О программе и приглашении</summary><p>Четыре шага с обратной связью: цель, план, практика и разбор результата. Темп можно обсудить с руководителем.</p>' +

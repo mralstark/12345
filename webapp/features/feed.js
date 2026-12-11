@@ -7,7 +7,7 @@ import {
   api
 } from "../core/http.js";
 import {
-  esc, fail, meHasRole,
+  compactAction, esc, fail, meHasRole,
   toast
 } from "../ui/format.js";
 import {
@@ -163,7 +163,9 @@ async function renderFeed(gen) {
       ' aria-describedby="feedSearchScope"></div>' +
       '<p class="row__sub" id="feedSearchScope">По всем новостям и статьям</p>' +
       '</div><p id="feedMatchCount" class="row__sub" role="status"></p><div class="feed" id="feedRecent">' + posts + '</div>' +
-      '<button type="button" class="btn btn--ghost" id="olderNews" hidden>Более ранние публикации</button><p class="row__sub" id="olderNewsStatus" role="status" hidden></p>' +
+      '<button type="button" class="btn btn--ghost" id="olderNews" title="Более ранние публикации" hidden>' +
+      compactAction('Более ранние публикации', tabIcon('news'), 'Ранние публикации') +
+      '</button><p class="row__sub" id="olderNewsStatus" role="status" hidden></p>' +
       '<div class="feed" id="feedArchive" aria-label="Найденные публикации" hidden></div>' +
       '<div id="feedSearchActions" class="btn-row" hidden><button type="button" class="btn btn--ghost" id="feedSearchMore" hidden>Показать ещё</button>' +
       '<button type="button" class="btn btn--ghost" id="feedSearchRetry" hidden>Повторить поиск</button></div>' +

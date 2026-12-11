@@ -8,7 +8,7 @@ import {
   idempotencyKey
 } from "../core/http.js";
 import {
-  canEdit, dateShort, esc, fail, fieldError,
+  canEdit, compactAction, dateShort, esc, fail, fieldError,
   toast
 } from "../ui/format.js";
 import {
@@ -120,7 +120,8 @@ async function uploadModal() {
     state.me.dictionaries.document_types.map((t) => '<option>' + esc(t) + '</option>').join('') + '</select></div>' +
     '<div class="field"><label for="docEvent">Мероприятие (необязательно)</label>' +
     '<select id="docEvent" disabled><option value="">—</option></select><div id="docEventStatus" class="row__sub" role="status"></div>' +
-    '<button type="button" class="btn btn--ghost btn--small" id="docEventsRetry" hidden>Повторить загрузку мероприятий</button></div>' +
+    '<button type="button" class="btn btn--ghost btn--small" id="docEventsRetry" title="Повторить загрузку мероприятий" hidden>' +
+    compactAction('Повторить загрузку мероприятий', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6v5h-5m5 0a8 8 0 1 0-2 7"/></svg>') + '</button></div>' +
     '<div class="field"><label for="docFile">Файл</label><input id="docFile" class="document-upload-file" type="file" accept="' +
     documentExtensions.join(',') + '" aria-describedby="docFileFormats"><span id="docFileFormats" class="row__sub">' +
     documentFormats.join(', ') + '</span></div>' +

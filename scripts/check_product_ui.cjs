@@ -372,21 +372,23 @@ async function scenario(browser, role, membership, width, variant = 'content', o
       const selected = document.querySelector('#tabs [aria-current="page"]'), marker = document.querySelector('.tabs__marker');
       const bounds = node => {const r = node.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};};
       const material = node => {
-        const s = getComputedStyle(node), rgb = (s.backgroundColor.match(/[\d.]+/g)||[]).slice(0,3).map(Number);
-        return {image:s.backgroundImage,color:s.backgroundColor,neutral:rgb.length===3&&Math.max(...rgb)-Math.min(...rgb)<=12};
+        const s = getComputedStyle(node);
+        return {image:s.backgroundImage,color:s.backgroundColor};
       };
       return {current:selected?.dataset.tab,currentCount:document.querySelectorAll('#tabs [aria-current="page"]').length,
-        marker:getComputedStyle(marker).backgroundImage,markerCenter:bounds(marker),tabCenter:bounds(selected),
+        marker:getComputedStyle(marker).backgroundImage,markerColor:getComputedStyle(marker).backgroundColor,
+        markerCenter:bounds(marker),tabCenter:bounds(selected),
         selected:material(document.querySelector('[data-task-filter="all"]')),idle:material(document.querySelector('[data-task-filter="active"]'))};
     });
     assert.equal(state.current,'tasks'); assert.equal(state.currentCount,1);
     assert.equal(await active.getAttribute('aria-pressed'),'false');
     assert.match(state.marker,/gradient\(/,'Main selected tab must retain its gradient');
-    const colors = [...state.marker.matchAll(/rgba?\(([^)]*)\)/g)].map(match=>match[1].split(',').map(Number));
-    assert(colors.length>=2&&colors.every(([r,g,b,a])=>r>g&&g>b&&a>0&&a<1),'Navigation must use translucent gold stops');
+    const colors = [...(state.marker + ' ' + state.markerColor).matchAll(/rgba?\(([^)]*)\)/g)]
+      .map(match=>match[1].split(',').map(Number));
+    assert(colors.filter(([r,g,b,a])=>r>g&&g>b&&a>0&&a<1).length>=2,
+      'The selected destination must layer a translucent copper face and warm highlight');
     assert(Math.abs(state.markerCenter.x-state.tabCenter.x)<=2&&Math.abs(state.markerCenter.y-state.tabCenter.y)<=2,'Marker must follow the selected section');
     assert.equal(state.selected.image,'none'); assert.equal(state.idle.image,'none');
-    assert(state.selected.neutral&&state.idle.neutral,'Secondary filters must remain neutral in both states');
     assert.notEqual(state.selected.color,state.idle.color,'The selected filter must be distinguishable from its neighbour');
     return state;
   }

@@ -11,7 +11,7 @@ import {
   api
 } from "./core/http.js";
 import {
-  canEdit, esc, fail, meHasRole,
+  canEdit, compactAction, esc, fail, meHasRole,
   toast
 } from "./ui/format.js";
 import {
@@ -226,6 +226,9 @@ const TAB_ICON_PATHS = {
   edit: '<path d="m16 3 5 5M4 20l4-1L20 7a2.1 2.1 0 0 0-3-3L5 16z"/>',
   search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/>',
   arrowLeft: '<path d="m10 5-7 7 7 7M3 12h18"/>',
+  arrowRight: '<path d="m14 5 7 7-7 7M3 12h18"/>',
+  key: '<circle cx="7.5" cy="7.5" r="4.5"/><path d="m10.7 10.7 9 9m-5.5-5.5 2-2m.7 4.7 2-2"/>',
+  link: '<path d="M10 13a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1.5 1.5M14 11a4 4 0 0 0-5.7 0l-3 3a4 4 0 1 0 5.7 5.7l1.5-1.5"/>',
   chevron: '<path d="m9 5 7 7-7 7"/>',
   book: '<path d="M3 4c4-1 6 0 9 2 3-2 5-3 9-2v15c-4-1-6 0-9 2-3-2-5-3-9-2zM12 6v15"/>',
   filter: '<path d="M4 6h16M7 12h10M10 18h4"/>',
@@ -237,6 +240,9 @@ const TAB_ICON_PATHS = {
   bag: '<path d="M5 8h14l-1 12H6z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/>',
   person: '<circle cx="12" cy="8" r="3.5"/><path d="M5 20c0-3.6 3.1-6.5 7-6.5s7 2.9 7 6.5"/>',
   chart: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+  dashboard: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+  academy: '<path d="m2 9 10-5 10 5-10 5-10-5Zm4 2v5c3.4 3 8.6 3 12 0v-5m4-2v6"/>',
+  university: '<path d="m3 8 9-5 9 5H3zm2 2v7m5-7v7m4-7v7m5-7v7M3 20h18"/>',
   people: '<circle cx="9" cy="8" r="3"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><path d="M16 5.5a3 3 0 0 1 0 5.8"/><path d="M17.5 14.2c2 .8 3.5 2.7 3.5 5.3"/>',
   wallet: '<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18"/><circle cx="17" cy="14.5" r="1"/>',
   transfer: '<path d="M3 8h16m-4-4 4 4-4 4M21 16H5m4-4-4 4 4 4"/>',
@@ -255,13 +261,13 @@ const TAB_ICONS = {
   messenger: 'chat',
   ballManage: 'people',
   home: 'news',
-  dashboard: 'chart',
+  dashboard: 'dashboard',
   members: 'people',
   events: 'calendar',
   myEvents: 'calendar',
   finance: 'wallet',
   cells: 'building',
-  universities: 'building',
+  universities: 'university',
   documents: 'doc',
   tasks: 'checks',
   reports: 'download',
@@ -272,12 +278,13 @@ const TAB_ICONS = {
   applications: 'inbox',
   bureau: 'star',
   news: 'news',
-  character: 'shield',
+  character: 'academy',
   academyManage: 'shield',
   shop: 'bag',
   profile: 'person',
   plus: 'plus', upload: 'upload', edit: 'edit', search: 'search', arrowLeft: 'arrowLeft', chevron: 'chevron',
-  book: 'book', download: 'download', filter: 'filter', close: 'close', trash: 'trash',
+  book: 'book', download: 'download', filter: 'filter', close: 'close', trash: 'trash', more: 'more',
+  arrowRight: 'arrowRight', key: 'key', link: 'link', academy: 'academy',
 };
 
 function tabIcon(id) {
@@ -315,12 +322,14 @@ function moveTabMarker(tabs) {
   }
   const active = tabs.querySelector('.tab--active');
   if (!active || !tabs.getClientRects().length) { stopMotion(marker); marker.style.opacity = '0'; marker.dataset.target = ''; return; }
-  const width = Math.max(0, Math.round((active.getBoundingClientRect().width - 4) * 2) / 2);
-  const x = Math.round((active.offsetLeft + 2) * 2) / 2;
-  const y = Math.max(0, active.offsetTop - 5);
-  marker.style.height = Math.max(44, active.getBoundingClientRect().height) + 'px';
+  const inset = 2;
+  const bounds = active.getBoundingClientRect();
+  const width = Math.max(0, bounds.width - inset * 2);
+  const height = Math.max(0, bounds.height - inset * 2);
+  const x = active.offsetLeft - marker.offsetLeft + (active.offsetWidth - width) / 2;
+  const y = active.offsetTop - marker.offsetTop + (active.offsetHeight - height) / 2;
   marker.style.bottom = 'auto';
-  const target = x + ':' + y + ':' + width;
+  const target = [x, y, width, height].join(':');
   if (marker.dataset.target === target && marker.style.opacity === '1') return;
   const visible = marker.style.opacity === '1';
   const previous = window.getComputedStyle(marker);
@@ -329,14 +338,32 @@ function moveTabMarker(tabs) {
   stopMotion(marker);
   marker.style.transition = 'none';
   marker.style.opacity = '1';
+  marker.style.height = height + 'px';
   marker.style.width = width + 'px';
   marker.style.transform = 'translate(' + x + 'px,' + y + 'px)';
   marker.dataset.target = target;
   marker.setAttribute('aria-hidden', 'true');
-  if (visible) animateSurface(marker, [
-    {transform:previousTransform, width:previousWidth},
-    {transform:marker.style.transform, width:width + 'px'},
-  ], {duration:PAGE_DURATION, easing:'cubic-bezier(.32,.72,0,1)'});
+  if (visible && !motionPreference.matches) {
+    const start = {transform:previousTransform, width:previousWidth, offset:0};
+    const end = {transform:marker.style.transform, width:width + 'px', offset:1};
+    const frames = [start, end];
+    if (previousTransform !== 'none' && typeof DOMMatrixReadOnly === 'function') {
+      const previousPosition = new DOMMatrixReadOnly(previousTransform);
+      const dx = x - previousPosition.m41;
+      const dy = y - previousPosition.m42;
+      if (Math.abs(dx) > Math.max(12, Math.abs(dy))) {
+        const stretch = Math.min(12, width * .16, Math.abs(dx) * .14);
+        const center = previousPosition.m41 + dx * .62 + width / 2;
+        const elongated = width + stretch;
+        frames.splice(1, 0, {
+          transform: 'translate(' + (center - elongated / 2) + 'px,' + (previousPosition.m42 + dy * .62) + 'px) scaleY(.95)',
+          width: elongated + 'px', offset:.56,
+        });
+      }
+    }
+    animateSurface(marker, frames, {duration:PAGE_DURATION,
+      easing:previous.getPropertyValue('--liquid-ease').trim() || 'cubic-bezier(.32,.72,0,1)'});
+  }
 }
 
 // Resize and font loading can change Russian labels and the selected pill.
@@ -363,20 +390,27 @@ function renderTabs() {
   const visible = items.length > capacity ? items.slice(0, capacity - 1) : items;
   const hidden = items.length > capacity ? items.slice(capacity - 1) : [];
 
-  let html = visible.map((item) =>
-    '<button type="button" class="tab' + (activeId === item.id ? ' tab--active' : '') + '" data-tab="' + item.id + '"' + (activeId === item.id ? ' aria-current="page"' : '') + '>' +
-    tabIcon(item.id) +
-    '<span class="tab__label">' + esc(item.label) + '</span>' +
-    (item.badge ? '<span class="tab__badge" title="' + esc(String(item.badge)) + '">' + (Number(item.badge) > 99 ? '99+' : esc(String(item.badge))) + '</span>' : '') +
-    '</button>').join('');
+  let html = visible.map((item) => {
+    const label = esc(item.label);
+    const active = activeId === item.id;
+    const badgeId = 'tab-badge-' + item.id;
+    const count = esc(String(item.badge));
+    return '<button type="button" class="tab' + (active ? ' tab--active' : '') + '" data-tab="' + item.id + '"' +
+      ' aria-label="' + label + '" title="' + label + '"' + (active ? ' aria-current="page"' : '') +
+      (item.badge ? ' aria-describedby="' + badgeId + '"' : '') + '>' + tabIcon(item.id) +
+      (item.badge ? '<span class="tab__badge" aria-hidden="true">' + (Number(item.badge) > 99 ? '99+' : count) + '</span>' +
+        '<span class="sr-only" id="' + badgeId + '">Новых: ' + count + '</span>' : '') + '</button>';
+  }).join('');
 
   if (hidden.length) {
     const activeInside = hidden.find((item) => item.id === activeId);
     const badgeInside = hidden.some((item) => item.badge);
+    const moreLabel = activeInside ? 'Разделы. Открыт раздел «' + esc(activeInside.label) + '»' : 'Разделы';
     html += '<button type="button" class="tab' + (activeInside ? ' tab--active' : '') + '" id="tabMore" aria-haspopup="dialog"' +
-      (activeInside ? ' aria-current="page" aria-label="Разделы. Открыт раздел «' + esc(activeInside.label) + '»"' : '') + '>' +
-      tabIcon('more') + '<span class="tab__label">Разделы</span>' +
-      (badgeInside ? '<span class="tab__dot"></span>' : '') + '</button>';
+      ' aria-label="' + moreLabel + '" title="' + moreLabel + '"' + (activeInside ? ' aria-current="page"' : '') +
+      (badgeInside ? ' aria-describedby="tab-more-badge"' : '') + '>' + tabIcon('more') +
+      (badgeInside ? '<span class="tab__dot" aria-hidden="true"></span>' +
+        '<span class="sr-only" id="tab-more-badge">Есть новые уведомления</span>' : '') + '</button>';
   }
 
   const tabs = document.getElementById('tabs');
@@ -394,12 +428,14 @@ function renderTabs() {
   on('[data-tab]', 'click', (event) => {
     goSection(event.currentTarget.dataset.tab, true);
   }, tabs);
-  if (hidden.length) document.getElementById('tabMore').onclick = () => moreSheet(items, hidden);
-  // Counter updates and navigation recreate buttons. Keep keyboard focus on
-  // the same destination instead of dropping it back to the document body.
-  const replacement = focusedMore ? document.getElementById('tabMore') :
-    focusedTab ? tabs.querySelector('[data-tab="' + focusedTab + '"]') : null;
-  if (replacement) replacement.focus({preventScroll:true});
+  const more = tabs.querySelector('#tabMore');
+  if (more) more.onclick = () => moreSheet(items, hidden);
+  // Overflow changes with text size. Keep focus in the dock when a button moves to «Разделы».
+  if (focusedMore || focusedTab) {
+    const sameTab = focusedTab && tabs.querySelector('[data-tab="' + focusedTab + '"]');
+    const replacement = sameTab || more || tabs.querySelector('.tab--active');
+    replacement?.focus({preventScroll:true});
+  }
 }
 
 const sectionHelp = {
@@ -709,7 +745,9 @@ function miniPairConfirmation() {
           '<p><a href="https://vk.ru/id' + esc(target.vk_user_id) + '" target="_blank" rel="noopener noreferrer">Проверить страницу ВКонтакте</a></p>' +
           '<p>Проверьте, что это ваш аккаунт и код получили вы сами. Роли, задания и история останутся в этом кабинете.</p>' +
           '<p class="row__sub">Если из VK уже отправлена повторная анкета, она будет закрыта после подключения.</p>' +
-          '<div class="btn-row"><button type="button" class="btn" id="miniPairConfirm">Это мой аккаунт, подключить</button><button type="button" class="btn btn--ghost" id="miniPairCancel">Отмена</button></div>', () => {
+          '<div class="btn-row"><button type="button" class="btn compact-action" id="miniPairConfirm" title="Это мой аккаунт, подключить">' +
+          compactAction('Это мой аккаунт, подключить', tabIcon('link')) + '</button>' +
+          '<button type="button" class="btn btn--ghost" id="miniPairCancel">Отмена</button></div>', () => {
           document.getElementById('miniPairCancel').onclick = closeModal;
           submitOnce(document.getElementById('miniPairConfirm'), 'Подключаю…', async () => {
             try {
@@ -726,7 +764,8 @@ function miniPairConfirmation() {
 async function renderMiniPair(gen) {
   setView('<div class="card register-card account-pair"><div class="card__title">Войти в свой кабинет</div>' +
     '<p>Однократно подключите свой VK-аккаунт к кабинету Telegram. После этого он будет открываться здесь с вашими ролями, заданиями и прогрессом.</p>' +
-    '<button type="button" class="btn btn--block" id="miniCreatePair">Получить код подключения</button>' +
+    '<button type="button" class="btn btn--block compact-action" id="miniCreatePair" title="Получить код подключения">' +
+    compactAction('Получить код подключения', tabIcon('key')) + '</button>' +
     '<div id="miniPairResult" class="account-pair__result" aria-live="polite"></div><button type="button" class="btn btn--ghost btn--block" id="miniPairBack">Назад</button></div>', gen);
   document.getElementById('miniPairBack').onclick = () => startRender((next) => renderRegisterView(next, null));
   submitOnce(document.getElementById('miniCreatePair'), 'Готовлю код…', async () => {
@@ -1087,11 +1126,18 @@ async function boot() {
       let target;
       try { target = await api('/auth/vk-mini/link-preview', {method:'POST', body:{link_token:vkMini.linkToken}}); }
       catch (error) {
-        setView('<div class="card register-card"><div class="card__title">Подключение недоступно</div><p>' + esc(error.message) + '</p><button class="btn" id="miniCancelLink">Продолжить без подключения</button></div>');
+        setView('<div class="card register-card"><div class="card__title">Подключение недоступно</div><p>' + esc(error.message) + '</p>' +
+          '<button type="button" class="btn compact-action" id="miniCancelLink" title="Продолжить без подключения">' +
+          compactAction('Продолжить без подключения', tabIcon('arrowRight')) + '</button></div>');
         document.getElementById('miniCancelLink').onclick = () => { vkMini.clearLink(); boot().catch(fail); };
         return;
       }
-      setView('<div class="card register-card"><div class="card__title">Подключить ВКонтакте</div><p>Кабинет в Telegram: <strong>' + esc(target.full_name) + '</strong>.</p><p>Все роли, задания и история сохранятся. Если из VK уже отправлена повторная анкета, она будет закрыта после подключения.</p><p class="row__sub">Подтверждайте, только если это ваш кабинет и ссылку создали вы сами.</p><div class="btn-row"><button class="btn" id="miniConfirmLink">Подключить мой VK-аккаунт</button><button class="btn btn--ghost" id="miniCancelLink">Отмена</button></div></div>');
+      setView('<div class="card register-card"><div class="card__title">Подключить ВКонтакте</div><p>Кабинет в Telegram: <strong>' + esc(target.full_name) + '</strong>.</p>' +
+        '<p>Все роли, задания и история сохранятся. Если из VK уже отправлена повторная анкета, она будет закрыта после подключения.</p>' +
+        '<p class="row__sub">Подтверждайте, только если это ваш кабинет и ссылку создали вы сами.</p>' +
+        '<div class="btn-row"><button type="button" class="btn compact-action" id="miniConfirmLink" title="Подключить мой VK-аккаунт">' +
+        compactAction('Подключить мой VK-аккаунт', tabIcon('link')) + '</button>' +
+        '<button type="button" class="btn btn--ghost" id="miniCancelLink">Отмена</button></div></div>');
       submitOnce(document.getElementById('miniConfirmLink'), 'Подключаю…', async () => {
         try {
           await api('/auth/vk-mini/start', {method:'POST', body:{full_name:vkMini.fullName || '',link_token:vkMini.linkToken}});

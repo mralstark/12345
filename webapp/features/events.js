@@ -7,7 +7,7 @@ import {
   idempotencyKey
 } from "../core/http.js";
 import {
-  applyDateMask, canEdit, dateRu, esc, fail, fieldError, isoToRuDate, money, parseRubles,
+  applyDateMask, canEdit, compactAction, dateRu, esc, fail, fieldError, isoToRuDate, money, parseRubles,
   ruDateToIso,
   toast
 } from "../ui/format.js";
@@ -208,7 +208,8 @@ function dayAgendaModal(iso, dayEvents, options) {
 
   modal(dateRu(iso),
     '<div class="card card--rows"' + (options.showRsvp ? ' id="participantAgenda"' : '') + '>' + rows + '</div>' +
-    (options.canCreate ? '<button class="btn btn--block" id="agendaAdd"><svg class="btn__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Создать на этот день</button>' : '') +
+    (options.canCreate ? '<button class="btn btn--block" id="agendaAdd" title="Создать на этот день">' +
+      compactAction('Создать на этот день', tabIcon('plus')) + '</button>' : '') +
     '<div class="btn-row"><button class="btn btn--ghost" id="agendaClose">Закрыть</button></div>',
     () => {
       document.getElementById('agendaClose').onclick = closeModal;
@@ -262,7 +263,8 @@ async function renderEvents(gen) {
   const calendarItems = calendarData.items.concat(deadlines);
 
   setView(
-    (canEdit() ? '<button class="btn btn--block" id="addEvent"><svg class="btn__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Создать мероприятие</button>' : '') +
+    (canEdit() ? '<button class="btn btn--block" id="addEvent" title="Создать мероприятие">' +
+      compactAction('Создать мероприятие', tabIcon('plus')) + '</button>' : '') +
     '<div class="card" id="calRoot"></div>' +
     '<div class="chips" role="group" aria-label="Период мероприятий">' +
     [['upcoming', 'Предстоящие'], ['past', 'Прошедшие'], ['all', 'Все']].map((s2) =>

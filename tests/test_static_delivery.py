@@ -30,7 +30,8 @@ async def test_only_public_interface_assets_are_compressed(path, compressed):
 
 
 async def test_actual_frontend_assets_keep_security_headers(client):
-    for path in ['/', '/static/app.js', '/static/styles.css']:
+    for path in ['/', '/static/app.js', '/static/styles.css', '/static/liquid-glass.css',
+                 '/static/liquid-glass-sections.css', '/static/liquid-glass-dock.css']:
         response = await client.get(path, headers={'Accept-Encoding': 'gzip'})
         assert response.status_code == 200
         assert response.headers['Content-Encoding'] == 'gzip'

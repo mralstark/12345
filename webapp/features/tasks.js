@@ -7,7 +7,7 @@ import {
   idempotencyKey
 } from "../core/http.js";
 import {
-  applyDateMask, dateNum, dateRu, esc, fail, fieldError, ruDateToIso,
+  applyDateMask, compactAction, dateNum, dateRu, esc, fail, fieldError, ruDateToIso,
   toast
 } from "../ui/format.js";
 import {
@@ -248,7 +248,8 @@ async function renderTasks(gen) {
           otherStatusHasMatches ? 'Среди активных задач совпадений нет' : 'Ничего не найдено') :
           more ? 'На этой странице нет активных задач' : queue ? (box === 'inbox' ? 'Новых задач нет' : 'Новых сдач на проверку нет') :
           source.length && preferences.status === 'active' ? 'Нет активных задач' : 'Задач пока нет';
-        const emptyAction = otherStatusHasMatches ? '<button class="btn btn--ghost btn--small" id="taskShowAll">Искать во всех задачах</button>' :
+        const emptyAction = otherStatusHasMatches ? '<button class="btn btn--ghost btn--small" id="taskShowAll" title="Искать во всех задачах">' +
+          compactAction('Искать во всех задачах', tabIcon('search'), 'Во всех задачах') + '</button>' :
           query && !more ? '<button class="btn btn--ghost btn--small" id="taskResetSearch">Сбросить поиск</button>' :
           !query && source.length && preferences.status === 'active' ? '<button class="btn btn--ghost btn--small" id="taskShowAll">Показать все</button>' : '';
         markup = '<div class="empty task-empty"><h2>' + emptyTitle + '</h2>' + emptyAction + '</div>';
@@ -357,7 +358,11 @@ function taskCard(task, back = closeModal, onStatusSaved) {
       }
       if (isAuthor && task.status !== 'done') actions.push(['delete', 'Снять задачу', 'btn btn--danger']);
     }
-    return actions.map(([action, label, cls]) => '<button type="button" class="' + cls + '" data-status="' + action + '">' + label + '</button>').join('');
+    return actions.map(([action, label, cls]) => {
+      const icon = action === 'review' ? 'upload' : action === 'done' && !isEvent ? 'tasks' : '';
+      return '<button type="button" class="' + cls + '" data-status="' + action + '" title="' + esc(label) + '">' +
+        (icon ? compactAction(label, tabIcon(icon)) : esc(label)) + '</button>';
+    }).join('');
   }
 
   modal(task.title,
@@ -415,7 +420,12 @@ function taskCard(task, back = closeModal, onStatusSaved) {
           if (!ownsDialog()) return;
           status.textContent = '';
           fail(error, control || dialog.querySelector('#taskClose'));
-          if (control) control.textContent = write.action === 'review' ? 'Повторить отправку' : 'Повторить';
+          if (control) {
+            const label = write.action === 'review' ? 'Повторить отправку' : 'Повторить';
+            const caption = control.querySelector('.compact-action__label') || control;
+            caption.textContent = label;
+            control.title = label;
+          }
         } finally {
           for (const button of controls) button.disabled = false;
           if (ownsDialog() && moveFocus && control?.isConnected && document.activeElement === document.body) {

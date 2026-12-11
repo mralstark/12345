@@ -1,0 +1,126 @@
+/* One glass surface carries the dock. Its moving lens identifies the active destination. */
+body[data-liquid-glass] #tabs.bottom-nav {
+  left: max(8px, env(safe-area-inset-left, 0px), var(--tg-safe-area-inset-left, 0px));
+  right: max(8px, env(safe-area-inset-right, 0px), var(--tg-safe-area-inset-right, 0px));
+  max-width: 336px;
+  gap: 4px;
+  padding: 6px;
+  border-color: transparent;
+  border-radius: 30px;
+  overflow: visible;
+  background: var(--liquid-glass-solid, var(--work-surface));
+  box-shadow: inset 0 0 0 1px var(--liquid-glass-edge), var(--liquid-glass-bevel);
+}
+
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  body[data-liquid-glass] #tabs.bottom-nav {
+    background: var(--liquid-rail, var(--glass-chrome));
+    -webkit-backdrop-filter: blur(14px) saturate(1.14);
+    backdrop-filter: blur(14px) saturate(1.14);
+  }
+}
+
+body[data-liquid-glass] #tabs .tab {
+  min-width: 44px;
+  min-height: 48px;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border-radius: 24px;
+  color: var(--liquid-glass-ink, var(--text));
+  background: transparent;
+  touch-action: manipulation;
+}
+
+body[data-liquid-glass] #tabs .tab__icon { width: 23px; height: 23px; }
+body[data-liquid-glass] #tabs .tab--active { color: var(--liquid-lens-ink); }
+
+body[data-liquid-glass] #tabs .tabs__marker {
+  top: 0;
+  border: 0;
+  border-radius: 22px;
+  background-color: var(--liquid-lens-face);
+  background-image: radial-gradient(ellipse at 42% 0%, var(--liquid-lens-glint) 0%, transparent 62%);
+  box-shadow: inset 0 0 0 1px var(--liquid-lens-rim), 0 3px 12px rgb(23 14 10 / 25%);
+}
+
+body[data-liquid-glass] #tabs .tab__badge {
+  top: 0;
+  right: 2px;
+  left: auto;
+  margin: 0;
+  padding-inline: 4px;
+  line-height: max(14px, .73rem);
+  color: var(--liquid-glass-ink, var(--text));
+  background: var(--liquid-glass-solid, var(--work-surface));
+  box-shadow: inset 0 0 0 1px var(--liquid-glass-edge);
+  font-variant-numeric: tabular-nums;
+}
+
+body[data-liquid-glass] #tabs .tab__dot {
+  top: 5px;
+  right: 8px;
+  left: auto;
+  margin: 0;
+  background: var(--liquid-glass-focus, var(--accent));
+}
+
+body[data-liquid-glass] #tabs .tab:focus-visible {
+  outline: 2px solid var(--liquid-glass-focus, var(--accent));
+  outline-offset: -2px;
+}
+
+@media (hover: hover) {
+  body[data-liquid-glass] #tabs .tab:hover {
+    background-color: color-mix(in srgb, currentColor 11%, transparent);
+  }
+}
+
+body[data-liquid-glass] #tabs .tab:active {
+  background-color: color-mix(in srgb, currentColor 18%, transparent);
+  transform: none;
+}
+
+.large-navigation body[data-liquid-glass] #tabs.bottom-nav { max-width: 204px; }
+
+@media (min-width: 1100px) {
+  body[data-liquid-glass][data-cabinet-mode] { --rail-width: 68px; }
+  body[data-liquid-glass][data-cabinet-mode] #tabs.bottom-nav:not([hidden]) {
+    left: max(16px, env(safe-area-inset-left, 0px));
+    right: auto;
+    border-radius: 28px;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  body[data-liquid-glass] #tabs.bottom-nav {
+    background: var(--liquid-glass-solid, var(--work-surface));
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  body[data-liquid-glass] #tabs .tabs__marker { background: var(--primary-fill); }
+  body[data-liquid-glass] #tabs .tab--active { color: var(--primary-ink); }
+}
+
+.lightweight-glass body[data-liquid-glass] #tabs.bottom-nav,
+body[data-liquid-glass][data-glass-opaque="true"] #tabs.bottom-nav {
+  background: var(--liquid-glass-solid, var(--work-surface));
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+@media (forced-colors: active) {
+  body[data-liquid-glass] #tabs.bottom-nav {
+    background: Canvas;
+    border-color: CanvasText;
+    box-shadow: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  body[data-liquid-glass] #tabs .tab,
+  body[data-liquid-glass] #tabs .tab__badge { color: ButtonText; }
+  body[data-liquid-glass] #tabs .tabs__marker { background: Canvas; border: 1px solid Highlight; box-shadow: none; }
+  body[data-liquid-glass] #tabs .tab--active { color: Highlight; }
+  body[data-liquid-glass] #tabs .tab:focus-visible { outline-color: Highlight; }
+  body[data-liquid-glass] #tabs .tab__dot { background: Highlight; }
+}

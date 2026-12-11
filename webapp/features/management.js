@@ -7,7 +7,7 @@ import {
   universityNameProblem
 } from "../core/http.js";
 import {
-  applyDateMask, applyPhoneMask, canEdit, dateRu, esc, fail, fieldError, isoToRuDate, money,
+  applyDateMask, applyPhoneMask, canEdit, compactAction, dateRu, esc, fail, fieldError, isoToRuDate, money,
   ruDateToIso,
   toast
 } from "../ui/format.js";
@@ -311,7 +311,8 @@ async function memberForm(member) {
     '<div class="btn-row">' +
     (editable ? '<button class="btn" id="mSave">Сохранить</button>' : '') +
     (member ? '<button class="btn btn--ghost" id="mTask" hidden>Поставить задачу</button>' : '') +
-    (member && member.status === 'activist' && state.me.can_manage_preparation ? '<button class="btn btn--ghost" id="mPreparation">Подготовка к менторству</button>' : '') +
+    (member && member.status === 'activist' && state.me.can_manage_preparation ? '<button class="btn btn--ghost" id="mPreparation" title="Подготовка к менторству">' +
+      compactAction('Подготовка к менторству', tabIcon('book')) + '</button>' : '') +
     (member ? '<button class="btn btn--ghost" id="mPurchases">Покупки' +
       (member.has_unseen_purchases ? ' <span class="dot dot--alert"></span>' : '') + '</button>' : '') +
     (editable && member ? '<button class="btn btn--danger" id="mDelete">Исключить</button>' : '') +

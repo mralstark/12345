@@ -4,28 +4,32 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>Кабинет Братства Академистов</title>
-  <meta name="theme-color" content="#101010" />
+  <meta name="theme-color" content="#110d0b" />
   <style>
     #startupHelp{display:none}.entry-shell #startupHelp{display:block;visibility:hidden;animation:startup-help 0s 12s forwards}
     @keyframes startup-help{to{visibility:visible}}.entry-shell #startupHelp a{color:inherit;display:inline-flex;align-items:center;min-height:44px;text-underline-offset:3px}
     @font-face{font-family:EntryForum;src:url('/static/fonts/forum-entry-v1.woff2') format('woff2');font-display:swap}
-    .entry-shell{color-scheme:dark;background:#161617;color:#f6f5f2;font:16px/1.5 system-ui,-apple-system,Roboto,sans-serif}
+    .entry-shell{color-scheme:dark;background:#110d0b;color:#fff3e8;font:16px/1.5 system-ui,-apple-system,Roboto,sans-serif}
     .entry-shell body{margin:0}.entry-shell [hidden],.entry-shell :is(.topbar,.bottom-nav,.skip-link,.intro__bg,.intro__scrim,.intro__caption,.intro__greeting,.intro--hidden),.entry-shell #view>.loader{display:none!important}
     .entry-shell .intro__startup{padding:18vh 24px;text-align:center}.entry-shell main{max-width:28rem;margin:0 auto;padding:clamp(36px,12vh,110px) 16px}
-    .entry-shell:has(.browser-login){background:#909090 url('/static/backgrounds/entry-graphite.webp') center/cover fixed;background-blend-mode:multiply}
-    .entry-shell .browser-login{background:rgba(30,30,31,.92);padding:clamp(22px,6vw,36px);border-radius:24px}
+    .entry-shell:has(.browser-login){background:linear-gradient(155deg,#120b09b5,#51220baa),#28150e url('/static/backgrounds/entry-graphite.webp') center/cover fixed}
+    .entry-shell .browser-login{background:linear-gradient(155deg,#ffcaa222,transparent 58%),#251810eb;padding:clamp(22px,6vw,36px);border:1px solid #ffc08c45;border-radius:26px;box-shadow:inset 0 1px 0 #ffddc02c,0 18px 48px #0e050780}
     .entry-shell .browser-login__brand{display:flex;align-items:center;gap:14px}.entry-shell .browser-login__brand img{width:50px;height:53px;object-fit:contain}
     .entry-shell h1{font:400 clamp(31px,6vw,42px)/1.08 EntryForum,Georgia,serif;margin:0}.entry-shell p{margin:16px 0}
-    .entry-shell .btn,.entry-shell a{font:inherit}.entry-shell .btn{display:block;width:100%;box-sizing:border-box;min-height:44px;background:#ededee;color:#171719;border:0;border-radius:13px;font-weight:600;text-align:center;text-decoration:none;padding:11px 15px;cursor:pointer;margin-top:8px}
-    .entry-shell .btn:disabled{opacity:.55}.entry-shell .btn--ghost,.entry-shell .btn--vk{background:#38383b;color:#f6f5f2}.entry-shell .public-join{display:inline-flex;align-items:center;min-height:44px;color:#ddd;margin-top:5px;text-underline-offset:3px}.entry-shell :focus-visible{outline:2px solid #efcd87;outline-offset:3px}
+    .entry-shell .btn,.entry-shell a{font:inherit}.entry-shell .btn{display:flex;align-items:center;justify-content:center;width:100%;box-sizing:border-box;min-height:44px;background:#f0ad77;color:#2b170d;border:1px solid #ffc08c54;border-radius:999px;font-weight:600;text-align:center;white-space:nowrap;text-decoration:none;padding:10px 12px;cursor:pointer;margin-top:8px}
+    .entry-shell .btn:disabled{opacity:.55}.entry-shell .btn--ghost,.entry-shell .btn--vk{background:#503222;color:#fff3e8}.entry-shell .public-join{display:inline-flex;align-items:center;min-height:44px;color:#ffddbf;margin-top:5px;text-underline-offset:3px}.entry-shell :focus-visible{outline:2px solid #ffc088;outline-offset:3px}
+    @media (prefers-reduced-transparency:reduce),(prefers-contrast:more){.entry-shell:has(.browser-login){background:#110d0b}.entry-shell .browser-login{background:#251810;box-shadow:none}}
   </style>
   <link data-workspace-style href="/static/styles.css" />
   <link data-workspace-style href="/static/ball.css" />
   <link data-workspace-style href="/static/styles/tokens.css" />
   <link data-workspace-style href="/static/product-ui.css" />
   <link data-workspace-style href="/static/messenger.css" />
+  <link data-workspace-style href="/static/liquid-glass.css" />
+  <link data-workspace-style href="/static/liquid-glass-sections.css" />
+  <link data-workspace-style href="/static/liquid-glass-dock.css" />
 </head>
-<body class="product-ui">
+<body class="product-ui" data-liquid-glass>
   <a class="skip-link" href="#view">К содержимому</a>
   <div id="intro" class="intro">
     <div id="startupStatus" class="intro__startup" role="status" aria-live="polite">

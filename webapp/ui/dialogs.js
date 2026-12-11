@@ -35,10 +35,11 @@ function submitOnce(button, label, handler) {
   let busy = false;
   button.onclick = async () => {
     if (busy) return;
-    const original = button.textContent;
+    const caption = button.querySelector('.compact-action__label') || button;
+    const original = caption.textContent;
     busy = true;
     button.disabled = true;
-    button.textContent = label;
+    caption.textContent = label;
     try {
       await handler();
     } finally {
@@ -46,7 +47,7 @@ function submitOnce(button, label, handler) {
       if (button.isConnected) {
         busy = false;
         button.disabled = false;
-        button.textContent = original;
+        caption.textContent = original;
       }
     }
   };
