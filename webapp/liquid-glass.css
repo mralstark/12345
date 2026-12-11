@@ -168,7 +168,25 @@ body.product-ui[data-liquid-glass] {
   border-radius: 999px;
   box-shadow: var(--control-bevel);
 }
-.product-ui[data-liquid-glass] #feedSearchBox > .field { padding-inline: 14px; }
+.product-ui[data-liquid-glass] #feedSearchBox > .field {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-inline: 14px;
+}
+.product-ui[data-liquid-glass] #feedSearchBox > .field > .tab__icon {
+  flex: 0 0 20px;
+  color: var(--hint);
+}
+.product-ui[data-liquid-glass] #feedSearchBox > .field input[type="search"] {
+  flex: 1;
+  padding-inline: 0;
+}
+.product-ui[data-liquid-glass] .glass-search-clear[hidden] { display: none; }
+.product-ui[data-liquid-glass] .glass-search-clear { flex: 0 0 44px; margin-inline-end: -8px; }
+.product-ui[data-liquid-glass] :has(> .glass-search-clear) > input[type="search"]::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+}
 .product-ui[data-liquid-glass] #feedSearchBox:not([hidden]) > .field {
   animation: liquid-search-reveal 180ms var(--liquid-ease) both;
 }
@@ -228,6 +246,12 @@ body.product-ui[data-liquid-glass] {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.product-ui[data-liquid-glass] .course-back { max-inline-size: 100%; }
+.product-ui[data-liquid-glass] .course-back > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .product-ui[data-liquid-glass] :is(.btn,.btn-icon,.cabinet,.chip,.back-link,.compact-action):focus-visible {
   outline: 2px solid var(--liquid-glass-focus);
   outline-offset: 2px;
@@ -247,6 +271,8 @@ body.product-ui[data-liquid-glass] {
 .product-ui[data-liquid-glass] .compact-action__label { min-inline-size: 0; }
 .product-ui[data-liquid-glass] .compact-action__short { display: none; }
 @media (max-width: 570px) {
+  .product-ui[data-liquid-glass] .btn-row > .btn,
+  .product-ui[data-liquid-glass] .article-editor-footer > .btn { flex: 1 0 auto; }
   .product-ui[data-liquid-glass] .compact-action__icon { display: inline-flex; }
   .product-ui[data-liquid-glass] .compact-action__short { display: inline; }
   .product-ui[data-liquid-glass] .compact-action__label {
@@ -257,6 +283,14 @@ body.product-ui[data-liquid-glass] {
     overflow: hidden;
     clip-path: inset(50%);
   }
+  .product-ui[data-liquid-glass] button[aria-busy="true"] > .compact-action__label {
+    position: static;
+    inline-size: auto;
+    block-size: auto;
+    margin: 0;
+    clip-path: none;
+  }
+  .product-ui[data-liquid-glass] button[aria-busy="true"] > :is(.compact-action__icon,.compact-action__short) { display: none; }
 }
 @media (hover: hover) {
   .product-ui[data-liquid-glass] :is(.btn,.chip,.btn-icon,.cabinet):not(:disabled):hover {

@@ -1,0 +1,477 @@
+// The disposable loopback API passes its cookie fixtures over stdin.
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const path = require('node:path');
+
+const usage = 'python -m scripts.qa_cabinet_roles --out DIR --liquid-glass [--course-media DIR] [--desktop]';
+const chatText = 'Учебная реплика для проверки контраста';
+const participant = { role: 'participant', name: 'Анна Тестова' };
+const leader = { role: 'leader', name: 'Иванов Иван Иванович' };
+const mobileViewports = [{ width: 320, height: 720 }, { width: 390, height: 844 }];
+
+async function afterPaint(page) {
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+}
+
+async function ready(page, selector) {
+  await page.locator(selector).first().waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  await afterPaint(page);
+}
+
+async function goTo(page, tab, selector) {
+  const button = page.locator('#tabs [data-tab="' + tab + '"]');
+  if (await button.isVisible()) {
+    await button.click();
+  } else {
+    await page.locator('#tabMore').click();
+    await page.locator('[data-more="' + tab + '"]').click();
+  }
+  await ready(page, selector);
+}
+
+async function setTheme(page, theme) {
+  await page.emulateMedia({ colorScheme: theme });
+  await page.waitForFunction(value => document.documentElement.dataset.theme === value, theme);
+  await afterPaint(page);
+}
+
+async function geometry(page, scene, modal = false) {
+  const result = await page.evaluate(({ modal }) => {
+    const problems = [];
+    const viewport = document.documentElement.clientWidth;
+    const visible = element => {
+      const rect = element.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0 && getComputedStyle(element).visibility === 'visible';
+    };
+    const close = (actual, expected, tolerance = 1.5) => Math.abs(actual - expected) <= tolerance;
+    const centerX = rect => (rect.left + rect.right) / 2;
+    const centerY = rect => (rect.top + rect.bottom) / 2;
+    let actionCount = 0;
+    let dialogActions = 0;
+
+    function textFragments(button) {
+      const walker = document.createTreeWalker(button, NodeFilter.SHOW_TEXT);
+      const rects = [];
+      while (walker.nextNode()) {
+        const node = walker.currentNode;
+        if (!node.textContent.trim()) continue;
+        let hidden = false;
+        for (let parent = node.parentElement; parent !== button; parent = parent.parentElement) {
+          const style = getComputedStyle(parent);
+          if (!visible(parent) || parent.matches('svg,.sr-only,[aria-hidden="true"]:not(.compact-action__short)') ||
+              style.clipPath !== 'none' || (style.position === 'absolute' && parent.offsetWidth <= 1)) {
+            hidden = true;
+            break;
+          }
+        }
+        if (hidden) continue;
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        for (const rect of range.getClientRects()) {
+          if (rect.width > 0.1 && rect.height > 0.1) rects.push(rect);
+        }
+      }
+      return rects;
+    }
+
+    if (document.documentElement.scrollWidth > viewport + 1) problems.push('Экран шире окна');
+    const actions = ':is(#view, #modalRoot) :is(button.btn, button.chip, a.btn, a.chip, button.management-shortcut, button.duty__act)';
+    for (const button of document.querySelectorAll(actions)) {
+      if (button.closest('[inert]') || !visible(button)) continue;
+      const bounds = button.getBoundingClientRect();
+      const rects = textFragments(button);
+      const name = (button.getAttribute('aria-label') || button.textContent.trim()).slice(0, 100);
+      const lines = [];
+      for (const rect of rects) {
+        const y = centerY(rect);
+        if (!lines.some(line => close(line, y, 4))) lines.push(y);
+      }
+      actionCount += 1;
+      if (button.closest('#modalRoot')) dialogActions += 1;
+      if (lines.length > 1) problems.push('Текст в несколько строк: ' + name);
+      if (rects.some(rect => rect.left < bounds.left - 1 || rect.right > bounds.right + 1)) {
+        problems.push('Текст выходит за границы кнопки: ' + name);
+      }
+      if (bounds.height < 43.5) problems.push('Высота действия меньше 44px: ' + name);
+      if (bounds.left < -1 || bounds.right > viewport + 1) problems.push('Кнопка выходит за окно: ' + name);
+    }
+
+    if (modal) {
+      if (!dialogActions) problems.push('В открытом диалоге не найдены действия');
+      return { viewport, actionCount, dialogActions, problems };
+    }
+
+    const nav = document.getElementById('tabs');
+    const buttons = [...nav.querySelectorAll('button.tab')].filter(visible);
+    if (buttons.length < 3) problems.push('В панели навигации меньше трёх направлений');
+    const active = buttons.filter(button => button.getAttribute('aria-current') === 'page');
+    if (active.length !== 1) {
+      problems.push('В панели должен быть один текущий раздел');
+    } else {
+      const marker = nav.querySelector('.tabs__marker');
+      const panel = marker?.getBoundingClientRect();
+      const target = active[0].getBoundingClientRect();
+      if (!panel || !visible(marker) || getComputedStyle(marker).opacity !== '1' ||
+          !close(centerX(panel), centerX(target), 2) || !close(centerY(panel), centerY(target), 2)) {
+        problems.push('Линза не центрирована на текущем разделе');
+      }
+    }
+    const navBounds = nav.getBoundingClientRect();
+    for (const button of buttons) {
+      const name = button.getAttribute('aria-label') || '(без имени)';
+      if (!button.getAttribute('aria-label')) problems.push('У иконки нет доступного названия');
+      const rect = button.getBoundingClientRect();
+      if (rect.width < 43.5 || rect.height < 43.5) problems.push('Область нажатия меньше 44px: ' + name);
+      if (rect.left < navBounds.left - 1 || rect.right > navBounds.right + 1) problems.push('Кнопка вне панели: ' + name);
+      if (textFragments(button).length) problems.push('Подпись видна рядом с иконкой: ' + name);
+      const icon = button.querySelector('svg.tab__icon');
+      if (!icon || !visible(icon)) {
+        problems.push('В панели нет видимой иконки: ' + name);
+        continue;
+      }
+      const iconRect = icon.getBoundingClientRect();
+      if (!close(centerX(iconRect), centerX(rect)) || !close(centerY(iconRect), centerY(rect))) {
+        problems.push('Иконка смещена от центра кнопки: ' + name);
+      }
+    }
+    return { viewport, actionCount, dockCount: buttons.length, problems };
+  }, { modal });
+  assert.deepEqual(result.problems, [], scene);
+  return { scene, ...result };
+}
+
+// Samples a solid base and a flat CSS overlay made of two equal gradient stops.
+async function surface(page, selector, foregroundSelector = selector) {
+  return page.evaluate(async ({ selector, foregroundSelector }) => {
+    const element = document.querySelector(selector);
+    const foreground = document.querySelector(foregroundSelector);
+    if (!element || !foreground) throw new Error('Нет поверхности: ' + selector);
+    // Flush style before collecting transitions. Reduced motion leaves 0.01ms
+    // transitions, so the first computed color can still belong to the old theme.
+    const paint = () => {
+      const style = getComputedStyle(element);
+      return {
+        color: getComputedStyle(foreground).color,
+        background: style.backgroundColor,
+        backgroundImage: style.backgroundImage,
+        backdrop: style.backdropFilter || style.webkitBackdropFilter || 'none',
+      };
+    };
+    const initial = paint();
+    const animations = new Set([...element.getAnimations(), ...foreground.getAnimations()]);
+    const transitions = [...animations].filter(animation => 'transitionProperty' in animation);
+    await Promise.allSettled(transitions.map(animation => animation.finished));
+    const appearance = transitions.length ? paint() : initial;
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 1;
+    const ink = canvas.getContext('2d', { willReadFrequently: true });
+    const rgba = color => {
+      ink.clearRect(0, 0, 1, 1);
+      ink.fillStyle = color;
+      ink.fillRect(0, 0, 1, 1);
+      return [...ink.getImageData(0, 0, 1, 1).data];
+    };
+    const over = (front, back) => front.slice(0, 3).map((value, i) => value * front[3] / 255 + back[i] * (1 - front[3] / 255));
+    const luminance = (pixel) => pixel.slice(0, 3).map(value => value / 255)
+      .map(value => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4)
+      .reduce((total, value, i) => total + value * [0.2126, 0.7152, 0.0722][i], 0);
+    const solid = rgba(appearance.background);
+    const stops = appearance.backgroundImage.match(/rgba?\([^)]*\)/g) || [];
+    const flatOverlay = stops.length === 2 && stops[0] === stops[1] && appearance.backgroundImage.startsWith('linear-gradient(');
+    const background = flatOverlay ? over(rgba(stops[0]), solid) : solid.slice(0, 3);
+    const [light, dark] = [luminance(over(rgba(appearance.color), background)), luminance(background)].sort((a, b) => b - a);
+    return {
+      theme: document.documentElement.dataset.theme,
+      ...appearance,
+      alpha: solid[3],
+      flatOverlay,
+      contrast: Number(((light + 0.05) / (dark + 0.05)).toFixed(2)),
+    };
+  }, { selector, foregroundSelector });
+}
+
+async function readable(page, selector, foreground, expectsOverlay = false) {
+  const styles = await surface(page, selector, foreground);
+  assert.equal(styles.alpha, 255, selector + ' — непрозрачная основа');
+  assert.equal(styles.flatOverlay, expectsOverlay, selector + ' — ожидаемый вид поверхности');
+  if (!expectsOverlay) assert.equal(styles.backgroundImage, 'none', selector);
+  assert(styles.contrast >= 4.5, selector + ' — контраст ' + styles.contrast);
+  return styles;
+}
+
+async function opaque(page, selectors) {
+  const checks = {};
+  for (const fallback of ['opaque', 'lightweight', 'contrast']) {
+    const previous = await page.evaluate(value => {
+      const state = {
+        opaque: document.body.getAttribute('data-glass-opaque'),
+        lightweight: document.documentElement.classList.contains('lightweight-glass'),
+      };
+      if (value === 'opaque') document.body.dataset.glassOpaque = 'true';
+      if (value === 'lightweight') document.documentElement.classList.add('lightweight-glass');
+      return state;
+    }, fallback);
+    if (fallback === 'contrast') await page.emulateMedia({ contrast: 'more' });
+    try {
+      // The global reduced-motion rule leaves 0.01ms CSS transitions in effect.
+      // Read the applied fallback after the browser has painted the new state.
+      await afterPaint(page);
+      checks[fallback] = [];
+      for (const selector of selectors) {
+        const styles = await surface(page, selector);
+        assert.equal(styles.backdrop, 'none', selector + ' — размытие в режиме ' + fallback);
+        assert.equal(styles.alpha, 255, selector + ' — прозрачность в режиме ' + fallback);
+        checks[fallback].push({ selector, background: styles.background, backdrop: styles.backdrop });
+      }
+    } finally {
+      if (fallback === 'contrast') await page.emulateMedia({ contrast: null });
+      await page.evaluate(state => {
+        if (state.opaque === null) delete document.body.dataset.glassOpaque;
+        else document.body.dataset.glassOpaque = state.opaque;
+        document.documentElement.classList.toggle('lightweight-glass', state.lightweight);
+      }, previous);
+    }
+  }
+  return checks;
+}
+
+async function themes(page, measure) {
+  const result = {};
+  for (const theme of ['dark', 'light']) {
+    await setTheme(page, theme);
+    result[theme] = await measure();
+  }
+  await setTheme(page, 'dark');
+  return result;
+}
+
+async function actionColors(page, selector) {
+  const result = await themes(page, async () => {
+    const { color, background, backgroundImage } = await surface(page, selector);
+    return { text: color, background, highlight: backgroundImage };
+  });
+  assert.notEqual(result.dark.text, result.light.text, selector + ' — тема меняет цвет надписи');
+  assert.notEqual(result.dark.background, result.light.background, selector + ' — тема меняет фон действия');
+  return result;
+}
+
+async function openTaskChat(page, output, width) {
+  await goTo(page, 'tasks', '.tasks-search');
+  await page.getByText('Подготовить вопросы к встрече', { exact: true }).click();
+  await ready(page, '#modalRoot #taskDiscuss');
+  const modal = await geometry(page, 'participant-task-dialog', true);
+  await page.screenshot({ path: path.join(output, 'participant-task-dialog-' + width + '.png'), animations: 'disabled' });
+  await page.getByRole('button', { name: 'Обсудить задачу', exact: true }).click();
+  await ready(page, '.chat-composer textarea');
+  return modal;
+}
+
+async function checkChat(page, output, width) {
+  const modal = await openTaskChat(page, output, width);
+  const field = page.getByLabel('Текст сообщения', { exact: true });
+  const send = page.getByRole('button', { name: 'Отправить сообщение', exact: true });
+  const message = page.locator('li.chat-message--own').filter({
+    has: page.getByText(chatText, { exact: true }),
+  }).first();
+  if (!(await message.count())) {
+    await field.fill(chatText);
+    await send.click();
+  }
+  await message.waitFor();
+  const ownBubble = 'li.chat-message--own[data-id="' + await message.getAttribute('data-id') + '"] .chat-bubble';
+  await field.fill('Черновик для проверки кнопки');
+  const result = await themes(page, async () => ({
+    message: await readable(page, ownBubble, ownBubble + ' .chat-body', true),
+    composer: await readable(page, '.chat-composer textarea'),
+    send: await readable(page, '.chat-composer .chat-send:enabled', undefined, true),
+  }));
+  await field.clear();
+  assert.notEqual(result.dark.message.color, result.light.message.color, 'Тема меняет цвет реплики');
+  assert.notEqual(result.dark.composer.background, result.light.composer.background, 'Тема меняет фон поля');
+  const limits = await page.locator('.chat-composer').evaluate(composer => {
+    const bounds = composer.getBoundingClientRect();
+    const text = composer.querySelector('textarea').getBoundingClientRect();
+    const send = composer.querySelector('.chat-send').getBoundingClientRect();
+    return {
+      composerFits: bounds.left >= -1 && bounds.right <= document.documentElement.clientWidth + 1 &&
+        bounds.bottom <= window.innerHeight + 1,
+      controlsFit: text.left >= bounds.left - 1 && send.right <= bounds.right + 1,
+    };
+  });
+  assert(limits.composerFits && limits.controlsFit, 'Поле и отправка целиком видны в окне');
+  const fallbacks = await opaque(page, ['.chat-composer', '.chat-room-header']);
+  await page.screenshot({ path: path.join(output, 'participant-chat-' + width + '.png'), animations: 'disabled' });
+  return [modal, { scene: 'participant-chat', viewport: width, themes: result, limits, fallbacks }];
+}
+
+async function checkBall(page, output, width) {
+  await goTo(page, 'character', '.academy-layout');
+  await page.locator('[data-academy-section="ball"]').click();
+  const dance = page.locator('.ball-course [data-course-action="dance"]').first();
+  await dance.click();
+  await page.locator('.ball-course [data-course-action="chapter"]').first().click();
+  await ready(page, '.course-cover .course-play');
+  const result = await themes(page, () => readable(page, '.course-cover .course-play', undefined, true));
+  assert.notEqual(result.dark.color, result.light.color, 'Тема меняет цвет действия в видеокурсе');
+  const fits = await page.locator('.course-cover .course-play').first().evaluate(button => {
+    const bounds = button.getBoundingClientRect();
+    const parent = button.closest('.course-cover').getBoundingClientRect();
+    return bounds.height >= 43.5 && bounds.left >= parent.left - 1 && bounds.right <= parent.right + 1;
+  });
+  assert(fits, 'Кнопка видеокурса целиком помещается в обложке');
+  const fallbacks = await opaque(page, ['.course-cover']);
+  await page.screenshot({ path: path.join(output, 'participant-ball-' + width + '.png'), animations: 'disabled' });
+  return { scene: 'participant-ball', viewport: width, themes: result, fallbacks };
+}
+
+async function participantScreens(page, output, result, ball) {
+  const width = page.viewportSize().width;
+  await goTo(page, 'home', '#feedSearchToggle');
+  result.push({ ...await geometry(page, 'participant-news'), fallbacks: await opaque(page, ['#tabs']) });
+  await goTo(page, 'tasks', '.tasks-search');
+  result.push(await geometry(page, 'participant-tasks'));
+  await goTo(page, 'character', '.academy-layout');
+  result.push({
+    ...await geometry(page, 'participant-academy'),
+    colors: await actionColors(page, '.academy-layout .chip--active'),
+  });
+  assert(result.at(-1).actionCount > 0, 'Есть действия разделов Академии');
+  if (ball) result.push(await checkBall(page, output, width));
+  result.push(...await checkChat(page, output, width));
+}
+
+async function leaderScreens(page, output, result) {
+  const width = page.viewportSize().width;
+  const cabinetSwitch = page.locator('#cabinetSwitch');
+  await cabinetSwitch.click();
+  await page.getByRole('dialog').getByRole('button', { name: /^Москва(?:\s|$)/ }).click();
+  await page.getByText('Состав по статусам', { exact: true }).waitFor();
+  result.push(await geometry(page, 'leader-dashboard'));
+  await goTo(page, 'finance', '#journalTitle');
+  result.push({ ...await geometry(page, 'leader-finance'), colors: await actionColors(page, '#addTx') });
+  await goTo(page, 'reports', '#rpKind');
+  result.push({ ...await geometry(page, 'leader-reports'), colors: await actionColors(page, '#rpXlsx') });
+  assert(result.at(-1).actionCount > 0, 'Есть действия на экране отчётов');
+  await page.screenshot({ path: path.join(output, 'leader-reports-' + width + '.png'), animations: 'disabled' });
+}
+
+async function visit(browser, origin, role, account, viewport, output, result, options) {
+  const context = await browser.newContext({
+    viewport, isMobile: viewport.width < 768, hasTouch: viewport.width < 768,
+    deviceScaleFactor: 1, reducedMotion: 'reduce', colorScheme: 'dark', locale: 'ru-RU', serviceWorkers: 'block',
+  });
+  try {
+    const fixture = await context.request.get(origin + '/audit/components', { maxRedirects: 0 });
+    assert.equal(fixture.status(), 200, 'Нужен локальный учебный стенд qa_cabinet_roles');
+    assert((await fixture.text()).includes('<title>Компоненты кабинета · Учебный стенд</title>'),
+      'Служебная страница не принадлежит учебному стенду');
+    try {
+      await context.addCookies([{
+        name: account.name, value: account.value, url: origin, httpOnly: true, sameSite: 'Strict',
+      }]);
+    } catch {
+      throw new Error('Не удалось установить учебную сессию');
+    }
+    await context.route('**/*', route => new URL(route.request().url()).origin === origin
+      ? route.continue()
+      : route.abort('blockedbyclient'));
+    await context.addInitScript(() => localStorage.setItem('bratstvo_theme', 'system'));
+    const page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    const [identity] = await Promise.all([
+      page.waitForResponse(response => response.url() === origin + '/api/me'),
+      page.goto(origin, { waitUntil: 'domcontentloaded' }),
+    ]);
+    assert.equal(identity.status(), 200, 'Вход на синтетический стенд');
+    const me = await identity.json();
+    assert.equal(me.id, account.id, 'Открыт ожидаемый учебный аккаунт');
+    assert.equal(me.role, role.role, 'Открыта ожидаемая учебная роль');
+    assert.equal(me.full_name, role.name, 'Сценарий работает только на синтетических аккаунтах audit_preview.py');
+    await page.locator('#intro').waitFor({ state: 'hidden' });
+    await ready(page, 'body[data-liquid-glass] #tabs button.tab');
+    if (role === participant) {
+      assert(me.messenger_enabled, 'Чаты должны быть включены на локальном стенде');
+      await participantScreens(page, output, result, options.ball);
+    } else {
+      await leaderScreens(page, output, result);
+    }
+    assert.deepEqual(errors, [], role.role + ' — ошибки JavaScript');
+  } finally {
+    await context.close();
+  }
+}
+
+function fixtureOrigin() {
+  const raw = process.env.CABINET_QA_ORIGIN;
+  let url;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new Error('Нужен адрес локального учебного стенда');
+  }
+  assert(url.protocol === 'http:' && url.hostname === '127.0.0.1' && url.port && url.origin === raw,
+    'Учебный стенд должен слушать локальный порт 127.0.0.1');
+  return url.origin;
+}
+
+async function fixtureAccounts() {
+  const chunks = [];
+  for await (const chunk of process.stdin) chunks.push(chunk);
+  let accounts;
+  try {
+    accounts = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  } catch {
+    throw new Error('Учебные сессии должны поступать от qa_cabinet_roles');
+  }
+  for (const { role } of [participant, leader]) {
+    const account = accounts?.[role];
+    const valid = account && account.role === role && Number.isInteger(account.id) &&
+      typeof account.name === 'string' && account.name && typeof account.value === 'string' && account.value;
+    assert(valid, 'Неполная учебная сессия для ' + role);
+  }
+  return accounts;
+}
+
+async function main() {
+  const args = process.argv.slice(2);
+  if (args.includes('--help') || args.includes('-h')) {
+    console.log(usage);
+    return;
+  }
+  const options = { ball: args.includes('--ball'), desktop: args.includes('--desktop') };
+  const positional = args.filter(arg => arg !== '--ball' && arg !== '--desktop');
+  if (positional.length !== 1 || positional[0].startsWith('--')) throw new Error(usage);
+  const origin = fixtureOrigin();
+  const accounts = await fixtureAccounts();
+  const started = new Date().toISOString();
+  const output = path.resolve(positional[0]);
+  const viewports = options.desktop ? [...mobileViewports, { width: 1440, height: 900 }] : mobileViewports;
+  const engine = process.env.PRODUCT_BROWSER || 'chromium';
+  const result = { started, revision: process.env.CABINET_QA_REVISION, engine, ball: options.ball ? 'enabled' : 'skipped', checks: [] };
+  await fs.mkdir(output, { recursive: true });
+  let browser;
+  try {
+    const { launchBrowser } = require('./ui_test_runtime.cjs');
+    browser = await launchBrowser(engine);
+    for (const viewport of viewports) {
+      console.log('Liquid Glass: ' + viewport.width + 'px');
+      for (const role of [participant, leader]) {
+        await visit(browser, origin, role, accounts[role.role], viewport, output, result.checks, options);
+      }
+    }
+  } catch (error) {
+    result.error = error.message;
+    throw error;
+  } finally {
+    if (browser) await browser.close();
+    await fs.writeFile(path.join(output, 'result.json'), JSON.stringify(result, null, 2) + '\n');
+  }
+  console.log(output);
+}
+
+main().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});

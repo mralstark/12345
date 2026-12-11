@@ -7,7 +7,7 @@ import {
   view
 } from "../app.js";
 import {
-  esc
+  compactAction, esc
 } from "./format.js";
 import {
   animateSurface, associateFieldLabels, displayedScreenKey, motionPreference, pendingViewInert,
@@ -39,6 +39,7 @@ function submitOnce(button, label, handler) {
     const original = caption.textContent;
     busy = true;
     button.disabled = true;
+    if (caption !== button) button.setAttribute('aria-busy', 'true');
     caption.textContent = label;
     try {
       await handler();
@@ -47,6 +48,7 @@ function submitOnce(button, label, handler) {
       if (button.isConnected) {
         busy = false;
         button.disabled = false;
+        if (caption !== button) button.removeAttribute('aria-busy');
         caption.textContent = original;
       }
     }
@@ -404,12 +406,14 @@ function closeModal(immediate) {
 // должности последствия шире вопроса, и о них надо сказать до нажатия.
 function confirmAction(ask, onYes) {
   const o = typeof ask === 'string' ? { body: ask } : ask;
+  const cancel = o.cancelLabel || 'Отмена';
+  const cancelContent = o.cancelIcon ? compactAction(cancel, o.cancelIcon, o.cancelShortLabel) : esc(cancel);
   modal(o.title || 'Подтверждение',
     '<p>' + esc(o.body) + '</p>' +
     (o.note ? '<div class="row__sub">' + esc(o.note) + '</div>' : '') +
     '<div class="btn-row' + (o.cancelLabel ? ' draft-confirm-actions' : '') + '">' +
     '<button class="btn btn--danger" id="confirmYes">' + esc(o.confirmLabel || 'Подтвердить') + '</button>' +
-    '<button class="btn btn--ghost" id="confirmNo">' + esc(o.cancelLabel || 'Отмена') + '</button></div>',
+    '<button class="btn btn--ghost" id="confirmNo" title="' + esc(cancel) + '">' + cancelContent + '</button></div>',
     () => {
       document.getElementById('confirmYes').onclick = () => { closeModal(); onYes(); };
       document.getElementById('confirmNo').onclick = closeModal;

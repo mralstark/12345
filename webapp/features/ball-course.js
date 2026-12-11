@@ -1,6 +1,6 @@
 import { tabIcon } from '../app.js';
 import { api } from '../core/http.js';
-import { esc } from '../ui/format.js';
+import { compactAction, esc } from '../ui/format.js';
 import { closeModal, syncTelegramBack } from '../ui/dialogs.js';
 import { bindMedia, player, still } from './ball-course-media.js';
 
@@ -12,6 +12,15 @@ function button(action, label, value = '', cls = 'btn btn--ghost') {
   return '<button class="' + cls + '" type="button" data-course-action="' + action + '" data-value="' +
     esc(value) + '">' + esc(label) + '</button>';
 }
+const practiceMarks = {
+  practiced: {icon:'check', labels:['Отметить репетицию','Отрепетировано'], short:['Отметить','Готово']},
+  review: {icon:'repeat', labels:['Хочу повторить','В повторении'], short:['Повторить','Повторить']},
+};
+function practiceButton(action) {
+  const {icon, labels, short} = practiceMarks[action];
+  return '<button class="btn btn--ghost" type="button" data-course-action="' + action + '" title="' + esc(labels[0]) + '">' +
+    compactAction(labels[0], tabIcon(icon), short[0]) + '</button>';
+}
 function row(action, id, label, hint, image = '', marker = '') {
   return '<button type="button" class="course-row" data-course-action="' + action + '" data-value="' + esc(id) + '">' +
     (image ? '<span class="course-thumb">' + still(image, '') + '</span>' : '') +
@@ -20,7 +29,7 @@ function row(action, id, label, hint, image = '', marker = '') {
     (marker ? '<span class="course-mark">' + esc(marker) + '</span>' : '') + tabIcon('chevron') + '</button>';
 }
 function back(label) {
-  return '<button type="button" class="course-back" data-course-action="back" data-course-back>' +
+  return '<button type="button" class="course-back" data-course-action="back" data-course-back title="' + esc(label) + '">' +
     tabIcon('arrowLeft') + '<span>' + esc(label) + '</span></button>';
 }
 function heading(kicker, title, summary) {
@@ -271,20 +280,22 @@ export function openCourse(root, course, isCurrent, leaveCourse) {
         label:chapterPosition === null ? 'Смотреть фрагмент' : 'Продолжить просмотр',
         start:chapter.clip ? 0 : chapter.start,end:chapter.clip ? 0 : chapter.end,resumeAt:chapterPosition,fragment:true}) +
       '<div class="course-practice" role="group" aria-label="Действия с фрагментом">' +
-      '<div class="course-marks">' + button('practiced','Отметить репетицию') + button('review','Хочу повторить') + '</div>' +
+      '<div class="course-marks">' + practiceButton('practiced') + practiceButton('review') + '</div>' +
       '<div class="course-mark-status" role="status"></div><div class="course-next">' + next + '</div></div>' +
       '<div class="course-instruction"><p>' + esc(chapter.tip) + '</p><h3>На репетиции</h3><p>' + esc(chapter.practice) + '</p></div>' +
       (related ? button('related','Проверить себя',related.id,'btn btn--ghost course-check') : '');
   }
   function updateMarks() {
     if (!live() || screen !== 'chapter') return;
-    const remembered = {practiced:['Отметить репетицию','Отрепетировано'],review:['Хочу повторить','В повторении']};
-    for (const [action,labels] of Object.entries(remembered)) {
+    for (const [action,{labels,short}] of Object.entries(practiceMarks)) {
       const control = root.querySelector('[data-course-action="' + action + '"]');
       if (!control) continue;
       const pressed = matches(action,dance.id,chapter.id);
       control.setAttribute('aria-pressed',String(pressed));
-      control.textContent = labels[Number(pressed)];
+      const index = Number(pressed);
+      control.querySelector('.compact-action__label').textContent = labels[index];
+      control.querySelector('.compact-action__short').textContent = short[index];
+      control.title = labels[index];
     }
   }
   function showMarkStatus() {

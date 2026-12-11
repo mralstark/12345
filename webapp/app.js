@@ -229,6 +229,8 @@ const TAB_ICON_PATHS = {
   arrowRight: '<path d="m14 5 7 7-7 7M3 12h18"/>',
   key: '<circle cx="7.5" cy="7.5" r="4.5"/><path d="m10.7 10.7 9 9m-5.5-5.5 2-2m.7 4.7 2-2"/>',
   link: '<path d="M10 13a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1.5 1.5M14 11a4 4 0 0 0-5.7 0l-3 3a4 4 0 1 0 5.7 5.7l1.5-1.5"/>',
+  repeat: '<path d="M20 6v5h-5m5 0a8 8 0 1 0-2 7"/>',
+  check: '<path d="m5 12 4 4L19 6"/>',
   chevron: '<path d="m9 5 7 7-7 7"/>',
   book: '<path d="M3 4c4-1 6 0 9 2 3-2 5-3 9-2v15c-4-1-6 0-9 2-3-2-5-3-9-2zM12 6v15"/>',
   filter: '<path d="M4 6h16M7 12h10M10 18h4"/>',
@@ -285,6 +287,7 @@ const TAB_ICONS = {
   plus: 'plus', upload: 'upload', edit: 'edit', search: 'search', arrowLeft: 'arrowLeft', chevron: 'chevron',
   book: 'book', download: 'download', filter: 'filter', close: 'close', trash: 'trash', more: 'more',
   arrowRight: 'arrowRight', key: 'key', link: 'link', academy: 'academy',
+  repeat: 'repeat', check: 'check',
 };
 
 function tabIcon(id) {
@@ -374,6 +377,21 @@ if (window.ResizeObserver) {
 if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => moveTabMarker(document.getElementById('tabs')));
 window.addEventListener('resize', () => moveTabMarker(document.getElementById('tabs')), {passive:true});
 
+function updateDockButton(button, next) {
+  for (const name of ['class','aria-label','title','aria-current','aria-describedby']) {
+    const value = next.getAttribute(name);
+    if (value === null) button.removeAttribute(name);
+    else if (button.getAttribute(name) !== value) button.setAttribute(name, value);
+  }
+  for (const selector of ['.tab__badge','.tab__dot','.sr-only']) {
+    const current = button.querySelector(selector);
+    const replacement = next.querySelector(selector);
+    if (!replacement) current?.remove();
+    else if (!current) button.append(replacement);
+    else if (current.textContent !== replacement.textContent) current.textContent = replacement.textContent;
+  }
+}
+
 function renderTabs() {
   syncMessengerIdentity();
   const items = tabsConfig();
@@ -417,21 +435,29 @@ function renderTabs() {
   const focusedControl = tabs.contains(document.activeElement) ? document.activeElement : null;
   const focusedTab = focusedControl && focusedControl.dataset.tab;
   const focusedMore = focusedControl && focusedControl.id === 'tabMore';
-  // Кнопки меняем, полоску оставляем: если пересоздать и её, она будет
-  // каждый раз появляться на новом месте, а не переезжать туда.
-  Array.from(tabs.children).forEach((node) => {
-    if (!node.classList.contains('tabs__marker')) node.remove();
-  });
-  tabs.insertAdjacentHTML('afterbegin', html);
+  const incoming = document.createElement('template');
+  incoming.innerHTML = html;
+  const mounted = [...tabs.querySelectorAll('button.tab')];
+  const desired = [...incoming.content.children];
+  const sameLayout = mounted.length === desired.length && mounted.every((button, index) =>
+    button.dataset.tab === desired[index].dataset.tab && button.id === desired[index].id);
+  // A counter refresh can arrive during a touch. Keep its target and icon
+  // mounted unless the actual list of destinations changes.
+  if (sameLayout) {
+    mounted.forEach((button, index) => updateDockButton(button, desired[index]));
+  } else {
+    mounted.forEach(button => button.remove());
+    tabs.prepend(incoming.content);
+    on('[data-tab]', 'click', (event) => {
+      goSection(event.currentTarget.dataset.tab, true);
+    }, tabs);
+  }
   tabs.dataset.capacity = capacity;
   moveTabMarker(tabs);
-  on('[data-tab]', 'click', (event) => {
-    goSection(event.currentTarget.dataset.tab, true);
-  }, tabs);
   const more = tabs.querySelector('#tabMore');
   if (more) more.onclick = () => moreSheet(items, hidden);
   // Overflow changes with text size. Keep focus in the dock when a button moves to «Разделы».
-  if (focusedMore || focusedTab) {
+  if (!sameLayout && (focusedMore || focusedTab)) {
     const sameTab = focusedTab && tabs.querySelector('[data-tab="' + focusedTab + '"]');
     const replacement = sameTab || more || tabs.querySelector('.tab--active');
     replacement?.focus({preventScroll:true});
@@ -746,7 +772,7 @@ function miniPairConfirmation() {
           '<p>Проверьте, что это ваш аккаунт и код получили вы сами. Роли, задания и история останутся в этом кабинете.</p>' +
           '<p class="row__sub">Если из VK уже отправлена повторная анкета, она будет закрыта после подключения.</p>' +
           '<div class="btn-row"><button type="button" class="btn compact-action" id="miniPairConfirm" title="Это мой аккаунт, подключить">' +
-          compactAction('Это мой аккаунт, подключить', tabIcon('link')) + '</button>' +
+          compactAction('Это мой аккаунт, подключить', tabIcon('link'), 'Подключить') + '</button>' +
           '<button type="button" class="btn btn--ghost" id="miniPairCancel">Отмена</button></div>', () => {
           document.getElementById('miniPairCancel').onclick = closeModal;
           submitOnce(document.getElementById('miniPairConfirm'), 'Подключаю…', async () => {
@@ -765,7 +791,7 @@ async function renderMiniPair(gen) {
   setView('<div class="card register-card account-pair"><div class="card__title">Войти в свой кабинет</div>' +
     '<p>Однократно подключите свой VK-аккаунт к кабинету Telegram. После этого он будет открываться здесь с вашими ролями, заданиями и прогрессом.</p>' +
     '<button type="button" class="btn btn--block compact-action" id="miniCreatePair" title="Получить код подключения">' +
-    compactAction('Получить код подключения', tabIcon('key')) + '</button>' +
+    compactAction('Получить код подключения', tabIcon('key'), 'Получить код') + '</button>' +
     '<div id="miniPairResult" class="account-pair__result" aria-live="polite"></div><button type="button" class="btn btn--ghost btn--block" id="miniPairBack">Назад</button></div>', gen);
   document.getElementById('miniPairBack').onclick = () => startRender((next) => renderRegisterView(next, null));
   submitOnce(document.getElementById('miniCreatePair'), 'Готовлю код…', async () => {
@@ -1128,7 +1154,7 @@ async function boot() {
       catch (error) {
         setView('<div class="card register-card"><div class="card__title">Подключение недоступно</div><p>' + esc(error.message) + '</p>' +
           '<button type="button" class="btn compact-action" id="miniCancelLink" title="Продолжить без подключения">' +
-          compactAction('Продолжить без подключения', tabIcon('arrowRight')) + '</button></div>');
+          compactAction('Продолжить без подключения', tabIcon('arrowRight'), 'Продолжить') + '</button></div>');
         document.getElementById('miniCancelLink').onclick = () => { vkMini.clearLink(); boot().catch(fail); };
         return;
       }
@@ -1136,7 +1162,7 @@ async function boot() {
         '<p>Все роли, задания и история сохранятся. Если из VK уже отправлена повторная анкета, она будет закрыта после подключения.</p>' +
         '<p class="row__sub">Подтверждайте, только если это ваш кабинет и ссылку создали вы сами.</p>' +
         '<div class="btn-row"><button type="button" class="btn compact-action" id="miniConfirmLink" title="Подключить мой VK-аккаунт">' +
-        compactAction('Подключить мой VK-аккаунт', tabIcon('link')) + '</button>' +
+        compactAction('Подключить мой VK-аккаунт', tabIcon('link'), 'Подключить') + '</button>' +
         '<button type="button" class="btn btn--ghost" id="miniCancelLink">Отмена</button></div></div>');
       submitOnce(document.getElementById('miniConfirmLink'), 'Подключаю…', async () => {
         try {

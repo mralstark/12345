@@ -22,8 +22,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--source", type=Path, default=ROOT, help="also accepts the clean baseline checkout")
-    parser.add_argument("--measure-only", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--measure-only", action="store_true")
+    mode.add_argument("--liquid-glass", action="store_true", help="check Liquid Glass on the participant and leader screens")
+    parser.add_argument("--course-media", type=Path, help="directory with the synthetic Ball course catalog and media")
+    parser.add_argument("--desktop", action="store_true", help="also check the Liquid Glass desktop layout")
     args = parser.parse_args()
+    if (args.course_media or args.desktop) and not args.liquid_glass:
+        parser.error("--course-media and --desktop require --liquid-glass")
+    course_media = args.course_media.resolve() if args.course_media else None
+    if course_media and not (course_media / "catalog.json").is_file():
+        parser.error("--course-media must contain catalog.json")
     source = args.source.resolve()
     output = args.out.resolve()
     output.mkdir(parents=True, exist_ok=True)
@@ -49,7 +58,10 @@ def main():
         with os.fdopen(os.open(key, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w") as stream:
             json.dump({"active":"demo","keys":{"demo":base64.urlsafe_b64encode(secrets.token_bytes(64)).decode()}}, stream)
         (directory/"media.key").write_text(secrets.token_hex(32), encoding="ascii")
-        configure(directory, "guest", port)
+        if course_media:
+            configure(directory, "guest", port, course_media)
+        else:
+            configure(directory, "guest", port)
         from database.db import async_session, engine
         from database.models import User
         from services.browser_login import approve, COOKIE_NAME, create_session
@@ -58,6 +70,7 @@ def main():
         from api.main import app, WEBAPP_DIR
         if not args.measure_only:
             audit_preview.register_gallery(app)
+        if not (args.measure_only or args.liquid_glass):
             from fastapi import HTTPException
             from api.routers import documents
 
@@ -80,8 +93,10 @@ def main():
         async def create_accounts():
             await seed(directory)
             accounts = {}
+            roles = ("participant", "leader") if args.liquid_glass else ACCOUNTS
             async with async_session() as session:
-                for role, identity in ACCOUNTS.items():
+                for role in roles:
+                    identity = ACCOUNTS[role]
                     if identity is None:
                         continue
                     user = await session.scalar(select(User).where(User.telegram_id == identity))
@@ -105,9 +120,14 @@ def main():
                 raise RuntimeError("The isolated test API did not start")
             browser_env["CABINET_QA_REVISION"] = subprocess.check_output(
                 ["git","rev-parse","HEAD"], cwd=source, text=True).strip()
-            command = ["node", str(ROOT/"scripts/check_cabinet_roles.cjs"), str(output)]
+            script = "check_liquid_glass_ui.cjs" if args.liquid_glass else "check_cabinet_roles.cjs"
+            command = ["node", str(ROOT / "scripts" / script), str(output)]
             if args.measure_only:
                 command.append("--measure-only")
+            if course_media:
+                command.append("--ball")
+            if args.desktop:
+                command.append("--desktop")
             # Secrets from this disposable DB are passed over stdin, never to the log or URL.
             result = subprocess.run(command, input=json.dumps(accounts).encode(), env=browser_env, cwd=ROOT)
         finally:

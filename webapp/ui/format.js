@@ -19,6 +19,25 @@ function compactAction(label, icon, shortLabel = '') {
     (shortLabel ? '<span class="compact-action__short" aria-hidden="true">' + esc(shortLabel) + '</span>' : '');
 }
 
+function bindSearchClear(input, icon) {
+  const clear = document.createElement('button');
+  clear.type = 'button';
+  clear.className = 'btn-icon glass-search-clear';
+  clear.setAttribute('aria-label', 'Очистить поиск');
+  clear.title = 'Очистить поиск';
+  clear.innerHTML = icon;
+  const sync = () => { clear.hidden = input.value.length === 0; };
+  input.addEventListener('input', sync);
+  clear.onclick = () => {
+    input.value = '';
+    input.dispatchEvent(new Event('input', {bubbles:true}));
+    input.focus({preventScroll:true});
+  };
+  input.after(clear);
+  sync();
+  return sync;
+}
+
 // Маска телефона: всегда +7, ровно 10 цифр после неё (11 всего, как в
 // российском мобильном номере). "8" в начале молча меняем на "7" —
 // так обычно вводят номер по привычке.
@@ -203,7 +222,7 @@ function canManageUniversities() {
 }
 
 export {
-  applyDateMask, applyPhoneMask, birthDateProblem, canEdit, compactAction, dateNum, dateRu, dateShort, esc,
+  applyDateMask, applyPhoneMask, bindSearchClear, birthDateProblem, canEdit, compactAction, dateNum, dateRu, dateShort, esc,
   fail, fieldError, isoToRuDate, meHasRole, money, parseRubles, ruDateToIso,
   toast
 };

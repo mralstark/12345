@@ -7,7 +7,7 @@ import {
   download
 } from "../core/http.js";
 import {
-  compactAction, dateRu, esc, fail, fieldError,
+  bindSearchClear, compactAction, dateRu, esc, fail, fieldError,
   toast
 } from "../ui/format.js";
 import {
@@ -194,6 +194,7 @@ async function renderAcademy(gen) {
   on('#academyRetry', 'click', () => startRender(renderAcademy));
   const searchInput = document.getElementById('academySearch');
   if (searchInput) {
+    const syncSearchClear = bindSearchClear(searchInput, tabIcon('close'));
     const normalize = value => value.toLocaleLowerCase('ru').replace(/ё/g,'е').trim();
     const filterMaterials = () => {
       queries[section] = searchInput.value;
@@ -208,6 +209,7 @@ async function renderAcademy(gen) {
     searchInput.addEventListener('input', filterMaterials);
     on('#academyResetSearch', 'click', () => {
       searchInput.value = '';
+      syncSearchClear();
       filterMaterials();
       searchInput.focus();
     });

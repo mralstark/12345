@@ -7,7 +7,7 @@ import {
   api
 } from "../core/http.js";
 import {
-  compactAction, esc, fail, meHasRole,
+  bindSearchClear, compactAction, esc, fail, meHasRole,
   toast
 } from "../ui/format.js";
 import {
@@ -158,7 +158,7 @@ async function renderFeed(gen) {
     '<div class="feed-toolbar__actions">' +
     (data.items.length ? '<button type="button" class="btn-icon" id="feedSearchToggle" aria-label="Поиск по ленте" title="Поиск по ленте" aria-controls="feedSearchBox">' + tabIcon('search') + '</button>' : '') +
     createPost + '</div></div>' : '') +
-    (data.items.length ? '<div id="feedSearchBox" hidden><div class="field"><label class="sr-only" for="feedQuery">Поиск по ленте</label>' +
+    (data.items.length ? '<div id="feedSearchBox" hidden><div class="field">' + tabIcon('search') + '<label class="sr-only" for="feedQuery">Поиск по ленте</label>' +
       '<input type="search" id="feedQuery" maxlength="128" placeholder="Название или текст" autocomplete="off" enterkeyhint="search"' +
       ' aria-describedby="feedSearchScope"></div>' +
       '<p class="row__sub" id="feedSearchScope">По всем новостям и статьям</p>' +
@@ -205,6 +205,7 @@ async function renderFeed(gen) {
   if (!toggle) return;
   const filters = Array.from(root.querySelectorAll('[data-feed-filter]'));
   const field = root.querySelector('#feedQuery'), box = root.querySelector('#feedSearchBox');
+  const syncSearchClear = bindSearchClear(field, tabIcon('close'));
   const status = root.querySelector('#feedMatchCount'), empty = root.querySelector('#feedSearchEmpty');
   const recent = root.querySelector('#feedRecent'), archive = root.querySelector('#feedArchive');
   const older = root.querySelector('#olderNews'), olderStatus = root.querySelector('#olderNewsStatus');
@@ -393,6 +394,7 @@ async function renderFeed(gen) {
     toggle.title = toggle.getAttribute('aria-label');
     if (!open) prefs.query = '';
     field.value = prefs.query;
+    syncSearchClear();
     filterFeed(true, returning);
   }
   toggle.onclick = () => {
@@ -413,7 +415,7 @@ async function renderFeed(gen) {
     }
   };
   root.querySelector('#feedSearchReset').onclick = () => {
-    field.value = ''; prefs.query = ''; filterFeed(true); field.focus();
+    field.value = ''; prefs.query = ''; syncSearchClear(); filterFeed(true); field.focus();
   };
   more.onclick = () => { if (nextOffset !== null && !more.disabled) searchArchive(true); };
   retry.onclick = () => searchArchive(retryAppend);

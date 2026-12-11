@@ -339,7 +339,11 @@ function wireProfileFields(profile, gen, draft, initial) {
   document.getElementById('pCancel').onclick = () => {
     if (draft.saving) return;
     if (!profileFields.some(changed)) { leaveForm(); return; }
-    confirmAction({title:'Удалить черновик профиля?', body:'Введённые изменения будут потеряны.', confirmLabel:'Удалить черновик', cancelLabel:'Продолжить редактирование'}, leaveForm);
+    confirmAction({
+      title:'Удалить черновик профиля?', body:'Введённые изменения будут потеряны.',
+      confirmLabel:'Удалить черновик', cancelLabel:'Продолжить редактирование',
+      cancelIcon:tabIcon('edit'), cancelShortLabel:'Продолжить',
+    }, leaveForm);
   };
   const pCourseSelect = document.getElementById('pCourse');
   const pEducationLevelField = document.getElementById('pEducationLevelField');

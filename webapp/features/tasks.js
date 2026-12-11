@@ -7,7 +7,7 @@ import {
   idempotencyKey
 } from "../core/http.js";
 import {
-  applyDateMask, compactAction, dateNum, dateRu, esc, fail, fieldError, ruDateToIso,
+  applyDateMask, bindSearchClear, compactAction, dateNum, dateRu, esc, fail, fieldError, ruDateToIso,
   toast
 } from "../ui/format.js";
 import {
@@ -124,7 +124,7 @@ async function renderTasks(gen) {
       '<button class="chip' + (box === 'outbox' ? ' chip--active' : '') + '" data-box="outbox" aria-pressed="' + (box === 'outbox') + '">Я поручил</button></div>' :
       (!personal && box === 'outbox' ? '<span class="tasks-context">Поручения</span>' : '')) +
     (data.can_assign ? '<button type="button" class="btn tasks-create" id="addTask" aria-label="Поставить задачу">' + tabIcon('plus') + '<span>Создать</span></button>' : '') + '</div>') +
-    '<div class="field tasks-search"><label class="sr-only" for="taskSearch">Поиск задач</label><input id="taskSearch" type="search" maxlength="128" placeholder="Поиск задач" value="' + esc(preferences.query) + '" autocomplete="off"></div>' +
+    '<div class="field tasks-search">' + tabIcon('search') + '<label class="sr-only" for="taskSearch">Поиск задач</label><input id="taskSearch" type="search" maxlength="128" placeholder="Поиск задач" value="' + esc(preferences.query) + '" autocomplete="off"></div>' +
     (queue ? '' : '<div class="chips tasks-filters" aria-label="Статус задач"><button class="chip' + (preferences.status === 'active' ? ' chip--active' : '') + '" data-task-filter="active" aria-pressed="' + (preferences.status === 'active') + '">Активные <span class="tasks-segment-count">' + activeCount + '</span></button>' +
     '<button class="chip' + (preferences.status === 'all' ? ' chip--active' : '') + '" data-task-filter="all" aria-pressed="' + (preferences.status === 'all') + '">Все <span class="tasks-segment-count">' + data.items.length + '</span></button></div>') +
     '<p class="task-search-feedback sr-only" id="taskSearchFeedback" role="status"></p>' +
@@ -132,6 +132,7 @@ async function renderTasks(gen) {
     '<button type="button" id="taskOlder" class="btn btn--ghost btn--block" hidden>Показать ещё</button></div>', gen);
   const list = document.getElementById('taskList');
   const search = document.getElementById('taskSearch');
+  const syncSearchClear = bindSearchClear(search, tabIcon('close'));
   const feedback = document.getElementById('taskSearchFeedback');
   const olderButton = document.getElementById('taskOlder');
   let pageRequest = null;
@@ -276,6 +277,7 @@ async function renderTasks(gen) {
       } catch (error) { if (gen === viewGen) fail(error); }
     } else if (event.target.closest('#taskResetSearch')) {
       preferences.query = search.value = '';
+      syncSearchClear();
       refreshSearch();
       search.focus();
     } else if (event.target.closest('#taskShowAll')) selectStatus('all');
@@ -312,6 +314,7 @@ async function renderTasks(gen) {
     state.pendingTaskLink = null;
     preferences.status = 'all'; preferences.query = '';
     document.getElementById('taskSearch').value = '';
+    syncSearchClear();
     selectStatus('all');
     taskCard(linked.item, closeModal, updateListedTask);
     if (linked.item.is_unread && !state.me.impersonated_by) {

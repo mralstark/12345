@@ -800,7 +800,9 @@ async function scenario(browser, role, membership, width, variant = 'content', o
     motion.chrome = await page.locator('#tabs').evaluate(node => { const style = getComputedStyle(node); return { backdrop: style.backdropFilter || style.webkitBackdropFilter, background: style.backgroundColor, image: style.backgroundImage }; });
     await page.screenshot({ path: path.join(screenshotDir, name + '-scroll-news.png') });
     const counterRefresh = page.waitForResponse(response => new URL(response.url()).pathname === '/api/me');
-    await page.locator('#tabs [data-tab="tasks"]').focus();
+    const taskTab = page.locator('#tabs [data-tab="tasks"]');
+    const pointerTarget = await taskTab.locator('svg').elementHandle();
+    await taskTab.focus();
     await page.keyboard.press('Enter');
     await page.locator('[data-task="1"]').waitFor();
     motion.taskEntryAnimations = await page.evaluate(() => [...document.querySelector('#view').getAnimations({subtree:true}), ...document.querySelector('#tabs').getAnimations({subtree:true})].filter(animation => animation.playState === 'running').length);
@@ -808,6 +810,9 @@ async function scenario(browser, role, membership, width, variant = 'content', o
     await settleMotion();
     await counterRefresh;
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(await pointerTarget.evaluate(icon => icon === document.querySelector('#tabs [data-tab="tasks"] svg')), true,
+      'A counter refresh must keep the actual touch target mounted');
+    await pointerTarget.dispose();
     motion.keyboardNavigationFocus = await page.evaluate(() => document.activeElement?.dataset.tab);
     assert.equal(motion.keyboardNavigationFocus, 'tasks', 'Keyboard navigation and counter refresh must retain focus on the task tab');
     await page.evaluate(() => scrollTo(0, 350));
@@ -1119,7 +1124,10 @@ async function scenario(browser, role, membership, width, variant = 'content', o
         await page.locator('#academySearch').fill('историю');
         await page.locator('.academy-book__title[data-academy-book="1"]').waitFor();
         assert.equal(await page.locator('[data-academy-book="2"]:visible').count(), 0);
-        await page.locator('#academySearch').fill('');
+        await page.getByRole('button', {name:'Очистить поиск', exact:true}).click();
+        assert.equal(await page.locator('#academySearch').inputValue(), '');
+        await page.locator('.academy-book__title[data-academy-book="2"]').waitFor();
+        assert.equal(await page.locator('#academySearch').evaluate(input => input === document.activeElement), true);
       }
       await page.locator('.academy-book__title[data-academy-book="1"]').click();
       await page.locator('#fileDownload').waitFor();
