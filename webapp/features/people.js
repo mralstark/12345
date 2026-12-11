@@ -236,7 +236,7 @@ function photoViewer(photos, startIndex, opener = document.activeElement) {
   let displayedIndex = -1;
 
   function draw(offset, animate) {
-    track.style.transition = animate && !motionPreference.matches ? 'transform .25s ease' : 'none';
+    track.style.transition = animate && !motionPreference.matches ? 'transform var(--motion-slide) var(--system-ease)' : 'none';
     track.style.transform = 'translateX(calc(' + (-index * 100) + '% + ' + (offset || 0) + 'px))';
     if (displayedIndex === index) return;
     if (displayedIndex < 0) Array.from(track.children).forEach(slide => slide.setAttribute('aria-hidden','true'));

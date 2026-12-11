@@ -47,6 +47,16 @@ async function loadScreenModule(load) {
 }
 
 const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)');
+const MOTION = Object.freeze({
+  easing: 'cubic-bezier(.24,.64,.31,1)',
+  section: 280,
+  page: 460,
+  lens: 520,
+  sheet: 480,
+  dimmer: 300,
+  settle: 360,
+  dismiss: 280,
+});
 const elementMotions = new WeakMap();
 const liveMotions = new Set();
 function stopMotion(node) {
@@ -56,7 +66,7 @@ function stopMotion(node) {
 function animateSurface(node, keyframes, options) {
   stopMotion(node);
   if (!node || motionPreference.matches || typeof node.animate !== 'function') return null;
-  const animation = node.animate(keyframes, Object.assign({duration:280, easing:'cubic-bezier(.2,.85,.24,1)'}, options));
+  const animation = node.animate(keyframes, {...options, easing:MOTION.easing});
   elementMotions.set(node, animation); liveMotions.add(animation);
   const release = () => { liveMotions.delete(animation); if (elementMotions.get(node) === animation) elementMotions.delete(node); };
   animation.finished.then(release, release);
@@ -90,7 +100,6 @@ function registerFeedCleanup(callback) { disconnectFeed = callback; }
 let pendingViewInert = null;
 let pendingSectionAction = null;
 function rememberSectionAction(value) { pendingSectionAction = value; }
-const PAGE_DURATION = 320;
 function screenScopeKey() {
   return [state.me && state.me.id || 'entry', state.cabinetMode || 'personal',
     state.cabinetMode === 'region' ? state.regionId || '' : ''].join(':');
@@ -265,7 +274,7 @@ function beginPageTransition(node, ghost, direction) {
   const sign = direction === 'left' ? -1 : 1;
   const distance = Math.max(1, Math.min(node.getBoundingClientRect().width, window.innerWidth));
   const nested = Boolean(direction);
-  const duration = nested ? PAGE_DURATION : 150;
+  const duration = nested ? MOTION.page : MOTION.section;
   const transition = {node,ghost,animations:[],timer:0};
   pageTransition = transition;
   node.dataset.pageTransition = 'incoming';
@@ -278,7 +287,7 @@ function beginPageTransition(node, ghost, direction) {
   return () => {
     if (pageTransition !== transition) return;
     if (motionPreference.matches || pageSuspended || document.visibilityState === 'hidden') { finishPageTransition(); return; }
-    const options = {duration,easing:'cubic-bezier(.32,.72,0,1)'};
+    const options = {duration};
     const outgoing = animateSurface(ghost.page, nested ? [{transform:'translate3d(0,0,0)'},{transform:'translate3d(' + (-sign*distance) + 'px,0,0)'}] : [{opacity:1},{opacity:0}],options);
     const incoming = animateSurface(node,nested ? [{transform:'translate3d(' + (sign*distance) + 'px,0,0)'},{transform:'translate3d(0,0,0)'}] : [{opacity:0},{opacity:1}],options);
     transition.animations = [outgoing,incoming].filter(Boolean);
@@ -459,7 +468,7 @@ function on(selector, event, handler, root) {
 }
 
 export {
-  PAGE_DURATION, STALE_RENDER, animateSurface, associateFieldLabels, cabinetSections,
+  MOTION, STALE_RENDER, animateSurface, associateFieldLabels, cabinetSections,
   displayedScreenKey, finishPageTransition, invalidateSessionRendering, loadScreenModule, motionPreference, on, pageTransition,
   pendingSectionAction, pendingViewInert, registerFeedCleanup, rememberSectionAction,
   requestNavigation, screenKey, screenScopeKey, setView, showPageLoading,

@@ -1,4 +1,17 @@
 /* Shared application surfaces, semantic text, controls and motion. */
+:root {
+  --system-ease: cubic-bezier(.24,.64,.31,1);
+  --motion-control: 240ms;
+  --motion-fade: 300ms;
+  --motion-reveal: 340ms;
+  --motion-slide: 430ms;
+  --motion-sheet: 480ms;
+  --motion-lens: 520ms;
+  --motion-dismiss: 280ms;
+  --motion-intro: 720ms;
+  --motion-media-fade: 760ms;
+}
+
 body.product-ui {
   --bg: #101012;
   --surface: #202023;
@@ -28,7 +41,6 @@ body.product-ui {
   --selection-fill: linear-gradient(112deg,rgba(255,185,29,.19) 0%,rgba(255,233,160,.28) 43%,rgba(255,209,70,.17) 72%,rgba(255,187,38,.22) 100%);
   --selection-ink: #fff0c7;
   --control-light: none;
-  --system-ease: cubic-bezier(.2,.8,.2,1);
 }
 
 [data-theme="light"] body.product-ui {
