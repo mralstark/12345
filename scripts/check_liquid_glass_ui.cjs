@@ -59,7 +59,7 @@ async function geometry(page, scene, modal = false) {
         let hidden = false;
         for (let parent = node.parentElement; parent !== button; parent = parent.parentElement) {
           const style = getComputedStyle(parent);
-          if (!visible(parent) || parent.matches('svg,.sr-only,[aria-hidden="true"]:not(.compact-action__short)') ||
+          if (!visible(parent) || parent.matches('svg,.sr-only,.more-list__tail,[aria-hidden="true"]:not(.compact-action__short)') ||
               style.clipPath !== 'none' || (style.position === 'absolute' && parent.offsetWidth <= 1)) {
             hidden = true;
             break;
@@ -77,7 +77,8 @@ async function geometry(page, scene, modal = false) {
 
     if (document.documentElement.scrollWidth > viewport + 1) problems.push('Экран шире окна');
     const actions = ':is(#view, #modalRoot) :is(button.btn, button.chip, a.btn, a.chip, button.management-shortcut, button.duty__act)';
-    for (const button of document.querySelectorAll(actions)) {
+    const sectionActions = '#modalRoot .more-list--sections button.more-list__item';
+    for (const button of document.querySelectorAll(actions + ', ' + sectionActions)) {
       if (button.closest('[inert]') || !visible(button)) continue;
       const bounds = button.getBoundingClientRect();
       const rects = textFragments(button);
@@ -90,7 +91,34 @@ async function geometry(page, scene, modal = false) {
       actionCount += 1;
       if (button.closest('#modalRoot')) dialogActions += 1;
       if (lines.length > 1) problems.push('Текст в несколько строк: ' + name);
-      if (rects.some(rect => rect.left < bounds.left - 1 || rect.right > bounds.right + 1)) {
+      if (button.matches(sectionActions)) {
+        const label = button.querySelector('.more-list__label');
+        const icon = button.querySelector('svg.tab__icon');
+        const tail = button.querySelector('.more-list__tail');
+        if (!label || !icon || !tail || lines.length !== 1) {
+          problems.push('Нужны значок, одна строка подписи и правый слот: ' + name);
+          continue;
+        }
+        const labelBounds = label.getBoundingClientRect();
+        const style = getComputedStyle(label);
+        const first = Math.min(...rects.map(rect => rect.left));
+        const last = Math.max(...rects.map(rect => rect.right));
+        const clipped = first < labelBounds.left - 1 || last > labelBounds.right + 1;
+        if (!close(centerX(labelBounds), centerX(bounds), 2) ||
+            icon.getBoundingClientRect().right > labelBounds.left + 1 ||
+            tail.getBoundingClientRect().left < labelBounds.right - 1) {
+          problems.push('Подпись не центрирована между слотами: ' + name);
+        }
+        const fullName = label.textContent.trim();
+        if (style.textAlign !== 'center' || style.whiteSpace !== 'nowrap' ||
+            (!clipped && !close((first + last) / 2, centerX(bounds), 2))) {
+          problems.push('Подпись не центрирована в одну строку: ' + name);
+        }
+        if (clipped && (style.textOverflow !== 'ellipsis' || !['hidden', 'clip'].includes(style.overflowX) ||
+            ![label.title, button.title, button.getAttribute('aria-label')].includes(fullName))) {
+          problems.push('Обрезанной подписи нужны многоточие и полное название: ' + name);
+        }
+      } else if (rects.some(rect => rect.left < bounds.left - 1 || rect.right > bounds.right + 1)) {
         problems.push('Текст выходит за границы кнопки: ' + name);
       }
       if (bounds.height < 43.5) problems.push('Высота действия меньше 44px: ' + name);
@@ -328,6 +356,9 @@ async function checkBall(page, output, width) {
 async function participantScreens(page, output, result, ball) {
   const width = page.viewportSize().width;
   await goTo(page, 'home', '#feedSearchToggle');
+  if (width === 320 || width === 390) {
+    await page.screenshot({ path: path.join(output, 'participant-news-' + width + '.png'), animations: 'disabled' });
+  }
   result.push({ ...await geometry(page, 'participant-news'), fallbacks: await opaque(page, ['#tabs']) });
   await goTo(page, 'tasks', '.tasks-search');
   result.push(await geometry(page, 'participant-tasks'));
@@ -337,8 +368,47 @@ async function participantScreens(page, output, result, ball) {
     colors: await actionColors(page, '.academy-layout .chip--active'),
   });
   assert(result.at(-1).actionCount > 0, 'Есть действия разделов Академии');
+  await goTo(page, 'profile', '#pEdit');
+  result.push(await geometry(page, 'participant-profile'));
+  await goTo(page, 'myEvents', '#calRootMine .calendar__grid');
+  result.push(await geometry(page, 'participant-events'));
   if (ball) result.push(await checkBall(page, output, width));
   result.push(...await checkChat(page, output, width));
+}
+
+async function checkMoreSheet(page, output, result) {
+  const width = page.viewportSize().width;
+  if (width !== 320 && width !== 390) return;
+  const fontScale = width === 320 ? 125 : 100;
+  const originalFont = await page.evaluate(scale => {
+    const root = document.documentElement;
+    const original = root.style.fontSize;
+    if (scale === 125) root.style.fontSize = '125%';
+    return original;
+  }, fontScale);
+  try {
+    await page.locator('#tabMore').click();
+    const sheet = page.getByRole('dialog', { name: 'Разделы', exact: true });
+    const finance = sheet.getByRole('button', { name: /^Финансы(?:\s|$)/ });
+    await finance.waitFor();
+    await afterPaint(page);
+    const fontSize = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize));
+    if (fontScale === 125) assert(fontSize >= 19.9, 'Для 320px включено увеличение текста');
+    result.push({ ...await geometry(page, 'leader-sections', true), fontScale, fontSize });
+    await page.screenshot({ path: path.join(output, 'leader-sections-' + width + '.png'), animations: 'disabled' });
+
+    const search = sheet.getByLabel('Найти раздел или действие', { exact: true });
+    await search.fill('оплатить');
+    await sheet.getByRole('button', { name: 'Записать расход', exact: true }).waitFor();
+    result.push({ ...await geometry(page, 'leader-section-action-search', true), fontScale });
+    await search.fill('расходы');
+    await finance.waitFor();
+
+    await page.keyboard.press('Escape');
+    await sheet.waitFor({ state: 'hidden' });
+  } finally {
+    await page.evaluate(value => { document.documentElement.style.fontSize = value; }, originalFont);
+  }
 }
 
 async function leaderScreens(page, output, result) {
@@ -348,6 +418,11 @@ async function leaderScreens(page, output, result) {
   await page.getByRole('dialog').getByRole('button', { name: /^Москва(?:\s|$)/ }).click();
   await page.getByText('Состав по статусам', { exact: true }).waitFor();
   result.push(await geometry(page, 'leader-dashboard'));
+  await checkMoreSheet(page, output, result);
+  await goTo(page, 'documents', '#uploadDoc');
+  result.push(await geometry(page, 'leader-documents'));
+  await goTo(page, 'events', '#calRoot .calendar__grid');
+  result.push(await geometry(page, 'leader-events'));
   await goTo(page, 'finance', '#journalTitle');
   result.push({ ...await geometry(page, 'leader-finance'), colors: await actionColors(page, '#addTx') });
   await goTo(page, 'reports', '#rpKind');

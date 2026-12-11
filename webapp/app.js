@@ -498,13 +498,20 @@ function moreSheet(items, extraItems) {
     {id:'income', label:'Записать доход', section:'finance', kind:'income', control:'addTx', terms:'добавить внести поступление деньги доходы'});
   if (has('tasks') && state.cabinetMode !== 'personal') actions.push({id:'task', label:'Поставить задачу', section:'tasks', control:'addTask', terms:'назначить создать добавить поручение задачу'});
   if (has('events') && canEdit()) actions.push({id:'event', label:'Создать мероприятие', section:'events', control:'addEvent', terms:'добавить запланировать встречу событие мероприятие'});
+  const tail = (badge) => '<span class="more-list__tail">' +
+    (badge ? '<span class="more-list__badge" aria-hidden="true">' + (Number(badge) > 99 ? '99+' : esc(badge)) + '</span>' +
+      '<span class="sr-only">Новых: ' + esc(badge) + '</span>' : tabIcon('chevron')) + '</span>';
   modal('Разделы', '<div class="field"><label for="sectionSearch">Найти раздел или действие</label>' +
     '<input id="sectionSearch" type="search" placeholder="Отчёт, состав, задачи…" /></div>' +
-    '<div class="more-list">' + actions.map(action => '<button type="button" class="more-list__item" hidden data-action="' + action.id +
-      '" data-search="' + esc(action.label + ' ' + action.terms) + '">' + tabIcon('plus') + '<span class="more-list__label">' + esc(action.label) + '</span>' + tabIcon('chevron') + '</button>').join('') + items.map(item =>
-      '<button class="more-list__item' + (item.id === state.tab ? ' more-list__item--active' : '') + '"' + (item.id === state.tab ? ' aria-current="page"' : '') + (additional.has(item.id) ? '' : ' hidden') + ' data-more="' + item.id + '">' + tabIcon(item.id) +
-      '<span class="more-list__label" data-search="' + esc(item.label + ' ' + (sectionHelp[item.id] || '')) + '">' + esc(item.label) + (item.id === 'finance' ? '<small class="section-description">Доходы и расходы</small>' : item.id === 'funding' ? '<small class="section-description">План и выдачи</small>' : '') + '</span>' + tabIcon('chevron') +
-      (item.badge ? '<span class="more-list__badge">' + item.badge + '</span>' : '') + '</button>').join('') +
+    '<div class="more-list more-list--sections">' + actions.map(action =>
+      '<button type="button" class="more-list__item" hidden data-action="' + action.id + '" title="' + esc(action.label) +
+      '" data-search="' + esc(action.label + ' ' + action.terms) + '">' + tabIcon('plus') +
+      '<span class="more-list__label">' + esc(action.label) + '</span>' + tail() + '</button>').join('') + items.map(item =>
+      '<button type="button" class="more-list__item' + (item.id === state.tab ? ' more-list__item--active' : '') + '"' +
+      (item.id === state.tab ? ' aria-current="page"' : '') + (additional.has(item.id) ? '' : ' hidden') +
+      ' data-more="' + item.id + '" title="' + esc(item.label) + '">' + tabIcon(item.id) +
+      '<span class="more-list__label" data-search="' + esc(item.label + ' ' + (sectionHelp[item.id] || '')) + '">' +
+      esc(item.label) + '</span>' + tail(item.badge) + '</button>').join('') +
     '</div><p id="sectionSearchEmpty" hidden>Ничего не найдено. Попробуйте другое слово.</p>', (root) => {
       document.getElementById('sectionSearch').oninput = event => {
         const words = event.target.value.toLocaleLowerCase('ru').replace(/ё/g, 'е').match(/[а-яa-z0-9]+/g) || []; let found = 0;

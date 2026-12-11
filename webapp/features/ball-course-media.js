@@ -1,5 +1,5 @@
 import { api } from '../core/http.js';
-import { esc } from '../ui/format.js';
+import { compactAction, esc } from '../ui/format.js';
 import { modal } from '../ui/dialogs.js';
 import { tg } from '../platform/host.js';
 
@@ -18,10 +18,12 @@ export function still(asset, alt, zoom = false) {
 
 export function player({asset, poster, alt = '', label, audio = false, start = 0, end = 0, resumeAt = null, fragment = false}) {
   if (!asset) return '';
+  const shortLabel = audio ? 'Танцевать' : resumeAt === null ? 'Смотреть' : 'Продолжить';
   return '<div class="course-media" data-course-player="' + esc(asset) + '" data-start="' + Number(start) +
     '" data-end="' + Number(end) + '" data-resume-at="' + Number(resumeAt ?? start) + '" data-audio="' + audio + '" data-fragment="' + fragment + '">' +
     '<div class="course-cover">' + (poster ? still(poster, alt) : '') +
-    '<button type="button" class="course-play" data-play><span aria-hidden="true">▶</span> ' + esc(label) + '</button></div>' +
+    '<button type="button" class="course-play" data-play title="' + esc(label) + '">' +
+    compactAction(label, '▶', shortLabel) + '</button></div>' +
     '<p class="course-media-status" role="status"></p></div>';
 }
 

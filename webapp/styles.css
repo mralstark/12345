@@ -2822,7 +2822,6 @@ body[data-cabinet-mode="own"] .row, body[data-cabinet-mode="region"] .row { padd
 .inline-help[open] summary::before { content:'−'; }
 .inline-help p { margin:8px 0; }
 @media (min-width:768px) { .management-shortcuts { grid-template-columns:repeat(4,minmax(0,1fr)); } }
-.section-description { display:block; margin-top:6px; font-size:0.8125rem; line-height:1.45; font-weight:400; color:var(--hint); }
 .more-list__item[hidden], #rpPeriodField[hidden], #rpMonthField[hidden], #rpPdf[hidden] { display:none; }
 
 /* Motion has a purpose: navigation, acknowledgement and reversible sheets.

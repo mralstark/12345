@@ -81,6 +81,31 @@ body[data-liquid-glass] #tabs .tab:active {
   transform: none;
 }
 
+body[data-liquid-glass] .more-list--sections .more-list__item:not([hidden]) {
+  display: grid;
+  grid-template-columns: 2rem minmax(0, 1fr) 2rem;
+  align-items: center;
+  gap: 7px;
+}
+body[data-liquid-glass] .more-list--sections .more-list__item > .tab__icon { justify-self: center; }
+body[data-liquid-glass] .more-list--sections .more-list__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: center;
+  overflow-wrap: normal;
+  white-space: nowrap;
+}
+body[data-liquid-glass] .more-list--sections .more-list__tail {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 2px;
+}
+body[data-liquid-glass] .more-list--sections .more-list__tail .tab__icon {
+  inline-size: 15px;
+  color: var(--hint);
+}
+
 .large-navigation body[data-liquid-glass] #tabs.bottom-nav { max-width: 204px; }
 
 @media (min-width: 1100px) {

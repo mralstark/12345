@@ -270,6 +270,16 @@ body.product-ui[data-liquid-glass] {
 .product-ui[data-liquid-glass] .compact-action__icon svg { display: block; inline-size: 100%; block-size: 100%; }
 .product-ui[data-liquid-glass] .compact-action__label { min-inline-size: 0; }
 .product-ui[data-liquid-glass] .compact-action__short { display: none; }
+.product-ui[data-liquid-glass] .course-play {
+  justify-content: center;
+  white-space: nowrap;
+  text-align: center;
+}
+.product-ui[data-liquid-glass] .course-play > .compact-action__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
 @media (max-width: 570px) {
   .product-ui[data-liquid-glass] .btn-row > .btn,
   .product-ui[data-liquid-glass] .article-editor-footer > .btn { flex: 1 0 auto; }
