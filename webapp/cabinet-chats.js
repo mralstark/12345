@@ -18,7 +18,7 @@ window.CabinetChats = {
           '<p class="chat-status" role="status" hidden></p>' +
           '<form class="chat-composer">' +
             '<textarea rows="1" maxlength="2000" aria-label="Сообщение" placeholder="Сообщение" enterkeyhint="send"></textarea>' +
-            '<button type="submit" class="chat-send" aria-label="Отправить сообщение" disabled>' + icon('arrowLeft') + '</button>' +
+            '<button type="submit" class="chat-send" aria-label="Отправить сообщение" disabled>' + icon('send') + '</button>' +
           '</form>' +
         '</div>' +
       '</section>';
@@ -115,6 +115,7 @@ window.CabinetChats = {
       input.value = drafts.get(thread.id) || '';
       updateComposer();
       renderList(false);
+      if (narrow.matches) window.scrollTo(0, 0);
       syncBack();
       if (fromClick) title.focus({preventScroll:true});
 
@@ -163,6 +164,7 @@ window.CabinetChats = {
       content.hidden = true;
       placeholder.hidden = false;
       renderList(false);
+      sizeWorkspace();
       list.scrollTop = listScroll;
       syncBack();
       (rowFor(previous?.id) || filter).focus({preventScroll:true});

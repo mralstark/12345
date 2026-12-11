@@ -1511,7 +1511,9 @@
         { id: 'myEvents', label: 'События', badge: (state.me.counters || {}).personal_events },
         { id: 'profile', label: 'Профиль' },
       ];
-      if (chatPreview) personal.splice(1, 0, { id:'chats', label:'Чаты' });
+      if (chatPreview) return [
+        personal[0], { id:'chats', label:'Чаты' }, personal[1], personal[3], personal[2]
+      ];
       return personal;
     }
 
@@ -1590,6 +1592,7 @@
   // через currentColor, в отличие от эмодзи.
   const TAB_ICON_PATHS = {
     chat: '<path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H5l1.5-3.4A7.5 7.5 0 1 1 20 11.5Z"/><path d="M9 10.5h7m-7 3h4"/>',
+    send: '<path d="m22 2-7 20-4-9-9-4 20-7ZM22 2 11 13"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
     upload: '<path d="M12 16V3m-5 5 5-5 5 5M4 15v6h16v-6"/>',
     edit: '<path d="m16 3 5 5M4 20l4-1L20 7a2.1 2.1 0 0 0-3-3L5 16z"/>',
@@ -1645,7 +1648,7 @@
     academyManage: 'shield',
     shop: 'bag',
     profile: 'person',
-    plus: 'plus', upload: 'upload', edit: 'edit', search: 'search', arrowLeft: 'arrowLeft', chevron: 'chevron',
+    plus: 'plus', upload: 'upload', edit: 'edit', search: 'search', arrowLeft: 'arrowLeft', chevron: 'chevron', send: 'send',
     book: 'book', download: 'download', filter: 'filter', close: 'close', trash: 'trash',
   };
 
@@ -1660,9 +1663,9 @@
   // теряется: на «Ещё» загорается точка.
   const NAV_SLOTS = 5;
   function navigationCapacity() {
+    if (chatPreview && state.cabinetMode === 'personal') return NAV_SLOTS;
     const rootFont = parseFloat(getComputedStyle(document.documentElement).fontSize);
     if (innerWidth < 430 && rootFont >= 20) return 3;
-    if (chatPreview && state.cabinetMode === 'personal' && innerWidth >= 365 && rootFont < 20) return 6;
     return NAV_SLOTS;
   }
 
@@ -1721,6 +1724,10 @@
 
   function renderTabs() {
     const items = tabsConfig();
+    const iconOnly = chatPreview && state.cabinetMode === 'personal';
+    const profileButton = document.getElementById('previewProfile');
+    if (iconOnly && ['profile', 'shop'].includes(state.tab)) profileButton.setAttribute('aria-current', 'page');
+    else profileButton.removeAttribute('aria-current');
     // В личном кабинете лента новостей — не отдельный пункт панели, а экран,
     // куда уходят с «Главной». Подсвечиваем её, чтобы панель не выглядела
     // так, будто человек нигде.
@@ -1736,8 +1743,8 @@
 
     let html = visible.map((item) =>
       '<button type="button" class="tab' + (activeId === item.id ? ' tab--active' : '') + '" data-tab="' + item.id + '"' + (activeId === item.id ? ' aria-current="page"' : '') + '>' +
-      tabIcon(item.id) +
-      '<span class="tab__label">' + esc(item.label) + '</span>' +
+      tabIcon(iconOnly && item.id === 'character' ? 'book' : item.id) +
+      '<span class="' + (iconOnly ? 'sr-only' : 'tab__label') + '">' + esc(item.label) + '</span>' +
       (item.badge ? '<span class="tab__badge" title="' + esc(String(item.badge)) + '">' + (Number(item.badge) > 99 ? '99+' : esc(String(item.badge))) + '</span>' : '') +
       '</button>').join('');
 
@@ -1946,7 +1953,11 @@
     context.hidden = !button.hidden || state.cabinetMode === 'personal';
     context.textContent = context.hidden ? '' : current.label;
     const row = button.closest('.topbar__row');
-    row.hidden = button.hidden && context.hidden && !document.getElementById('browserLogout');
+    const profileButton = document.getElementById('previewProfile');
+    profileButton.hidden = !chatPreview || state.cabinetMode !== 'personal';
+    const logout = document.getElementById('browserLogout');
+    if (logout) logout.hidden = !profileButton.hidden;
+    row.hidden = button.hidden && context.hidden && profileButton.hidden && !logout;
     row.closest('.topbar').classList.toggle('topbar--empty', row.hidden && !state.me.impersonated_by);
     if (button.hidden) return;
     // На кнопке — то, что ждёт в ДРУГИХ кабинетах: про текущий человек и так
@@ -5782,6 +5793,20 @@
       '</div><div id="profileTabBody" class="ptab-body"></div>'
     , gen);
 
+    const previewProfile = document.getElementById('previewProfile');
+    if (!previewProfile.hidden) {
+      previewProfile.innerHTML = avatarHtml(esc(profile.avatar || ''), profile.full_name);
+      const browserLogout = document.getElementById('browserLogout');
+      if (browserLogout) {
+        const logout = document.createElement('button');
+        logout.type = 'button';
+        logout.className = 'btn btn--ghost';
+        logout.textContent = browserLogout.textContent;
+        logout.onclick = browserLogout.onclick;
+        view().append(logout);
+      }
+    }
+
     // Вкладок больше нет: публикации ушли вместе с личными постами, и
     // выбирать стало не из чего — в профиле осталось «О себе».
     const body = document.getElementById('profileTabBody');
@@ -8758,6 +8783,11 @@
     } catch (_) {}
     document.querySelector('.topbar').hidden = false;
     document.getElementById('tabs').hidden = false;
+    const previewProfile = document.getElementById('previewProfile');
+    if (chatPreview) {
+      previewProfile.innerHTML = avatarHtml(null, state.me.full_name);
+      previewProfile.onclick = () => goSection('profile', true);
+    }
     if (!vkMini && (!tg || !tg.initData) && !document.getElementById('browserLogout')) {
       const button = document.createElement('button');
       button.id = 'browserLogout'; button.className = 'btn btn--small btn--ghost';
