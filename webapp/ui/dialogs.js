@@ -10,7 +10,7 @@ import {
   compactAction, esc
 } from "./format.js";
 import {
-  animateSurface, associateFieldLabels, displayedScreenKey, motionPreference, pendingViewInert,
+  MOTION, animateSurface, associateFieldLabels, displayedScreenKey, motionPreference, pendingViewInert,
   screenKey, startRender, stopMotion,
   viewGen
 } from "../core/navigation.js";
@@ -256,14 +256,15 @@ function modal(title, bodyHtml, onMount, onDismiss) {
   const dialog = root.querySelector('.modal');
   backdrop.style.animation = 'none'; dialog.style.animation = 'none';
   const dimmerColor = window.getComputedStyle(backdrop).backgroundColor;
+  const centered = window.matchMedia('(min-width: 768px)').matches;
   // Keep the parent opaque as a compositing layer: parent opacity would
   // prevent the sheet's glass from sampling the page behind it.
-  animateSurface(backdrop, [{backgroundColor:scaledDimmerColor(dimmerColor,0)}, {backgroundColor:dimmerColor}], {duration:180});
+  animateSurface(backdrop, [{backgroundColor:scaledDimmerColor(dimmerColor,0)}, {backgroundColor:dimmerColor}], {duration:MOTION.dimmer});
   animateSurface(dialog, [
-    {transform:'translate3d(0,26px,0) scale(.985)', opacity:.78},
-    {transform:'translate3d(0,-.5px,0) scale(1)', opacity:1, offset:.84},
+    {transform:centered ? 'translate3d(0,0,0) scale(.965)' : 'translate3d(0,24px,0) scale(.985)', opacity:.68},
+    {transform:centered ? 'translate3d(0,0,0) scale(1.006)' : 'translate3d(0,-1px,0) scale(1)', opacity:1, offset:.78},
     {transform:'translate3d(0,0,0) scale(1)', opacity:1},
-  ], {duration:340});
+  ], {duration:MOTION.sheet});
   dialog.focus({preventScroll: true});
   wireSheetDrag(backdrop, dialog, dimmerColor);
   backdrop.addEventListener('keydown', (event) => {
@@ -324,12 +325,12 @@ function wireSheetDrag(backdrop, dialog, dimmerColor) {
       };
       const draggedColor = window.getComputedStyle(backdrop).backgroundColor;
       backdrop.style.backgroundColor = '';
-      animateSurface(backdrop, [{backgroundColor:draggedColor}, {backgroundColor:dimmerColor}], {duration:260});
+      animateSurface(backdrop, [{backgroundColor:draggedColor}, {backgroundColor:dimmerColor}], {duration:MOTION.settle});
       const animation = animateSurface(dialog, [
         {transform:'translate3d(0,' + distance + 'px,0)'},
         {transform:'translate3d(0,-1px,0)', offset:.8},
         {transform:'translate3d(0,0,0)'},
-      ], {duration:260});
+      ], {duration:MOTION.settle});
       if (animation) animation.finished.then(reset, reset); else reset();
     };
     handle.addEventListener('pointerup', release);
@@ -363,9 +364,11 @@ function closeModal(immediate) {
   modalReturnFocus = null;
   modalBackgroundState = [];
   let finished = false;
+  let releaseTimer = 0;
   const finish = () => {
     if (finished) return;
     finished = true;
+    clearTimeout(releaseTimer);
     if (backdrop) { backdrop.remove(); backdrop.releaseBack(); }
   };
   // Release interaction now; the closing shell is purely visual. Preserve
@@ -389,17 +392,19 @@ function closeModal(immediate) {
   backdrop.classList.add('modal-backdrop--closing');
   const dialog = backdrop.querySelector('.modal');
   const transform = window.getComputedStyle(dialog).transform;
-  let y = 0;
-  try { y = new DOMMatrixReadOnly(transform).m42; } catch (error) { /* Older WebViews. */ }
+  let position = 0;
+  try { position = new DOMMatrixReadOnly(transform).m42; } catch (error) { /* Older WebViews. */ }
+  const travel = window.matchMedia('(min-width: 768px)').matches ? 0 : 20;
   const dimmerColor = window.getComputedStyle(backdrop).backgroundColor;
-  animateSurface(backdrop, [{backgroundColor:dimmerColor}, {backgroundColor:scaledDimmerColor(dimmerColor,0)}], {duration:160});
+  animateSurface(backdrop, [{backgroundColor:dimmerColor}, {backgroundColor:scaledDimmerColor(dimmerColor,0)}], {duration:MOTION.dismiss});
   const animation = animateSurface(dialog, [
     {transform, opacity:window.getComputedStyle(dialog).opacity},
-    {transform:'translate3d(0,' + (y + 24) + 'px,0) scale(.99)', opacity:0},
-  ], {duration:160});
-  if (animation) animation.finished.then(finish, finish); else finish();
+    {transform:'translate3d(0,' + (position + travel) + 'px,0) scale(.98)', opacity:0},
+  ], {duration:MOTION.dismiss});
+  if (!animation) { finish(); return; }
   // Backgrounded WebViews do not guarantee animation completion callbacks.
-  setTimeout(finish, 220);
+  releaseTimer = setTimeout(finish, MOTION.dismiss + 80);
+  animation.finished.then(finish, finish);
 }
 
 // Строкой — как раньше, объектом — когда одной фразы мало: у снятия с

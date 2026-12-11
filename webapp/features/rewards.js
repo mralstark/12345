@@ -232,8 +232,8 @@ async function renderCharacter(gen) {
     '<div class="card character-portrait">' +
     '<div id="avatarHolder" class="character-portrait__frame">' +
     (showWave
-      ? '<video src="/static/avatars/' + active.id + '_wave.mp4" poster="' + esc(active.image) + '" id="avatarWaveVideo" autoplay muted playsinline style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:1;transition:opacity .6s ease"></video>' +
-        '<video src="/static/avatars/' + active.id + '_idle.mp4" poster="' + esc(active.image) + '" id="avatarIdleVideo" muted playsinline loop style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity .6s ease"></video>'
+      ? '<video src="/static/avatars/' + active.id + '_wave.mp4" poster="' + esc(active.image) + '" id="avatarWaveVideo" autoplay muted playsinline style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:1;transition:opacity var(--motion-media-fade) var(--system-ease)"></video>' +
+        '<video src="/static/avatars/' + active.id + '_idle.mp4" poster="' + esc(active.image) + '" id="avatarIdleVideo" muted playsinline loop style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity var(--motion-media-fade) var(--system-ease)"></video>'
       : '<img src="' + active.image + '" alt="' + esc(active.label) + '" class="avatar-idle" style="width:100%;height:100%;object-fit:cover;display:block">') +
     '</div>' +
     '<div class="row__sub" id="avatarMeta">' + renderAvatarMeta(data, active) + '</div>' +

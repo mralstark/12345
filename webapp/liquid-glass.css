@@ -1,7 +1,6 @@
 /* LiquidGlass cabinet. Copper light belongs to the scene and selected controls.
    Reading surfaces use a denser glass so moving content stays legible. */
 body.product-ui[data-liquid-glass] {
-  --liquid-ease: cubic-bezier(.2,.8,.2,1);
   --liquid-scene: #110d0b;
   --liquid-scene-light: #57260f;
   --liquid-glass-ink: #fff3e8;
@@ -188,7 +187,7 @@ body.product-ui[data-liquid-glass] {
   -webkit-appearance: none;
 }
 .product-ui[data-liquid-glass] #feedSearchBox:not([hidden]) > .field {
-  animation: liquid-search-reveal 180ms var(--liquid-ease) both;
+  animation: liquid-search-reveal var(--motion-fade) var(--system-ease) both;
 }
 @keyframes liquid-search-reveal {
   from { opacity: 0; transform: translateY(-4px) scale(.99); }

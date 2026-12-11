@@ -15,7 +15,7 @@ import {
   toast
 } from "./ui/format.js";
 import {
-  PAGE_DURATION, animateSurface, cabinetSections, displayedScreenKey, finishPageTransition,
+  MOTION, animateSurface, cabinetSections, displayedScreenKey, finishPageTransition,
   loadScreenModule, motionPreference, on, pageTransition, pendingSectionAction, rememberSectionAction,
   requestNavigation, screenKey, screenScopeKey, setView, showPageLoading, startRender,
   stopMotion,
@@ -326,18 +326,18 @@ function moveTabMarker(tabs) {
   const active = tabs.querySelector('.tab--active');
   if (!active || !tabs.getClientRects().length) { stopMotion(marker); marker.style.opacity = '0'; marker.dataset.target = ''; return; }
   const inset = 2;
-  const bounds = active.getBoundingClientRect();
-  const width = Math.max(0, bounds.width - inset * 2);
-  const height = Math.max(0, bounds.height - inset * 2);
-  const x = active.offsetLeft - marker.offsetLeft + (active.offsetWidth - width) / 2;
-  const y = active.offsetTop - marker.offsetTop + (active.offsetHeight - height) / 2;
+  const width = Math.max(0, active.offsetWidth - inset * 2);
+  const height = Math.max(0, active.offsetHeight - inset * 2);
+  const x = active.offsetLeft - marker.offsetLeft + inset;
+  const y = active.offsetTop - marker.offsetTop + inset;
   marker.style.bottom = 'auto';
   const target = [x, y, width, height].join(':');
   if (marker.dataset.target === target && marker.style.opacity === '1') return;
   const visible = marker.style.opacity === '1';
   const previous = window.getComputedStyle(marker);
   const previousTransform = previous.transform;
-  const previousWidth = previous.width;
+  const previousWidth = parseFloat(previous.width);
+  const previousHeight = parseFloat(previous.height);
   stopMotion(marker);
   marker.style.transition = 'none';
   marker.style.opacity = '1';
@@ -346,27 +346,29 @@ function moveTabMarker(tabs) {
   marker.style.transform = 'translate(' + x + 'px,' + y + 'px)';
   marker.dataset.target = target;
   marker.setAttribute('aria-hidden', 'true');
-  if (visible && !motionPreference.matches) {
-    const start = {transform:previousTransform, width:previousWidth, offset:0};
-    const end = {transform:marker.style.transform, width:width + 'px', offset:1};
-    const frames = [start, end];
-    if (previousTransform !== 'none' && typeof DOMMatrixReadOnly === 'function') {
-      const previousPosition = new DOMMatrixReadOnly(previousTransform);
-      const dx = x - previousPosition.m41;
-      const dy = y - previousPosition.m42;
-      if (Math.abs(dx) > Math.max(12, Math.abs(dy))) {
-        const stretch = Math.min(12, width * .16, Math.abs(dx) * .14);
-        const center = previousPosition.m41 + dx * .62 + width / 2;
-        const elongated = width + stretch;
-        frames.splice(1, 0, {
-          transform: 'translate(' + (center - elongated / 2) + 'px,' + (previousPosition.m42 + dy * .62) + 'px) scaleY(.95)',
-          width: elongated + 'px', offset:.56,
-        });
-      }
-    }
-    animateSurface(marker, frames, {duration:PAGE_DURATION,
-      easing:previous.getPropertyValue('--liquid-ease').trim() || 'cubic-bezier(.32,.72,0,1)'});
+  if (!visible || motionPreference.matches || previousTransform === 'none' ||
+      typeof DOMMatrixReadOnly !== 'function' || !(width && height && previousWidth && previousHeight)) return;
+
+  // Keep the lens on its rendered center when a second tap interrupts it.
+  // Its dimensions stay fixed during motion, including the stretch.
+  const matrix = new DOMMatrixReadOnly(previousTransform);
+  const startX = matrix.m41 + (previousWidth - width) / 2;
+  const startY = matrix.m42 + (previousHeight - height) / 2;
+  const dx = x - startX;
+  const dy = y - startY;
+  const startScaleX = matrix.m11 * previousWidth / width;
+  const startScaleY = matrix.m22 * previousHeight / height;
+  const start = {transform:`translate(${startX}px,${startY}px) scale(${startScaleX},${startScaleY})`, offset:0};
+  const end = {transform:marker.style.transform + ' scale(1)', offset:1};
+  const frames = [start, end];
+  if (Math.abs(dx) > Math.max(12, Math.abs(dy))) {
+    const stretch = Math.min(.18, Math.abs(dx) * .14 / width);
+    frames.splice(1, 0, {
+      transform:`translate(${startX + dx * .54}px,${startY + dy * .54}px) scale(${1 + stretch},.95)`,
+      offset:.5,
+    });
   }
+  animateSurface(marker, frames, {duration:MOTION.lens});
 }
 
 // Resize and font loading can change Russian labels and the selected pill.

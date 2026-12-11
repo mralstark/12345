@@ -799,6 +799,21 @@ async function scenario(browser, role, membership, width, variant = 'content', o
     assert(motion.newsScroll > 400, 'Long fixture must make news scrollable');
     motion.chrome = await page.locator('#tabs').evaluate(node => { const style = getComputedStyle(node); return { backdrop: style.backdropFilter || style.webkitBackdropFilter, background: style.backgroundColor, image: style.backgroundImage }; });
     await page.screenshot({ path: path.join(screenshotDir, name + '-scroll-news.png') });
+    await page.evaluate(() => {
+      const animate = Element.prototype.animate;
+      window.fixtureSurfaceMotions = [];
+      Element.prototype.animate = function (frames, options) {
+        const target = this.matches('.tabs__marker') ? 'lens' : this.matches('.modal') ? 'sheet' : null;
+        if (target) {
+          window.fixtureSurfaceMotions.push({
+            target, duration: options.duration,
+            transformOnly: frames.every(frame => Object.keys(frame).every(key => key === 'transform' || key === 'offset')),
+            initialY: new DOMMatrixReadOnly(frames[0].transform).m42,
+          });
+        }
+        return animate.call(this, frames, options);
+      };
+    });
     const counterRefresh = page.waitForResponse(response => new URL(response.url()).pathname === '/api/me');
     const taskTab = page.locator('#tabs [data-tab="tasks"]');
     const pointerTarget = await taskTab.locator('svg').elementHandle();
@@ -840,6 +855,18 @@ async function scenario(browser, role, membership, width, variant = 'content', o
     motion.backgroundInteractiveAfterClose = await page.locator('#view').evaluate(node => !node.inert);
     assert(motion.backgroundInteractiveAfterClose, 'Closing motion must restore background interaction immediately');
     await page.waitForFunction(() => !document.querySelector('.modal-backdrop'));
+    const surfaceMotions = await page.evaluate(() => window.fixtureSurfaceMotions);
+    if (options.reducedMotion === 'reduce') {
+      assert.deepEqual(surfaceMotions, [], 'Reduced motion must skip lens and sheet animations');
+    } else {
+      const lens = surfaceMotions.find(({target}) => target === 'lens');
+      const [opening, closing] = surfaceMotions.filter(({target}) => target === 'sheet');
+      assert(lens && lens.duration >= 480 && lens.transformOnly, 'The lens must glide without animating its layout size');
+      assert(opening && closing && opening.duration >= 420 && closing.duration >= 250 && closing.duration < opening.duration,
+        'The sheet must settle slowly and release faster than it opens');
+      assert(width >= 768 ? opening.initialY === 0 : opening.initialY > 0,
+        'The dialog must grow from its center on desktop and rise on mobile');
+    }
     if (options.reducedMotion !== 'reduce' && width < 768) {
       await page.locator('[data-task="1"]').click();
       await page.locator('.modal__header').waitFor();
@@ -1211,6 +1238,7 @@ async function scenario(browser, role, membership, width, variant = 'content', o
         { mode:'search-back-telegram', width:320, searchBack:'telegram' },
         { mode:'search-back-browser', width:390, searchBack:'browser' },
         { mode: 'motion', reducedMotion: 'no-preference' },
+        { mode: 'motion-desktop', width:1440, reducedMotion: 'no-preference' },
         { mode: 'reduced-motion', reducedMotion: 'reduce', theme: 'dark' },
         { mode: 'reduced-motion-light', reducedMotion: 'reduce', theme: 'light' },
         { mode: 'reduced-transparency', reducedMotion: 'reduce', reducedTransparency: true },
