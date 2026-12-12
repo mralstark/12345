@@ -265,8 +265,9 @@ function dayAgendaModal(iso, dayEvents, options) {
         };
       } else {
         document.getElementById('agendaClose').onclick = closeModal;
-        on('[data-agenda-task]', event => openTask(event.currentTarget));
-        on('[data-agenda-event]', event => openEvent(event.currentTarget));
+        const dialog = document.getElementById('modal');
+        on('[data-agenda-task]', 'click', event => openTask(event.currentTarget), dialog);
+        on('[data-agenda-event]', 'click', event => openEvent(event.currentTarget), dialog);
       }
       if (options.canCreate) {
         document.getElementById('agendaAdd').onclick = () => options.onCreate(iso, returnToDay);
@@ -447,7 +448,8 @@ async function renderParticipantEvents(gen) {
     if (!current) return;
     const previousDate = current.date;
     const removed = refreshed === null;
-    const scheduleChanged = removed || (refreshed && ['title','date','time','location','status','status_label'].some(key => current[key] !== refreshed[key]));
+    const scheduleChanged = removed || (refreshed &&
+      ['title','date','time','location','status','status_label','is_recurring'].some(key => current[key] !== refreshed[key]));
     if (removed) items = items.filter(item => item.id !== event.id);
     else {
       if (refreshed) Object.assign(current, refreshed);

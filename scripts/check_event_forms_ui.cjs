@@ -161,6 +161,17 @@ async function scenario(browser, host, width, loadingCheck = loadingMode) {
       }
     }
     check('Все события загружаются одним запросом для списка и календаря', {allRequests:1, pastRequests:2, upcomingRequests:2});
+    if (loadingCheck === 'manager-scopes') {
+      await calendar.locator('[data-cal-day="' + deadline + '"]').click();
+      const eventRow = page.locator('#modal [data-agenda-event="7"]');
+      await eventRow.focus();
+      await page.keyboard.press('Enter');
+      await page.locator('#evAttendance').waitFor();
+      await back();
+      await page.locator('#modal [data-agenda-task="91"]').click();
+      await expectText('#modalTitle', personalTask.title);
+      check('Календарь руководителя открывает событие и задачу', {eventId:7, taskId:91});
+    }
   }
   async function checkLoading() {
     const eventRows = page.locator('#myEventList');
@@ -508,7 +519,10 @@ async function scenario(browser, host, width, loadingCheck = loadingMode) {
       await scenario(browser,host,width);
       if (!loadingMode) await scenario(browser,host,width,'verify');
     }
-    if (!loadingMode) await scenario(browser,'telegram',390,'agenda-refresh');
+    if (!loadingMode) {
+      await scenario(browser,'telegram',390,'agenda-refresh');
+      await scenario(browser,'telegram',390,'manager-scopes');
+    }
     fs.writeFileSync(path.join(output,'checks.json'),JSON.stringify(result,null,2));
     console.log(JSON.stringify(result,null,2));
   } finally { await browser.close(); }
