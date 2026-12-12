@@ -10,7 +10,7 @@ body[data-liquid-glass] #tabs.bottom-nav {
   right: var(--glass-edge-right);
   max-width: 366px;
   gap: 4px;
-  padding: 6px;
+  padding: .375rem 6px;
   border-color: transparent;
   border-radius: 30px;
   overflow: visible;

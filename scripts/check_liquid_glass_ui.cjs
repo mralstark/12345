@@ -318,9 +318,9 @@ async function checkChat(page, output, width) {
   const ownBubble = 'li.chat-message--own[data-id="' + await message.getAttribute('data-id') + '"] .chat-bubble';
   await field.fill('Черновик для проверки кнопки');
   const result = await themes(page, async () => ({
-    message: await readable(page, ownBubble, ownBubble + ' .chat-body', true),
+    message: await readable(page, ownBubble, ownBubble + ' .chat-body'),
     composer: await readable(page, '.chat-composer textarea'),
-    send: await readable(page, '.chat-composer .chat-send:enabled', undefined, true),
+    send: await readable(page, '.chat-composer .chat-send:enabled'),
   }));
   await field.clear();
   assert.notEqual(result.dark.message.color, result.light.message.color, 'Тема меняет цвет реплики');

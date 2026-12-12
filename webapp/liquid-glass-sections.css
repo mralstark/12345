@@ -204,6 +204,7 @@ body[data-liquid-glass] .management-shortcut {
   color: var(--hint);
 }
 
+.product-ui[data-liquid-glass] .analytics-comparison > .card__title { margin-block-start: 0; }
 .product-ui[data-liquid-glass] .analytics-comparison .table-scroll { overscroll-behavior-inline: contain; }
 .product-ui[data-liquid-glass] .analytics-comparison .table-scroll:focus-visible { outline-offset: -2px; }
 .product-ui[data-liquid-glass] .analytics-comparison td { font-variant-numeric: tabular-nums; }

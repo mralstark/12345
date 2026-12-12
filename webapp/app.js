@@ -314,7 +314,7 @@ function syncDockLayout() {
   document.documentElement.style.setProperty('--dock-height', dock.getBoundingClientRect().height + 'px');
 }
 
-if (window.ResizeObserver) new ResizeObserver(syncDockLayout).observe(dock);
+if (window.ResizeObserver) new ResizeObserver(syncDockLayout).observe(dock, {box:'border-box'});
 document.fonts?.ready.then(syncDockLayout);
 window.addEventListener('resize', syncDockLayout, {passive:true});
 
@@ -467,7 +467,7 @@ function moreSheet(items, extraItems) {
     ? accountRow('profile', 'Профиль', tabIcon('profile'), tail(), activeId === 'profile' ? 'aria-current="page"' : '')
     : '';
   const sessionActions = (canManageLogin ? accountRow('login', 'Способы входа', tabIcon('key')) : '') +
-    (usesBrowserSession() ? accountRow('logout', 'Выйти из кабинета', tabIcon('logout'), '') : '');
+    (usesBrowserSession() ? accountRow('logout', 'Выйти из кабинета', tabIcon('logout'), '<span class="more-list__tail"></span>') : '');
   const group = (rows) => rows ? '<div class="more-list more-list--sections section-account">' + rows + '</div>' : '';
   modal('Разделы', cabinetContext + group(cabinetAction + profileAction) +
     '<div class="field"><label for="sectionSearch">Найти раздел или действие</label>' +

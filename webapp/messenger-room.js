@@ -556,12 +556,14 @@
         }
         const members = await req('/presence');
         if (!valid()) return;
-        subtitle.textContent = (members.items || []).some((v) => v.typing)
+        const present = members.items || [];
+        const online = room.kind === 'direct' ? 'В сети' : 'В сети · ' + present.length;
+        subtitle.textContent = present.some((member) => member.typing)
           ? 'Печатает…'
-          : (members.items || []).length
-            ? 'В сети · ' + (members.items || []).length
+          : present.length
+            ? online
             : ctx.kinds[room.kind] || 'Разговор';
-        const wait = (members.items || []).length ? 2 : 6;
+        const wait = present.length ? 2 : 6;
         const events = await req('/events?after=' + Number(cursor) + '&wait=' + wait);
         if (!valid()) return;
         const haveChanges = events.reset || events.events?.length;
