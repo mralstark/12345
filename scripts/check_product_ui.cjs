@@ -800,6 +800,22 @@ async function scenario(browser, role, membership, width, variant = 'content', o
       return {mode:'touch',selection};
     }
     const motion = microProgress = { mode: options.mode };
+    motion.skipLink = await page.locator('.skip-link').evaluate(link => {
+      const style = document.documentElement.style;
+      const name = '--tg-content-safe-area-inset-top';
+      const previousInset = style.getPropertyValue(name);
+      style.setProperty(name, '90px');
+      const focus = document.activeElement;
+      const hidden = getComputedStyle(link).clipPath !== 'none';
+      link.focus({ preventScroll:true });
+      const visible = getComputedStyle(link).clipPath === 'none' && link.getBoundingClientRect().top >= 90;
+      link.blur();
+      focus?.focus({ preventScroll:true });
+      if (previousInset) style.setProperty(name, previousInset);
+      else style.removeProperty(name);
+      return { hidden, visible };
+    });
+    assert.deepEqual(motion.skipLink, { hidden:true, visible:true }, 'Show the skip link on keyboard focus even with large Telegram insets');
     const newsAnchor = () => page.locator('#feedRecent').evaluate(feed => {
       const top = window.visualViewport?.offsetTop || 0;
       const card = Array.from(feed.querySelectorAll('[data-post]')).find(node => {

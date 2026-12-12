@@ -338,8 +338,8 @@ body::before {
   filter: none;
 }
 .screen-heading { padding: 4px 0 8px; }
-.skip-link { position: fixed; top: calc(var(--top-inset) + 12px); left: 16px; z-index: 110; padding: 12px 20px; border-radius: 12px; background: var(--button); color: var(--button-text); transform: translateY(-180%); }
-.skip-link:focus { transform: none; }
+.skip-link { position: fixed; top: calc(var(--top-inset) + 12px); left: 16px; z-index: 110; padding: 12px 20px; border-radius: 12px; background: var(--button); color: var(--button-text); }
+.skip-link:not(:focus) { clip-path: inset(50%); pointer-events: none; }
 .screen-heading h1 { margin: 0; font: 400 clamp(2.25rem, 5vw, 3rem)/1.08 "Forum", Georgia, serif; letter-spacing: -.025em; text-wrap: balance; }
 
 .card__title,
