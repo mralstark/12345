@@ -1049,18 +1049,23 @@ function needRegion(gen) {
 
 function workQueueHtml() {
   const counts = state.me.counters || {};
-  const links = state.cabinetMode === 'personal'
-    ? [['tasks', 'Новые задачи', counts.new_tasks], ['myEvents', 'Предстоящие события', counts.personal_events]]
+  const personal = state.cabinetMode === 'personal';
+  const links = personal
+    ? [['tasks', 'Новые задачи', counts.new_tasks], ['myEvents', 'События', counts.personal_events]]
     : state.cabinetMode === 'own'
       ? [['tasks', 'Новые сдачи на проверку', counts.unseen_reviews], ['applications', 'Заявки на рассмотрение', state.me.is_supervisor && counts.pending_applications]]
       : [['tasks', 'Новые сдачи на проверку', !hasOwnCabinet() && counts.unseen_reviews],
          ['members', 'Новые покупки', counts.regions?.[state.regionId]?.new_purchases]];
-  const items = links.filter(([, , count]) => Number(count) > 0);
+  const items = links.filter(([id, , count]) => id === 'myEvents' || Number(count) > 0);
   if (!items.length) return '';
-  return '<nav class="work-queue" aria-label="Требуют внимания">' + items.map(([id, label, count]) =>
-    '<button type="button" class="work-queue__item" data-work-queue="' + id + '">' +
-    tabIcon(id) + '<span>' + label + '</span><strong>' + (id === 'myEvents' ? 'Новых: ' : '') +
-    Number(count) + '</strong>' + tabIcon('chevron') + '</button>').join('') + '</nav>';
+  return '<nav class="work-queue" aria-label="' + (personal ? 'Быстрые действия' : 'Требуют внимания') + '">' +
+    items.map(([id, label, count]) => {
+      const number = Number(count);
+      const name = id === 'myEvents' && number > 0 ? ' aria-label="События. Новых: ' + number + '"' : '';
+      return '<button type="button" class="work-queue__item" data-work-queue="' + id + '"' + name + '>' +
+        tabIcon(id) + '<span>' + label + '</span>' +
+        (number > 0 ? '<strong>' + number + '</strong>' : '') + tabIcon('chevron') + '</button>';
+    }).join('') + '</nav>';
 }
 
 function wireWorkQueue() {

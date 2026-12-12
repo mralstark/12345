@@ -1,7 +1,7 @@
 import {
   disposeMessengerScreen, finishStartup, goSection, managementGuide, renderTab,
   returnFromRegion, state, tabsConfig,
-  view
+  view, wireWorkQueue, workQueueHtml
 } from "../app.js";
 import {
   esc, fail,
@@ -414,8 +414,11 @@ function setView(html, gen, {skeleton = false} = {}) {
   const section = state.me && gen !== undefined && tabsConfig().find((item) => item.id === state.tab);
   const hasOwnHeading = ['profile', 'person', 'academyManage', 'reports', 'messenger'].includes(state.tab);
   const sectionTitle = section?.label || (state.tab === 'funding' ? 'Финансирование' : '');
-  node.innerHTML = skeleton ? html : (sectionTitle && !hasOwnHeading
-    ? '<header class="screen-heading"><h1>' + esc(sectionTitle) + '</h1></header>' : '') + managementGuide() + html;
+  const homeActions = state.me && state.cabinetMode === 'personal' && state.tab === 'home' ? workQueueHtml() : '';
+  const header = skeleton ? '' : (sectionTitle && !hasOwnHeading
+    ? '<header class="screen-heading"><h1>' + esc(sectionTitle) + '</h1></header>' : '') + managementGuide();
+  node.innerHTML = header + homeActions + html;
+  if (homeActions) wireWorkQueue();
   associateFieldLabels(node);
   on('[data-section-go]', 'click', event => goSection(event.currentTarget.dataset.sectionGo), node);
   const managementBack = node.querySelector('#backToManagement');

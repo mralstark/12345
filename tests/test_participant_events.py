@@ -41,7 +41,7 @@ async def test_participant_sees_only_own_region_without_budget(client, world, pa
     assert updated.json()["location"] == "Аудитория 305"
 
     login(world["leader_tula"])
-    await _make_event(client, world["tula"].id, title="Тульское собрание")
+    tula_event = await _make_event(client, world["tula"].id, title="Тульское собрание")
 
     login(participant)
     resp = await client.get("/api/events/mine?scope=all")
@@ -55,6 +55,13 @@ async def test_participant_sees_only_own_region_without_budget(client, world, pa
     assert "fact_expense" not in item
     assert "responsible_member_id" not in item
     assert item["going"] is None
+
+    exact = await client.get("/api/events/mine", params={"scope": "all", "event_id": moscow_event["id"]})
+    assert exact.status_code == 200
+    assert exact.json()["items"] == [item]
+    foreign = await client.get("/api/events/mine", params={"scope": "all", "event_id": tula_event["id"]})
+    assert foreign.status_code == 200
+    assert foreign.json()["items"] == []
 
 
 async def test_participant_rsvp_reflected_for_organizer(client, world, participant):

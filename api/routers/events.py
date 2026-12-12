@@ -159,6 +159,7 @@ async def list_events(
 @router.get("/mine")
 async def list_my_events(
     scope: str = Query(default="upcoming", max_length=16),
+    event_id: int | None = Query(default=None, ge=1),
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
 ) -> dict:
@@ -168,6 +169,8 @@ async def list_my_events(
     member = await _own_member(user, session)
 
     stmt = select(Event).where(Event.region_id == member.region_id)
+    if event_id is not None:
+        stmt = stmt.where(Event.id == event_id)
     stmt = _scope_filter(stmt, scope, tz_today())
     events = list((await session.execute(stmt.limit(200))).scalars().all())
 

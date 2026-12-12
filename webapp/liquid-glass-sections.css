@@ -29,6 +29,69 @@ body[data-liquid-glass] .management-shortcut {
   box-shadow: inset 0 0 0 1px var(--liquid-glass-edge);
 }
 
+body[data-liquid-glass] .participant-event .row__main { min-inline-size: 0; }
+body[data-liquid-glass] .participant-event__meta { overflow-wrap: anywhere; }
+body[data-liquid-glass] .participant-event__answer:not([hidden]) { color: var(--liquid-glass-ink); }
+
+body[data-liquid-glass] .participant-event-group + .participant-event-group,
+body[data-liquid-glass] .participant-event + .participant-event-group {
+  border-block-start: 1px solid var(--liquid-line-soft);
+  margin-block-start: 4px;
+}
+
+body[data-liquid-glass] .participant-event-group__title {
+  margin: 0;
+  padding-block: 10px 0;
+  color: var(--liquid-glass-muted);
+  font: 600 .875rem/1.35 var(--font-reading);
+}
+
+body[data-liquid-glass] .event-rsvp--participant .event-rsvp__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+body[data-liquid-glass] .event-rsvp--participant .event-rsvp__status:empty {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  clip-path: inset(50%);
+}
+
+body[data-liquid-glass] .event-rsvp--participant[data-going="null"] .event-rsvp__actions > #rsvpYes {
+  flex: 1 1 auto;
+}
+
+body[data-liquid-glass] .event-rsvp--participant .event-rsvp__actions .event-rsvp__options--icon {
+  flex: 0 0 44px;
+  inline-size: 44px;
+  block-size: 44px;
+  padding: 0;
+  place-content: center;
+  align-items: center;
+}
+
+body[data-liquid-glass] .event-rsvp--participant .event-rsvp__options--icon svg {
+  inline-size: 20px;
+  block-size: 20px;
+}
+
+body[data-liquid-glass] .event-rsvp--participant .event-rsvp__choices { flex-basis: 100%; }
+body[data-liquid-glass] .event-rsvp--participant .event-rsvp__choices .btn { white-space: nowrap; }
+body[data-liquid-glass] .event-rsvp--participant [hidden] { display: none; }
+body[data-liquid-glass] .event-rsvp--participant .event-rsvp__note {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--liquid-glass-muted);
+  overflow-wrap: anywhere;
+}
+
+body[data-liquid-glass] .event-rsvp--participant[data-event-status="cancelled"] .event-rsvp__status {
+  color: var(--liquid-danger);
+}
+
 body[data-liquid-glass] :is(.register-card, .browser-login) .btn--vk {
   background-color: var(--liquid-glass-solid);
   border-color: var(--liquid-glass-edge);
