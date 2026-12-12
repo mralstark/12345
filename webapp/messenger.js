@@ -947,6 +947,11 @@
     }
     vv?.addEventListener('resize', layout, {signal});
     vv?.addEventListener('scroll', layout, {signal});
+    narrow.addEventListener('change', () => {
+      if (!valid()) return;
+      if (room) window.scrollTo({top: 0, behavior: 'instant'});
+      layout();
+    }, {signal});
     window.addEventListener('resize', layout, {signal});
     document.addEventListener('cabinet:section-settled', layout, {signal});
     layout();

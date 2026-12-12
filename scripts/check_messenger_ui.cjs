@@ -642,7 +642,7 @@ async function main() {
       {times: 1}
     );
     await p.page.addScriptTag({url: auditScript});
-    for (const width of [320, 390, 1280]) {
+    for (const width of [320, 390, 1280, 900]) {
       await p.page.setViewportSize({width, height: 844});
       await p.page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
       const input = p.room.getByRole('textbox', {name:'Текст сообщения'});
@@ -687,7 +687,7 @@ async function main() {
       assert(Math.abs(send.left - mic.x) <= 1 && send.right - send.left >= 44 && send.height >= 44);
       assert(
         geometry.transcript.height >= 240 && geometry.composer.bottom <= 844 && geometry.header.top >= 0,
-        'visible conversation height ' + width
+        'visible conversation height ' + width + ': ' + JSON.stringify(geometry)
       );
       if (width >= 850) assert(geometry.list.height >= 200, 'desktop list height');
       await p.page.screenshot({path: path.join(out, 'conversation-' + width + '.png')});

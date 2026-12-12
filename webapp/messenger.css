@@ -602,6 +602,10 @@
   margin: 0.5rem 0;
 }
 @media (min-width: 850px) {
+  body.product-ui[data-screen="messenger"]:has(> #view[data-screen="messenger"] > .chat-workspace),
+  .product-ui #view[data-screen="messenger"]:has(> .chat-workspace) {
+    padding-block-end: 0;
+  }
   .chat-workspace {
     grid-template-columns: minmax(15rem, min(32%, 24rem)) minmax(0, 1fr);
     gap: 1rem;
