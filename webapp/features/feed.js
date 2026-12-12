@@ -142,18 +142,18 @@ async function renderFeed(gen) {
   // рвала ленту пополам.
 
   const posts = data.items.map(item => newsPostHtml(item, data.reaction_set || [])).join('');
-  const emptyFeed = state.cabinetMode === 'personal'
+  const personal = state.cabinetMode === 'personal';
+  const emptyFeed = personal
     ? '<section class="card feed-empty"><span class="feed-empty__icon">' + tabIcon('news') + '</span>' +
       '<h2 class="card__title">Новостей пока нет</h2><p class="row__sub">Здесь будут публикации Братства.</p>' +
-      '<div class="btn-row"><button class="btn" data-section-go="character">Академия</button>' +
-      '<button class="btn btn--ghost" data-section-go="myEvents">События</button></div></section>'
+      '<button class="btn" data-section-go="character">Академия</button></section>'
     : '<div class="empty">Новостей пока нет</div>';
   const createPost = data.can_post ? (data.items.length
     ? '<button type="button" class="btn-icon btn-icon--accent" id="addNews" aria-label="Создать публикацию" title="Создать публикацию">' + tabIcon('plus') + '</button>'
     : '<button type="button" class="btn" id="addNews">Создать публикацию</button>') : '';
 
   setView(
-    workQueueHtml() + (data.items.length ? '<div class="feed-toolbar">' +
+    (personal ? '' : workQueueHtml()) + (data.items.length ? '<div class="feed-toolbar">' +
     ('<div class="chips feed-filters" aria-label="Вид публикаций"><button class="chip" data-feed-filter="all">Все</button><button class="chip" data-feed-filter="articles">Статьи</button></div>') +
     '<div class="feed-toolbar__actions">' +
     (data.items.length ? '<button type="button" class="btn-icon" id="feedSearchToggle" aria-label="Поиск по ленте" title="Поиск по ленте" aria-controls="feedSearchBox">' + tabIcon('search') + '</button>' : '') +
@@ -173,7 +173,7 @@ async function renderFeed(gen) {
       '<button type="button" class="btn btn--small btn--ghost" id="feedSearchReset">Очистить запрос</button></div>' : emptyFeed + createPost)
   , gen);
 
-  wireWorkQueue();
+  if (!personal) wireWorkQueue();
   if (data.can_post) document.getElementById('addNews').onclick = () => modal('Создать',
     '<div class="more-list"><button class="more-list__item" id="newPost">' + tabIcon('news') +
     '<span>' + (newsDrafts.get(scope)?.error ? 'Продолжить черновик новости' : 'Новость') + '</span></button>' +

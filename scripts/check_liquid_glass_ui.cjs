@@ -20,7 +20,7 @@ async function ready(page, selector) {
 }
 
 async function goTo(page, tab, selector) {
-  const button = page.locator('#tabs [data-tab="' + tab + '"]');
+  const button = page.locator(tab === 'profile' ? '#cabinetProfile' : '#tabs [data-tab="' + tab + '"]');
   if (await button.isVisible()) {
     await button.click();
   } else {
@@ -49,6 +49,7 @@ async function geometry(page, scene, modal = false) {
     const centerY = rect => (rect.top + rect.bottom) / 2;
     let actionCount = 0;
     let dialogActions = 0;
+    let iconActions = 0;
 
     function textFragments(button) {
       const walker = document.createTreeWalker(button, NodeFilter.SHOW_TEXT);
@@ -93,7 +94,7 @@ async function geometry(page, scene, modal = false) {
       if (lines.length > 1) problems.push('Текст в несколько строк: ' + name);
       if (button.matches(sectionActions)) {
         const label = button.querySelector('.more-list__label');
-        const icon = button.querySelector('svg.tab__icon');
+        const icon = button.querySelector('svg:is(.tab__icon,.cabinet__icon)');
         const tail = button.querySelector('.more-list__tail');
         if (!label || !icon || !tail || lines.length !== 1) {
           problems.push('Нужны значок, одна строка подписи и правый слот: ' + name);
@@ -125,18 +126,31 @@ async function geometry(page, scene, modal = false) {
       if (bounds.left < -1 || bounds.right > viewport + 1) problems.push('Кнопка выходит за окно: ' + name);
     }
 
+    for (const button of document.querySelectorAll('#view .calendar__nav button, #modalRoot .modal__close')) {
+      if (!visible(button) || button.closest('[inert]')) continue;
+      const rect = button.getBoundingClientRect();
+      const icon = button.querySelector('svg.tab__icon')?.getBoundingClientRect();
+      const name = button.getAttribute('aria-label');
+      iconActions += 1;
+      if (!name || !icon || rect.width < 43.5 || rect.height < 43.5 ||
+          !close(centerX(rect), centerX(icon)) || !close(centerY(rect), centerY(icon))) {
+        problems.push('Значок или область нажатия смещены: ' + name);
+      }
+    }
+
     if (modal) {
       if (!dialogActions) problems.push('В открытом диалоге не найдены действия');
-      return { viewport, actionCount, dialogActions, problems };
+      return { viewport, actionCount, dialogActions, iconActions, problems };
     }
 
     const nav = document.getElementById('tabs');
     const buttons = [...nav.querySelectorAll('button.tab')].filter(visible);
     if (buttons.length < 3) problems.push('В панели навигации меньше трёх направлений');
     const active = buttons.filter(button => button.getAttribute('aria-current') === 'page');
-    if (active.length !== 1) {
-      problems.push('В панели должен быть один текущий раздел');
-    } else {
+    const selectedProfile = document.querySelector('#cabinetProfile[aria-current="page"]:not([hidden])');
+    if (active.length + Number(Boolean(selectedProfile)) !== 1) {
+      problems.push('Должен быть один текущий раздел в панели или шапке');
+    } else if (active.length) {
       const marker = nav.querySelector('.tabs__marker');
       const panel = marker?.getBoundingClientRect();
       const target = active[0].getBoundingClientRect();
@@ -163,7 +177,7 @@ async function geometry(page, scene, modal = false) {
         problems.push('Иконка смещена от центра кнопки: ' + name);
       }
     }
-    return { viewport, actionCount, dockCount: buttons.length, problems };
+    return { viewport, actionCount, iconActions, dockCount: buttons.length, problems };
   }, { modal });
   assert.deepEqual(result.problems, [], scene);
   return { scene, ...result };
@@ -315,7 +329,15 @@ async function checkChat(page, output, width) {
   await field.clear();
   assert.notEqual(result.dark.message.color, result.light.message.color, 'Тема меняет цвет реплики');
   assert.notEqual(result.dark.composer.background, result.light.composer.background, 'Тема меняет фон поля');
-  const limits = await page.locator('.chat-composer').evaluate(composer => {
+  const composer = page.locator('.chat-composer');
+  const narrow = width < 850;
+  assert.equal(await page.locator('#tabs').isVisible(), !narrow, 'В узком окне открытый чат занимает рабочую область');
+  const originalFont = await page.evaluate(() => document.documentElement.style.fontSize);
+  if (width === 320) {
+    await page.evaluate(() => { document.documentElement.style.fontSize = '125%'; });
+    await afterPaint(page);
+  }
+  const limits = await composer.evaluate(composer => {
     const bounds = composer.getBoundingClientRect();
     const text = composer.querySelector('textarea').getBoundingClientRect();
     const send = composer.querySelector('.chat-send').getBoundingClientRect();
@@ -323,11 +345,27 @@ async function checkChat(page, output, width) {
       composerFits: bounds.left >= -1 && bounds.right <= document.documentElement.clientWidth + 1 &&
         bounds.bottom <= window.innerHeight + 1,
       controlsFit: text.left >= bounds.left - 1 && send.right <= bounds.right + 1,
+      verticalOffset: Math.abs((text.top + text.bottom - send.top - send.bottom) / 2),
     };
   });
+  if (width === 320) await page.evaluate(value => { document.documentElement.style.fontSize = value; }, originalFont);
   assert(limits.composerFits && limits.controlsFit, 'Поле и отправка целиком видны в окне');
+  assert(limits.verticalOffset <= 2, 'Поле и кнопка отправки центрированы по одной оси');
   const fallbacks = await opaque(page, ['.chat-composer', '.chat-room-header']);
   await page.screenshot({ path: path.join(output, 'participant-chat-' + width + '.png'), animations: 'disabled' });
+  if (narrow) {
+    const viewport = page.viewportSize();
+    try {
+      await page.setViewportSize({width, height:420});
+      await field.focus();
+      await afterPaint(page);
+      const bounds = await composer.boundingBox();
+      assert(bounds.y + bounds.height <= 421, 'Поле остаётся видимым при снижении высоты окна');
+    } finally { await page.setViewportSize(viewport); }
+    await page.getByRole('button', {name:'Назад к задаче', exact:true}).click();
+    await ready(page, '#modalRoot #taskDiscuss');
+    assert(await page.locator('#tabs').isVisible(), 'Панель возвращается после выхода из переписки');
+  }
   return [modal, { scene: 'participant-chat', viewport: width, themes: result, limits, fallbacks }];
 }
 
@@ -354,6 +392,8 @@ async function checkBall(page, output, width) {
 async function participantScreens(page, output, result, ball) {
   const width = page.viewportSize().width;
   await goTo(page, 'home', '#feedSearchToggle');
+  assert.deepEqual(await page.locator('#tabs button:visible').evaluateAll(buttons => buttons.map(button => button.dataset.tab)),
+    ['home', 'messenger', 'tasks', 'myEvents', 'character']);
   if (width === 320 || width === 390) {
     await page.screenshot({ path: path.join(output, 'participant-news-' + width + '.png'), animations: 'disabled' });
   }
@@ -412,8 +452,13 @@ async function checkMoreSheet(page, output, result) {
 async function leaderScreens(page, output, result) {
   const width = page.viewportSize().width;
   const cabinetSwitch = page.locator('#cabinetSwitch');
+  const originalFont = await page.evaluate(() => document.documentElement.style.fontSize);
+  if (width === 320) await page.evaluate(() => { document.documentElement.style.fontSize = '125%'; });
   await cabinetSwitch.click();
+  await ready(page, '#modal .more-list--cabinets .cabinet-row');
+  result.push(await geometry(page, 'leader-cabinet-switch', true));
   await page.getByRole('dialog').getByRole('button', { name: /^Москва(?:\s|$)/ }).click();
+  if (width === 320) await page.evaluate(value => { document.documentElement.style.fontSize = value; }, originalFont);
   await page.getByText('Состав по статусам', { exact: true }).waitFor();
   result.push(await geometry(page, 'leader-dashboard'));
   await checkMoreSheet(page, output, result);
@@ -431,7 +476,7 @@ async function leaderScreens(page, output, result) {
 
 async function visit(browser, origin, role, account, viewport, output, result, options) {
   const context = await browser.newContext({
-    viewport, isMobile: viewport.width < 768, hasTouch: viewport.width < 768,
+    viewport, isMobile: viewport.width <= 768, hasTouch: viewport.width <= 768,
     deviceScaleFactor: 1, reducedMotion: 'reduce', colorScheme: 'dark', locale: 'ru-RU', serviceWorkers: 'block',
   });
   try {
@@ -520,7 +565,9 @@ async function main() {
   const accounts = await fixtureAccounts();
   const started = new Date().toISOString();
   const output = path.resolve(positional[0]);
-  const viewports = options.desktop ? [...mobileViewports, { width: 1440, height: 900 }] : mobileViewports;
+  const viewports = options.desktop
+    ? [...mobileViewports, { width: 768, height: 1024 }, { width: 1440, height: 900 }]
+    : mobileViewports;
   const engine = process.env.PRODUCT_BROWSER || 'chromium';
   const result = { started, revision: process.env.CABINET_QA_REVISION, engine, ball: options.ball ? 'enabled' : 'skipped', checks: [] };
   await fs.mkdir(output, { recursive: true });

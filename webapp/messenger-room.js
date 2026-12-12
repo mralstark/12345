@@ -160,14 +160,20 @@
       target.textContent = e.message || 'Нет ответа. Повторите ещё раз.';
     }
     function roomTitle() {
-      head.replaceChildren(button(ctx.backLabel, ctx.back, {icon: 'back', iconOnly: true}));
-      const label = el('div', 'chat-room-name');
-      headingText = el('h2', '', room.title || ctx.kinds[room.kind] || 'Разговор');
-      headingText.tabIndex = -1;
-      subtitle = el('small', '', ctx.kinds[room.kind] || 'Разговор');
-      label.append(headingText, subtitle);
-      head.append(label);
-      head.append(button('Действия с чатом', roomMenu, {icon: 'more', iconOnly: true}));
+      if (!headingText) {
+        const label = el('div', 'chat-room-name');
+        headingText = el('h2');
+        headingText.tabIndex = -1;
+        subtitle = el('small');
+        label.append(headingText, subtitle);
+        head.append(
+          button(ctx.backLabel, ctx.back, {icon: 'back', iconOnly: true}),
+          label,
+          button('Действия с чатом', roomMenu, {icon: 'more', iconOnly: true})
+        );
+      }
+      headingText.textContent = room.title || ctx.kinds[room.kind] || 'Разговор';
+      subtitle.textContent = ctx.kinds[room.kind] || 'Разговор';
       contextBar.replaceChildren();
       contextBar.hidden = true;
       if (room.kind === 'task' && room.task) {

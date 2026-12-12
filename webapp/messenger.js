@@ -14,7 +14,7 @@
     search: 'M20 20l-5-5 M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0',
     back: 'M15 5l-7 7 7 7',
     more: 'M5 12h.01 M12 12h.01 M19 12h.01',
-    send: 'M5 12l14-8-4 16-4-6-6-2z M11 14l8-10',
+    send: 'm22 2-7 20-4-9-9-4 20-7ZM22 2 11 13',
     file: 'M8 13l6-6a2 2 0 0 1 3 3l-7 7a4 4 0 0 1-6-6l9-9',
     mic: 'M9 10V6a3 3 0 0 1 6 0v4a3 3 0 0 1-6 0 M5 10a7 7 0 0 0 14 0 M12 17v4 M9 21h6',
     close: 'M6 6l12 12 M18 6L6 18',
@@ -210,13 +210,16 @@
       retryCount = 0,
       initialLink = ctx.link,
       roomReturn = null,
-      searchRooms = null;
+      searchRooms = null,
+      listScroll = 0;
+    const narrow = window.matchMedia('(max-width: 849px)');
     root.className = 'chat-workspace';
     const list = el('section', 'chat-list');
     list.setAttribute('aria-label', 'Разговоры');
     const listHead = el('header', 'chat-heading'),
       title = el('h1', '', 'Чаты'),
       tools = el('div', 'chat-tools');
+    title.tabIndex = -1;
     const actions = button('Новый чат', newChat, {icon: 'compose', iconOnly: true});
     tools.append(
       button('Поиск по сообщениям', () => search(), {icon: 'search', iconOnly: true}),
@@ -352,6 +355,7 @@
     }
     filter.oninput = paintList;
     function clearRoom(purge = false) {
+      const hadRoom = room !== null;
       initialLink = null;
       generation++;
       if (purge && room) draftStore.remove(room.id);
@@ -364,6 +368,10 @@
       emptyDetail();
       paintList();
       roomReturn = null;
+      if (hadRoom) {
+        layout();
+        if (narrow.matches) rows.scrollTop = listScroll;
+      }
     }
     function back() {
       const old = room?.id,
@@ -371,17 +379,24 @@
       clearRoom();
       if (callback) {
         callback().catch((e) => {
-          if (valid()) listStatus.textContent = e.message;
+          if (valid() && !room) {
+            listStatus.textContent = e.message;
+            title.focus({preventScroll:true});
+          }
         });
         return;
       }
-      rows.querySelector('[data-room="' + Number(old) + '"]')?.focus({preventScroll: true});
+      const target = rows.querySelector('[data-room="' + Number(old) + '"]') || title;
+      target.focus({preventScroll:true});
     }
     function revoked(text) {
       if (!valid()) return;
-      if (dialog) ctx.closeModal(true);
+      const focused = document.activeElement;
+      const restoreFocus = details.contains(focused) || dialog?.closest('.modal')?.contains(focused);
+      if (dialog?.isConnected) ctx.closeModal(true);
       clearRoom(true);
       listStatus.textContent = text || 'Доступ к разговору закрыт.';
+      if (restoreFocus) title.focus({preventScroll:true});
     }
     async function refreshList() {
       const id = ++pull;
@@ -432,11 +447,14 @@
     }
     async function openRoom(target, around, returnAction, searchHit) {
       if (!valid()) return;
+      if (!room) listScroll = rows.scrollTop;
       clearRoom();
       room = target;
       roomReturn = returnAction;
       root.classList.add('chat-open');
       paintList();
+      if (narrow.matches) window.scrollTo({top:0, behavior:'instant'});
+      layout();
       releaseBack = ctx.pushBackLayer(back);
       const current = ++generation;
       active = window.CabinetMessengerRoom({
@@ -910,10 +928,13 @@
     window.addEventListener('online', wake, {signal});
     const vv = window.visualViewport;
     function layout() {
+      if (!valid()) return;
       const bounds = root.getBoundingClientRect(),
         dock = document.getElementById('tabs')?.getBoundingClientRect();
-      const visibleTop = vv?.offsetTop || 0,
-        visibleBottom = visibleTop + (vv?.height || innerHeight);
+      const full = narrow.matches && room !== null;
+      const viewport = full && vv && Math.abs(vv.scale - 1) >= .01 ? null : vv;
+      const visibleTop = viewport?.offsetTop || 0,
+        visibleBottom = visibleTop + (viewport?.height || innerHeight);
       // Desktop navigation sits beside the conversation. Only a dock crossing this
       // column can cover the composer at the bottom of the visible viewport.
       const across = dock && dock.width > 0 && dock.right > bounds.left + 8 && dock.left < bounds.right - 8;
@@ -923,7 +944,7 @@
           : visibleBottom;
       root.style.setProperty(
         '--chat-height',
-        Math.max(150, Math.floor(end - Math.max(bounds.top, visibleTop) - 10)) + 'px'
+        Math.max(full ? 0 : 150, Math.floor(end - Math.max(bounds.top, visibleTop) - (full ? 0 : 10))) + 'px'
       );
     }
     vv?.addEventListener('resize', layout, {signal});
@@ -942,6 +963,8 @@
         active?.dispose();
         releaseBack?.();
         if (dialog?.isConnected) ctx.closeModal(true);
+        root.classList.remove('chat-open');
+        root.style.removeProperty('--chat-height');
         root.replaceChildren();
       }
     };

@@ -417,7 +417,7 @@
   overflow: auto;
 }
 .chat-compose-line {
-  align-items: flex-end;
+  align-items: center;
   gap: 0.25rem;
 }
 .chat-compose-controls {
@@ -525,6 +525,45 @@
   }
   .chat-room-header {
     padding: 0.45rem 0.75rem;
+  }
+}
+@media (max-width: 849px) {
+  body.product-ui:has(> #view[data-screen="messenger"] > .chat-workspace.chat-open) {
+    padding-block-end: 0;
+  }
+  body.product-ui:has(> #view[data-screen="messenger"] > .chat-workspace.chat-open) > :is(
+    #tabs, .topbar:not(:has(> .impersonation-banner:not([hidden]), [role="alert"]:not([hidden])))
+  ),
+  .product-ui #view[data-screen="messenger"]:has(> .chat-workspace.chat-open) > :is(.screen-heading, .management-guide) {
+    display: none;
+  }
+  .product-ui #view[data-screen="messenger"]:has(> .chat-workspace.chat-open) {
+    min-height: 0;
+    max-width: none;
+    margin: 0;
+    padding: 0;
+  }
+  .product-ui #view[data-screen="messenger"] > .chat-workspace.chat-open {
+    --chat-safe-left: max(env(safe-area-inset-left, 0px), var(--tg-safe-area-inset-left, 0px));
+    --chat-safe-right: max(env(safe-area-inset-right, 0px), var(--tg-safe-area-inset-right, 0px));
+    --chat-safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--tg-safe-area-inset-bottom, 0px), var(--vk-safe-bottom, 0px));
+    height: min(var(--chat-height, 100dvh), var(--tg-viewport-height, 100dvh));
+    min-height: 0;
+    margin-block-start: var(--visible-top, 0px);
+  }
+  body[data-liquid-glass] #view[data-screen="messenger"] > .chat-open .chat-details {
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .chat-open :is(.chat-room-header, .chat-context, .chat-transcript, .chat-composer, .chat-invitation) {
+    padding-left: max(.5rem, var(--chat-safe-left));
+    padding-right: max(.5rem, var(--chat-safe-right));
+  }
+  .chat-open .chat-room-header {
+    padding-top: calc(.35rem + var(--top-inset));
+  }
+  .chat-open :is(.chat-composer, .chat-invitation) {
+    padding-bottom: calc(.5rem + var(--chat-safe-bottom) + var(--tg-content-safe-area-inset-bottom, 0px));
   }
 }
 @media (max-width: 365px) {

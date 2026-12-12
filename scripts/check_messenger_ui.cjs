@@ -39,10 +39,7 @@ async function main() {
         locale: 'ru-RU',
         reducedMotion: 'reduce'
       });
-    await ctx.route('**/*', (route) => {
-      const url = new URL(route.request().url());
-      return url.origin === origin || url.protocol === 'blob:' ? route.continue() : route.abort();
-    });
+    await ctx.route(url => url.origin !== origin && url.protocol !== 'blob:', route => route.abort('blockedbyclient'));
     const page = await ctx.newPage();
     page.setDefaultTimeout(15000);
     page.on('pageerror', (err) => warnings.push(role + ': ' + err.message));
@@ -324,7 +321,12 @@ async function main() {
         throw new Error(step + ': ' + (status.join(' ') || error.message));
       }
     }
+    async function returnToChatList(who) {
+      await who.room.getByRole('button', {name:'К списку чатов', exact:true}).click();
+      await who.page.locator('#tabs').waitFor();
+    }
     await check('B06 · Поручение, обсуждение, возврат с причиной и приёмка', async () => {
+      await returnToChatList(l);
       await l.page.locator('#cabinetSwitch').click();
       await l.page
         .getByRole('dialog')
@@ -350,6 +352,7 @@ async function main() {
       const saved = await resp.json();
       const taskId = saved.id || saved.item?.id;
       assert(Number.isInteger(taskId), 'Create task returns a numeric identifier');
+      await returnToChatList(p);
       await p.page.locator('[data-tab=tasks]').click();
       await p.page.locator('#taskList').getByText(title, {exact: true}).click();
       await p.page.getByRole('dialog').getByRole('button', {name: 'Обсудить задачу', exact: true}).click();
@@ -599,8 +602,8 @@ async function main() {
       );
       assert.equal((await pulse()).status(), 403);
       await refused.waitFor({state: 'detached', timeout: 850});
-      await toRoom(p, cid);
       const ended = await notify('B');
+      await p.page.locator('#cabinetProfile').click();
       const logout = p.page.waitForResponse((r) => new URL(r.url()).pathname === '/api/auth/browser/logout');
       await p.page.locator('#browserLogout').click();
       assert((await logout).ok());

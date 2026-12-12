@@ -3,7 +3,7 @@ import {
   vkMini
 } from "../platform/host.js";
 import {
-  goSection, hasOwnCabinet, returnFromRegion, state,
+  goSection, hasOwnCabinet, returnFromRegion, state, tabIcon,
   view
 } from "../app.js";
 import {
@@ -239,7 +239,7 @@ function modal(title, bodyHtml, onMount, onDismiss) {
     '<div class="modal-backdrop"><div class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle" tabindex="-1">' +
     '<div class="modal__grabber" aria-hidden="true"><span></span></div>' +
     '<div class="modal__header"><h2 class="modal__title" id="modalTitle">' + esc(title) + '</h2>' +
-    '<button type="button" class="modal__close" id="modalCloseX" aria-label="Закрыть">×</button></div>' +
+    '<button type="button" class="modal__close" id="modalCloseX" aria-label="Закрыть">' + tabIcon('close') + '</button></div>' +
     bodyHtml +
     '</div></div>';
   const backdrop = root.querySelector('.modal-backdrop');

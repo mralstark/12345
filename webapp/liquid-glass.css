@@ -131,7 +131,7 @@ body.product-ui[data-liquid-glass] {
   -webkit-backdrop-filter: blur(12px) saturate(1.16);
   backdrop-filter: blur(12px) saturate(1.16);
 }
-.product-ui[data-liquid-glass] .topbar__row:has(#browserLogout):not(:has(.topbar__identity,.topbar__context:not([hidden]),#cabinetSwitch:not([hidden])))::before {
+.product-ui[data-liquid-glass] .topbar__row:has(#browserLogout:not([hidden]),#cabinetProfile:not([hidden])):not(:has(.topbar__identity,.topbar__context:not([hidden]),#cabinetSwitch:not([hidden])))::before {
   content: '';
   width: 30px;
   height: 34px;
@@ -153,9 +153,28 @@ body.product-ui[data-liquid-glass] {
   border-radius: 0;
   box-shadow: none;
 }
-.product-ui[data-liquid-glass] :is(.modal,.modal__header,.article-overlay,.article-preview-pane,.toast) {
+.product-ui[data-liquid-glass] .post__head {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+}
+.product-ui[data-liquid-glass] .post__head > .post__author {
+  flex-basis: 0;
+  align-items: flex-start;
+}
+.product-ui[data-liquid-glass] .post :is(.post__identity,.post__title,.article-teaser__summary) {
+  overflow-wrap: anywhere;
+}
+.product-ui[data-liquid-glass] .post :is(.article-teaser,.post__excerpt-link):focus-visible {
+  outline: 2px solid var(--liquid-glass-focus);
+  outline-offset: -3px;
+}
+.product-ui[data-liquid-glass] :is(.modal,.modal__header,.article-overlay,.article-preview-pane,.toast,.page-loading) {
   background-color: var(--work-surface);
   color: var(--text);
+}
+.product-ui[data-liquid-glass] .article-overlay {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 .product-ui[data-liquid-glass] .modal {
   border-color: var(--liquid-card-rim);

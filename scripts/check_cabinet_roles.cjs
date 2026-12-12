@@ -14,7 +14,7 @@ async function ready(page) {
 }
 
 async function destination(page, id, label) {
-  const button = page.locator('#tabs button[data-tab="' + id + '"]');
+  const button = page.locator(id === 'profile' ? '#cabinetProfile' : '#tabs button[data-tab="' + id + '"]');
   if (await button.isVisible()) return button.click();
   await page.locator('#tabMore').click();
   await page.getByRole('dialog').getByRole('button', {name:new RegExp(label)}).first().click();

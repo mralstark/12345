@@ -3,7 +3,7 @@
 from datetime import date as date_
 from datetime import time as time_
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import select, update
 from sqlalchemy.exc import DBAPIError
@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from api.auth import get_current_user, get_db
 from api.routers.cells import validate_region_cell
 from api.serializers import event_dict, event_public_dict, event_task_dict, member_dict
+from config import APP_TIMEZONE
 from database.models import (
     EVENT_STATUS_LABELS,
     EVENT_STATUS_PLANNED,
@@ -159,6 +160,7 @@ async def list_events(
 @router.get("/mine")
 async def list_my_events(
     scope: str = Query(default="upcoming", max_length=16),
+    event_id: int | None = Query(default=None, ge=1),
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
 ) -> dict:
@@ -168,6 +170,8 @@ async def list_my_events(
     member = await _own_member(user, session)
 
     stmt = select(Event).where(Event.region_id == member.region_id)
+    if event_id is not None:
+        stmt = stmt.where(Event.id == event_id)
     stmt = _scope_filter(stmt, scope, tz_today())
     events = list((await session.execute(stmt.limit(200))).scalars().all())
 
@@ -215,7 +219,7 @@ async def list_my_events(
                 responsible_telegram=responsible.telegram_username if responsible else None,
             )
         )
-    return {"items": items,
+    return {"items": items, "time_zone": APP_TIMEZONE,
             "seen_cursor": max((e["id"] for e in items if e["status"] == "planned" and e["date"] >= tz_today().isoformat()), default=0)}
 
 
@@ -497,6 +501,7 @@ async def set_attendance(
 async def set_rsvp(
     event_id: int,
     payload: RsvpIn,
+    background_tasks: BackgroundTasks,
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
 ) -> dict:
@@ -535,7 +540,8 @@ async def set_rsvp(
     await session.commit()
 
     if newly_going:
-        await notify_telegram(
+        background_tasks.add_task(
+            notify_telegram,
             user.telegram_id,
             f"✅ Вы записались на «{escape_telegram_html(event.title)}» — {format_date_ru(event.date)}.",
         )
