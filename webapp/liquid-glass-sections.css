@@ -118,6 +118,7 @@ body[data-liquid-glass] .management-shortcut {
   box-shadow: none;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
+  transition: color var(--motion-control) var(--system-ease);
 }
 
 .product-ui[data-liquid-glass] .glass-segments--ready > button[aria-pressed="true"] {
@@ -128,6 +129,10 @@ body[data-liquid-glass] .management-shortcut {
   .product-ui[data-liquid-glass] .glass-segments--ready > button[aria-pressed="false"]:hover {
     background: color-mix(in srgb, currentColor 11%, transparent);
   }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .product-ui[data-liquid-glass] .glass-segments--ready > button[aria-pressed] { transition: none; }
 }
 
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
