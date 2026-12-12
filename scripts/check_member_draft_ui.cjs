@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { launchBrowser } = require('./ui_test_runtime.cjs');
+const { launchBrowser, openAccountAction } = require('./ui_test_runtime.cjs');
 
 const assets = path.resolve(__dirname, '../webapp');
 const output = path.resolve(process.argv[2] || path.join(__dirname, '../test-artifacts/member-draft'));
@@ -110,7 +110,7 @@ async function walkthrough(browser, telegram, width) {
   try {
     await page.goto(origin + (telegram ? '/' : '/?web=1'));
     await page.addStyleTag({ content: 'html { font-size: 125% !important; }' });
-    await page.locator('#cabinetSwitch').tap();
+    await openAccountAction(page, 'switch', 'tap');
     await page.locator('[data-cabinet="region:1"]').tap();
     await page.locator('[data-tab="dashboard"]').waitFor();
     const queued = page.locator('[data-work-queue="members"]');

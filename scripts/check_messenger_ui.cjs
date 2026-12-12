@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const {execFileSync} = require('node:child_process');
-const {launchBrowser, findAxe} = require('./ui_test_runtime.cjs');
+const {launchBrowser, findAxe, openAccountAction} = require('./ui_test_runtime.cjs');
 
 async function main() {
   const firstPort = Number(process.argv[3] || 8761);
@@ -125,12 +125,32 @@ async function main() {
       await findItem(user, value).getByRole('button', {name: 'Действия с сообщением'}).click();
       return user.page.getByRole('dialog');
     };
-    await check('M07 · Ответ и реакция', async () => {
-      const ops = await msgMenu(l, sample);
+    await check('M07 · Контекстное меню, ответ с клавиатуры, жест и реакция', async () => {
+      await findItem(l, sample).locator('.chat-body').click({button:'right'});
+      const ops = l.page.getByRole('dialog');
       await ops.getByRole('button', {name: 'Ответить', exact: true}).click();
-      await send(l, 'Принято ' + stamp);
-      await p.room.getByText('Принято ' + stamp, {exact: true}).waitFor();
+      const input = l.room.getByRole('textbox', {name:'Текст сообщения'});
+      const reply = 'Принято ' + stamp;
+      await input.fill(reply);
+      await input.press('End');
+      await input.press('Shift+Enter');
+      assert.equal(await input.inputValue(), reply + '\n');
+      await l.page.keyboard.insertText('Включу в повестку');
+      await input.press('Enter');
+      const receivedReply = findItem(p, reply + ' Включу в повестку');
+      await receivedReply.waitFor();
+      assert.equal(await receivedReply.locator('.chat-body').textContent(), reply + '\nВключу в повестку');
       await p.room.getByRole('button', {name: 'Ответ: ' + sample, exact: true}).waitFor();
+      await receivedReply.locator('.chat-body').evaluate(body => {
+        const pointer = {bubbles:true, pointerType:'touch', isPrimary:true, pointerId:41, clientY:100};
+        const fire = (type, clientX) => body.dispatchEvent(new PointerEvent(type, {...pointer, clientX}));
+        fire('pointerdown', 165);
+        fire('pointermove', 85);
+        fire('pointerup', 85);
+      });
+      const replying = p.room.locator('.chat-compose-state');
+      await replying.getByText('Ответ на сообщение', {exact:true}).waitFor();
+      await replying.getByRole('button', {name:'Отменить', exact:true}).click();
       const actions = await msgMenu(p, sample);
       await actions.getByRole('button', {name: '👍', exact: true}).click();
       await l.room.getByRole('button', {name: '👍 1', exact: true}).waitFor();
@@ -166,10 +186,10 @@ async function main() {
     });
     await check('M12 · Документ и чтение адресатом', async () => {
       const name = 'Учебный протокол ' + stamp + '.txt';
-      await p.room
-        .locator('input[type=file]')
-        .first()
-        .setInputFiles({name, mimeType: 'text/plain', buffer: Buffer.from('Учебный текст\n', 'utf8')});
+      await p.room.getByRole('button', {name:'Добавить к сообщению', exact:true}).click();
+      const fileChooser = p.page.waitForEvent('filechooser');
+      await p.page.getByRole('dialog').getByRole('button', {name:'Прикрепить файл', exact:true}).click();
+      await (await fileChooser).setFiles({name, mimeType:'text/plain', buffer:Buffer.from('Учебный текст\n','utf8')});
       await p.room.getByRole('button', {name: name + ' ×', exact: true}).waitFor();
       await p.room.getByRole('button', {name: 'Отправить сообщение', exact: true}).click();
       await l.room.locator('.chat-file').filter({hasText: name}).click();
@@ -224,11 +244,17 @@ async function main() {
       await l.page.screenshot({path: path.join(out, 'voice-playback.png')});
       await l.page.getByRole('dialog').getByRole('button', {name: 'Закрыть', exact: true}).click();
       await p.page.evaluate(() => Object.defineProperty(window, 'MediaRecorder', {configurable:true, value:undefined}));
-      await p.room.getByRole('button', {name:'Голосовое сообщение',exact:true}).click();
+      const draftInput = p.room.getByRole('textbox', {name:'Текст сообщения'});
+      const draftCaption = 'Черновик аудиосообщения';
+      await draftInput.fill(draftCaption);
+      await p.room.getByRole('button', {name:'Добавить к сообщению',exact:true}).click();
+      await p.page.getByRole('dialog').getByRole('button', {name:'Голосовое сообщение',exact:true}).click();
       const fallback = p.page.getByRole('dialog');
       await fallback.getByText('В этом браузере можно отправить готовую аудиозапись.').waitFor();
       await fallback.getByRole('button', {name:'Выбрать аудиофайл'}).waitFor();
       await fallback.getByRole('button', {name:'Закрыть',exact:true}).click();
+      assert.equal(await draftInput.inputValue(), draftCaption);
+      await draftInput.clear();
     });
     await check('M06/M11 · Поиск, переход, правка и удаление', async () => {
       const {max_text: limit} = await (await p.ctx.request.get(p.origin + '/api/messenger/capabilities')).json();
@@ -327,7 +353,7 @@ async function main() {
     }
     await check('B06 · Поручение, обсуждение, возврат с причиной и приёмка', async () => {
       await returnToChatList(l);
-      await l.page.locator('#cabinetSwitch').click();
+      await openAccountAction(l.page, 'switch');
       await l.page
         .getByRole('dialog')
         .getByRole('button', {name: /^Москва(?:\s|$)/})
@@ -387,7 +413,7 @@ async function main() {
       // Re-enter through the manager's summary, just as a reviewer would.
       // The untouched fixture task is still active, but was never submitted.
       await l.page.goto(l.origin);
-      await l.page.locator('#cabinetSwitch').click();
+      await openAccountAction(l.page, 'switch');
       await l.page.getByRole('dialog').getByRole('button', {name: /^Москва(?:\s|$)/}).click();
       const newReviews = l.page.locator('[data-work-queue="tasks"]');
       await newReviews.waitFor();
@@ -603,9 +629,8 @@ async function main() {
       assert.equal((await pulse()).status(), 403);
       await refused.waitFor({state: 'detached', timeout: 850});
       const ended = await notify('B');
-      await p.page.locator('#cabinetProfile').click();
       const logout = p.page.waitForResponse((r) => new URL(r.url()).pathname === '/api/auth/browser/logout');
-      await p.page.locator('#browserLogout').click();
+      await openAccountAction(p.page, 'logout');
       assert((await logout).ok());
       await ended.waitFor({state: 'detached', timeout: 1000});
     });
@@ -617,9 +642,16 @@ async function main() {
       {times: 1}
     );
     await p.page.addScriptTag({url: auditScript});
-    for (const width of [320, 390, 1280]) {
+    for (const width of [320, 390, 1280, 900]) {
       await p.page.setViewportSize({width, height: 844});
       await p.page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      const input = p.room.getByRole('textbox', {name:'Текст сообщения'});
+      await input.clear();
+      const microphone = p.room.getByRole('button', {name:'Голосовое сообщение',exact:true});
+      await microphone.waitFor();
+      const mic = await microphone.boundingBox();
+      assert(mic && mic.width >= 44 && mic.height >= 44);
+      await input.fill('Проверка');
       const geometry = await p.page.evaluate(() => {
         const bounds = (selector) => {
           const r = document.querySelector(selector).getBoundingClientRect();
@@ -644,18 +676,22 @@ async function main() {
           transcript: bounds('.chat-transcript'),
           list: bounds('.chat-rows'),
           composer: bounds('.chat-composer'),
+          sendButton: bounds('.chat-send'),
           send: visible('.chat-send'),
           input: visible('.chat-compose-line textarea')
         };
       });
       (result.geometry ??= {})[width] = geometry;
       assert(geometry.input && geometry.send, 'composer controls reachable ' + width);
+      const send = geometry.sendButton;
+      assert(Math.abs(send.left - mic.x) <= 1 && send.right - send.left >= 44 && send.height >= 44);
       assert(
         geometry.transcript.height >= 240 && geometry.composer.bottom <= 844 && geometry.header.top >= 0,
-        'visible conversation height ' + width
+        'visible conversation height ' + width + ': ' + JSON.stringify(geometry)
       );
       if (width >= 850) assert(geometry.list.height >= 200, 'desktop list height');
       await p.page.screenshot({path: path.join(out, 'conversation-' + width + '.png')});
+      await input.clear();
       assert.equal(
         await p.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
         true,

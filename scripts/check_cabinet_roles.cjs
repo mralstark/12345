@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const {performance} = require('node:perf_hooks');
-const {launchBrowser, findAxe} = require('./ui_test_runtime.cjs');
+const {launchBrowser, findAxe, openAccountAction} = require('./ui_test_runtime.cjs');
 const output = process.argv[2];
 const origin = process.env.CABINET_QA_ORIGIN;
 if (new URL(origin).hostname !== '127.0.0.1') throw Error('This runner requires a loopback test API');
@@ -14,7 +14,8 @@ async function ready(page) {
 }
 
 async function destination(page, id, label) {
-  const button = page.locator(id === 'profile' ? '#cabinetProfile' : '#tabs button[data-tab="' + id + '"]');
+  if (id === 'profile') return openAccountAction(page, 'profile');
+  const button = page.locator('#tabs button[data-tab="' + id + '"]');
   if (await button.isVisible()) return button.click();
   await page.locator('#tabMore').click();
   await page.getByRole('dialog').getByRole('button', {name:new RegExp(label)}).first().click();
@@ -222,7 +223,7 @@ async function main() {
             await page.getByRole('button',{name:'Изменить профиль'}).waitFor();
             await picture(page,'participant-profile');
           } else if(['leader','federal','coordinator','cell-leader','superuser'].includes(role)){
-            await page.locator('#cabinetSwitch').click();
+            await openAccountAction(page, 'switch');
             const sheet=page.getByRole('dialog'); await sheet.waitFor();
             assert.ok(await sheet.locator('[data-cabinet]').count()>=2);
             await picture(page,role+'-contexts');

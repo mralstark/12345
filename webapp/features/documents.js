@@ -29,7 +29,7 @@ const documentExtensions = documentFormats.map(format => '.' + format.toLowerCas
 
 function documentRows(items, editable) {
   return items.map((doc) =>
-    '<div class="row"><div class="row__main"><div class="row__title">' + esc(doc.title) + '</div>' +
+    '<div class="row document-row"><div class="row__main"><div class="row__title">' + esc(doc.title) + '</div>' +
     '<div class="row__sub">' + esc(doc.doc_type || 'Без типа') + ' · ' + Math.max(1, Math.round(doc.size_bytes / 1024)) + ' КБ' +
     (doc.event_title ? ' · ' + esc(doc.event_title) : '') +
     (doc.author_name ? ' · ' + esc(doc.author_name) : '') + '</div></div>' +
@@ -48,8 +48,9 @@ async function renderDocuments(gen) {
   let nextCursor = data.next_cursor;
 
   setView(
-    (editable ? '<button class="btn btn--block" id="uploadDoc">' + tabIcon('upload') + '<span>Загрузить документ</span></button>' : '') +
-    '<div class="card" id="documentRows"></div>' +
+    (editable ? '<div class="btn-row management-actions"><button type="button" class="btn" id="uploadDoc">' +
+      compactAction('Загрузить документ', tabIcon('upload'), 'Загрузить') + '</button></div>' : '') +
+    '<div class="card card--rows" id="documentRows"></div>' +
     '<button type="button" class="btn btn--ghost btn--block" id="documentsMore" aria-controls="documentRows" hidden>Показать ещё</button>'
   , gen);
   const rows = document.getElementById('documentRows');

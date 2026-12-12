@@ -6,7 +6,7 @@ import {
   api
 } from "../core/http.js";
 import {
-  applyDateMask, applyPhoneMask, compactAction, dateRu, esc, fail, fieldError, isoToRuDate, ruDateToIso,
+  applyDateMask, applyPhoneMask, bindSearchClear, compactAction, dateRu, esc, fail, fieldError, isoToRuDate, ruDateToIso,
   toast
 } from "../ui/format.js";
 import {
@@ -321,12 +321,14 @@ async function renderRegionsTab(gen) {
     : '';
 
   setView(
-    (activeRegions.length > 5 ? '<div class="field"><label for="regionSearch">Найти регион или руководителя</label><input id="regionSearch" type="search" autocomplete="off" placeholder="Регион или имя" /></div>' : '') +
-    (rows || '<div class="empty">Активных отделений нет</div>') + archivedRows +
-    '<p id="regionSearchEmpty" role="status" hidden>Регионы не найдены</p>' +
     (data.can_create_region
-      ? '<button class="btn btn--block btn--dashed" id="regionsCreate"><svg class="btn__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Создать отделение</button>'
-      : '')
+      ? '<div class="btn-row management-actions"><button type="button" class="btn" id="regionsCreate">' +
+        compactAction('Создать отделение', tabIcon('plus'), 'Создать') + '</button></div>'
+      : '') +
+    (activeRegions.length > 5 ? '<div class="field management-search">' + tabIcon('search') +
+      '<label class="sr-only" for="regionSearch">Найти регион или руководителя</label><input id="regionSearch" type="search" autocomplete="off" placeholder="Регион или имя" /></div>' : '') +
+    (rows || '<div class="empty">Активных отделений нет</div>') +
+    '<p class="empty" id="regionSearchEmpty" role="status" hidden>Регионы не найдены</p>' + archivedRows
   , gen);
 
   if (data.can_create_region) document.getElementById('regionsCreate').onclick = () => regionsCreateForm();
@@ -334,6 +336,7 @@ async function renderRegionsTab(gen) {
   if (regionSearch) {
     const scope = screenScopeKey();
     regionSearch.value = regionQueries.get(scope) || '';
+    bindSearchClear(regionSearch, tabIcon('close'));
     regionSearch.oninput = () => {
       regionQueries.set(scope, regionSearch.value);
       const words = regionSearch.value.toLocaleLowerCase('ru').replace(/ё/g,'е').trim().split(/\s+/).filter(Boolean);
@@ -447,28 +450,30 @@ async function renderApplicationsTab(gen) {
     const eduLine = a.graduated_university
       ? 'Окончил ВУЗ'
       : 'Курс ' + (a.course != null ? a.course : '—') + (a.education_level_label ? ' · ' + esc(a.education_level_label) : '');
-    return '<div class="card" data-application="' + a.id + '">' +
-      '<div class="card__title">' + esc(a.full_name) + '</div>' +
+    return '<article class="card management-application" data-application="' + a.id + '">' +
+      '<h2 class="card__title">' + esc(a.full_name) + '</h2>' +
       '<div class="row__sub">' + esc(a.region_name || '—') + ' · ' + esc(a.status_label) + '</div>' +
       '<div class="row__sub">' + esc(a.phone || '—') + ' · ' + dateRu(a.birth_date) + '</div>' +
       (a.contact_note ? '<div class="row__sub">' + esc(a.contact_note) + '</div>' : '') +
       '<div class="row__sub">' + esc(a.university_name || 'ВУЗ не указан') + (a.faculty ? ' · ' + esc(a.faculty) : '') + '</div>' +
       '<div class="row__sub">' + esc(eduLine) + '</div>' +
       (a.workplace ? '<div class="row__sub">' + esc(a.workplace) + '</div>' : '') +
-      '<div class="btn-row">' +
-      '<button class="btn" data-approve="' + a.id + '"><svg class="btn__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>Подтвердить</button>' +
-      '<button class="btn btn--ghost" data-edit-application="' + a.id + '">' + tabIcon('edit') + '<span>Исправить</span></button>' +
-      '<button class="btn btn--danger" data-reject="' + a.id + '">' + tabIcon('close') + '<span>Отклонить</span></button>' +
-      '</div></div>';
+      '<div class="btn-row management-actions">' +
+      '<button type="button" class="btn" data-approve="' + a.id + '">' + tabIcon('check') + 'Подтвердить</button>' +
+      '<button type="button" class="btn btn--ghost" data-edit-application="' + a.id + '">' + tabIcon('edit') + '<span>Исправить</span></button>' +
+      '<button type="button" class="btn btn--danger" data-reject="' + a.id + '">' + tabIcon('close') + '<span>Отклонить</span></button>' +
+      '</div></article>';
   };
-  setView('<div id="pendingApplications">' + data.items.map(card).join('') + '</div>' +
-    '<p class="row__sub" id="pendingCount" role="status"></p><button class="btn btn--ghost" id="pendingMore">Показать ещё</button>', gen);
+  setView('<div class="management-application-list" id="pendingApplications">' + data.items.map(card).join('') + '</div>' +
+    '<p class="row__sub" id="pendingCount" role="status"></p><button type="button" class="btn btn--ghost" id="pendingMore">Показать ещё</button>', gen);
   const list = document.getElementById('pendingApplications'), more = document.getElementById('pendingMore');
   let offset = data.items.length, cursor = data.next_after, hasMore = data.has_more ?? offset === 50;
   const current = () => gen === viewGen && list.isConnected && state.tab === 'applications';
   const count = document.getElementById('pendingCount');
   function updateCount() {
     count.textContent = records.size || hasMore ? 'Загружено анкет: ' + records.size : 'Анкет на подтверждении нет';
+    count.classList.toggle('empty', !records.size && !hasMore);
+    count.classList.toggle('sr-only', Boolean(records.size) && !hasMore);
     more.hidden = !hasMore;
   }
   updateCount();

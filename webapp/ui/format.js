@@ -104,6 +104,13 @@ function money(kopecks) {
   return sign + formatted + (cents ? ',' + String(cents).padStart(2, '0') : '') + '\u00a0₽';
 }
 
+function managementMetrics(items) {
+  return '<dl class="card management-metrics">' + items.map(([label, value, tone]) =>
+    '<div class="management-metrics__item"><dt class="stat__label">' + esc(label) +
+    '</dt><dd class="stat__value' + (tone ? ' stat__value--' + esc(tone) : '') + '">' + esc(value) + '</dd></div>'
+  ).join('') + '</dl>';
+}
+
 function parseRubles(value, allowZero) {
   const raw = String(value).trim().replace(/[ \u00a0\u202f]/g, '');
   const match = /^(0|[1-9]\d{0,7})(?:[,.](\d{1,2}))?$/.exec(raw);
@@ -223,6 +230,6 @@ function canManageUniversities() {
 
 export {
   applyDateMask, applyPhoneMask, bindSearchClear, birthDateProblem, canEdit, compactAction, dateNum, dateRu, dateShort, esc,
-  fail, fieldError, isoToRuDate, meHasRole, money, parseRubles, ruDateToIso,
+  fail, fieldError, isoToRuDate, managementMetrics, meHasRole, money, parseRubles, ruDateToIso,
   toast
 };

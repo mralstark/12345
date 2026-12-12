@@ -20,12 +20,16 @@ async function ready(page, selector) {
 }
 
 async function goTo(page, tab, selector) {
-  const button = page.locator(tab === 'profile' ? '#cabinetProfile' : '#tabs [data-tab="' + tab + '"]');
-  if (await button.isVisible()) {
-    await button.click();
+  if (tab === 'profile') {
+    const { openAccountAction } = require('./ui_test_runtime.cjs');
+    await openAccountAction(page, 'profile');
   } else {
-    await page.locator('#tabMore').click();
-    await page.locator('[data-more="' + tab + '"]').click();
+    const button = page.locator('#tabs [data-tab="' + tab + '"]');
+    if (await button.isVisible()) await button.click();
+    else {
+      await page.locator('#tabMore').click();
+      await page.locator('[data-more="' + tab + '"]').click();
+    }
   }
   await ready(page, selector);
 }
@@ -77,6 +81,7 @@ async function geometry(page, scene, modal = false) {
     }
 
     if (document.documentElement.scrollWidth > viewport + 1) problems.push('Экран шире окна');
+    if (document.querySelector('.topbar')) problems.push('Верхняя панель осталась в приложении');
     const actions = ':is(#view, #modalRoot) :is(button.btn, button.chip, a.btn, a.chip, button.management-shortcut, button.duty__act)';
     const sectionActions = '#modalRoot .more-list--sections button.more-list__item';
     for (const button of document.querySelectorAll(actions + ', ' + sectionActions)) {
@@ -147,18 +152,9 @@ async function geometry(page, scene, modal = false) {
     const buttons = [...nav.querySelectorAll('button.tab')].filter(visible);
     if (buttons.length < 3) problems.push('В панели навигации меньше трёх направлений');
     const active = buttons.filter(button => button.getAttribute('aria-current') === 'page');
-    const selectedProfile = document.querySelector('#cabinetProfile[aria-current="page"]:not([hidden])');
-    if (active.length + Number(Boolean(selectedProfile)) !== 1) {
-      problems.push('Должен быть один текущий раздел в панели или шапке');
-    } else if (active.length) {
-      const marker = nav.querySelector('.tabs__marker');
-      const panel = marker?.getBoundingClientRect();
-      const target = active[0].getBoundingClientRect();
-      if (!panel || !visible(marker) || getComputedStyle(marker).opacity !== '1' ||
-          !close(centerX(panel), centerX(target), 2) || !close(centerY(panel), centerY(target), 2)) {
-        problems.push('Линза не центрирована на текущем разделе');
-      }
-    }
+    if (active.length !== 1) problems.push('Должен быть один текущий раздел в навигации');
+    if (!buttons.some(button => button.id === 'tabMore')) problems.push('Меню разделов недоступно');
+    if (nav.querySelector('.tabs__marker')) problems.push('В панели осталась подложка выбранного раздела');
     const navBounds = nav.getBoundingClientRect();
     for (const button of buttons) {
       const name = button.getAttribute('aria-label') || '(без имени)';
@@ -322,9 +318,9 @@ async function checkChat(page, output, width) {
   const ownBubble = 'li.chat-message--own[data-id="' + await message.getAttribute('data-id') + '"] .chat-bubble';
   await field.fill('Черновик для проверки кнопки');
   const result = await themes(page, async () => ({
-    message: await readable(page, ownBubble, ownBubble + ' .chat-body', true),
+    message: await readable(page, ownBubble, ownBubble + ' .chat-body'),
     composer: await readable(page, '.chat-composer textarea'),
-    send: await readable(page, '.chat-composer .chat-send:enabled', undefined, true),
+    send: await readable(page, '.chat-composer .chat-send:enabled'),
   }));
   await field.clear();
   assert.notEqual(result.dark.message.color, result.light.message.color, 'Тема меняет цвет реплики');
@@ -337,20 +333,38 @@ async function checkChat(page, output, width) {
     await page.evaluate(() => { document.documentElement.style.fontSize = '125%'; });
     await afterPaint(page);
   }
-  const limits = await composer.evaluate(composer => {
+  const controlGeometry = () => composer.evaluate(composer => {
     const bounds = composer.getBoundingClientRect();
     const text = composer.querySelector('textarea').getBoundingClientRect();
-    const send = composer.querySelector('.chat-send').getBoundingClientRect();
+    const buttons = Array.from(composer.querySelectorAll('.chat-compose-action button:not([hidden])'));
+    const action = buttons[0].getBoundingClientRect();
+    const attach = composer.querySelector('.chat-attach').getBoundingClientRect();
     return {
       composerFits: bounds.left >= -1 && bounds.right <= document.documentElement.clientWidth + 1 &&
         bounds.bottom <= window.innerHeight + 1,
-      controlsFit: text.left >= bounds.left - 1 && send.right <= bounds.right + 1,
-      verticalOffset: Math.abs((text.top + text.bottom - send.top - send.bottom) / 2),
+      controlsFit: attach.left >= bounds.left - 1 && attach.right <= text.left &&
+        text.right <= action.left && action.right <= bounds.right + 1,
+      verticalOffset: Math.abs((text.top + text.bottom - action.top - action.bottom) / 2),
+      activeActions: buttons.length,
+      action: buttons[0].getAttribute('aria-label'),
+      actionBounds: {x:action.x, y:action.y, width:action.width, height:action.height},
+      attachmentsHitTarget: Math.min(attach.width, attach.height),
     };
   });
+  const microphone = await controlGeometry();
+  await field.fill('Проверка');
+  const sent = await controlGeometry();
+  await field.clear();
   if (width === 320) await page.evaluate(value => { document.documentElement.style.fontSize = value; }, originalFont);
-  assert(limits.composerFits && limits.controlsFit, 'Поле и отправка целиком видны в окне');
-  assert(limits.verticalOffset <= 2, 'Поле и кнопка отправки центрированы по одной оси');
+  for (const state of [microphone, sent]) {
+    assert(state.composerFits && state.controlsFit, 'Поле, вложения и действие целиком видны в окне');
+    assert.equal(state.activeActions, 1);
+    assert(state.verticalOffset <= 2, 'Поле и действие центрированы по одной оси');
+    assert(state.actionBounds.width >= 44 && state.actionBounds.height >= 44 && state.attachmentsHitTarget >= 44);
+  }
+  assert.equal(microphone.action, 'Голосовое сообщение');
+  assert.equal(sent.action, 'Отправить сообщение');
+  assert(Math.abs(microphone.actionBounds.x - sent.actionBounds.x) <= 1, 'Запись и отправка занимают общее место');
   const fallbacks = await opaque(page, ['.chat-composer', '.chat-room-header']);
   await page.screenshot({ path: path.join(output, 'participant-chat-' + width + '.png'), animations: 'disabled' });
   if (narrow) {
@@ -366,7 +380,7 @@ async function checkChat(page, output, width) {
     await ready(page, '#modalRoot #taskDiscuss');
     assert(await page.locator('#tabs').isVisible(), 'Панель возвращается после выхода из переписки');
   }
-  return [modal, { scene: 'participant-chat', viewport: width, themes: result, limits, fallbacks }];
+  return [modal, { scene: 'participant-chat', viewport: width, themes: result, limits: {microphone, send:sent}, fallbacks }];
 }
 
 async function checkBall(page, output, width) {
@@ -392,8 +406,8 @@ async function checkBall(page, output, width) {
 async function participantScreens(page, output, result, ball) {
   const width = page.viewportSize().width;
   await goTo(page, 'home', '#feedSearchToggle');
-  assert.deepEqual(await page.locator('#tabs button:visible').evaluateAll(buttons => buttons.map(button => button.dataset.tab)),
-    ['home', 'messenger', 'tasks', 'myEvents', 'character']);
+  assert.deepEqual(await page.locator('#tabs button:visible').evaluateAll(buttons => buttons.map(button => button.dataset.tab || button.id)),
+    ['home', 'messenger', 'tasks', 'myEvents', 'tabMore']);
   if (width === 320 || width === 390) {
     await page.screenshot({ path: path.join(output, 'participant-news-' + width + '.png'), animations: 'disabled' });
   }
@@ -450,13 +464,20 @@ async function checkMoreSheet(page, output, result) {
 }
 
 async function leaderScreens(page, output, result) {
+  const { openAccountAction } = require('./ui_test_runtime.cjs');
   const width = page.viewportSize().width;
-  const cabinetSwitch = page.locator('#cabinetSwitch');
   const originalFont = await page.evaluate(() => document.documentElement.style.fontSize);
   if (width === 320) await page.evaluate(() => { document.documentElement.style.fontSize = '125%'; });
-  await cabinetSwitch.click();
+  await openAccountAction(page, 'switch');
   await ready(page, '#modal .more-list--cabinets .cabinet-row');
   result.push(await geometry(page, 'leader-cabinet-switch', true));
+  if (width === 320) {
+    await page.keyboard.press('Escape');
+    await page.getByRole('dialog', { name: 'Кабинеты', exact: true }).waitFor({ state: 'hidden' });
+    assert(await page.locator('#tabMore').evaluate(button => document.activeElement === button),
+      'Закрытие вложенного меню возвращает фокус в нижнюю панель');
+    await openAccountAction(page, 'switch');
+  }
   await page.getByRole('dialog').getByRole('button', { name: /^Москва(?:\s|$)/ }).click();
   if (width === 320) await page.evaluate(value => { document.documentElement.style.fontSize = value; }, originalFont);
   await page.getByText('Состав по статусам', { exact: true }).waitFor();

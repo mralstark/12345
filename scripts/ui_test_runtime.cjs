@@ -22,4 +22,10 @@ function findAxe() {
   }
 }
 
-module.exports = { launchBrowser, findAxe };
+async function openAccountAction(page, action, interaction = 'click') {
+  await page.locator('#tabMore')[interaction]();
+  const sections = page.getByRole('dialog', { name: 'Разделы', exact: true });
+  await sections.locator('[data-account-action="' + action + '"]')[interaction]();
+}
+
+module.exports = { launchBrowser, findAxe, openAccountAction };

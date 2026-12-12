@@ -11,7 +11,7 @@ body[data-liquid-glass] .funding-toolbar :is(input, select) {
   color: var(--liquid-glass-ink);
 }
 
-body[data-liquid-glass] :is(.funding-entry, .funding-totals, .funding-pagination, .funding-history article) {
+body[data-liquid-glass] :is(.funding-entry, .funding-pagination, .funding-history article) {
   border-color: var(--liquid-line-soft);
 }
 
@@ -27,6 +27,278 @@ body[data-liquid-glass] :is(.funding-overrun :is(dt, dd), .funding-form-error) {
 body[data-liquid-glass] .management-shortcut {
   background-color: var(--liquid-glass-tint);
   box-shadow: inset 0 0 0 1px var(--liquid-glass-edge);
+}
+
+/* Management screens share the same rhythm for controls, figures and lists. */
+.product-ui[data-liquid-glass]:not([data-cabinet-mode="personal"]) .view > .screen-heading {
+  margin: 0;
+}
+
+.product-ui[data-liquid-glass] .management-guide {
+  gap: 8px;
+  margin: 0;
+}
+
+.product-ui[data-liquid-glass] :is(.management-guide__context, .management-shortcuts, .management-actions) {
+  gap: 8px;
+}
+
+.product-ui[data-liquid-glass] :is(.management-guide__context, .management-shortcuts, .management-actions) > button {
+  min-block-size: 44px;
+  padding: .5rem .75rem;
+  white-space: nowrap;
+}
+
+.product-ui[data-liquid-glass] .management-actions > button:only-child {
+  flex: 0 1 auto;
+}
+
+@media (max-width: 520px) {
+  .product-ui[data-liquid-glass] .management-shortcuts { inline-size: 100%; }
+  .product-ui[data-liquid-glass] .management-shortcuts > button {
+    flex: 1 1 10rem;
+    justify-content: center;
+  }
+}
+
+.product-ui[data-liquid-glass] .management-search {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-inline-size: 0;
+  margin: 0;
+  padding-inline: 14px;
+  background: var(--liquid-pale-face);
+  border: 1px solid var(--liquid-glass-edge);
+  border-radius: 999px;
+  box-shadow: var(--control-bevel);
+}
+
+.product-ui[data-liquid-glass] .management-search > .tab__icon {
+  flex: 0 0 20px;
+  color: var(--hint);
+}
+
+.product-ui[data-liquid-glass] .management-search > input[type="search"] {
+  flex: 1;
+  min-inline-size: 0;
+  margin: 0;
+  padding-inline: 0;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+
+.product-ui[data-liquid-glass] .management-search:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.product-ui[data-liquid-glass] .management-search > input:focus-visible { outline: none; }
+.product-ui[data-liquid-glass] .management-status-filters { margin: 0; }
+
+.product-ui[data-liquid-glass] .period-selector {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  min-inline-size: 0;
+}
+
+.product-ui[data-liquid-glass] .period-selector__kinds {
+  gap: 3px;
+  margin: 0;
+  padding: 3px;
+  border: 1px solid var(--liquid-line-soft);
+  border-radius: 17px;
+  background: var(--liquid-glass-tint);
+}
+
+.product-ui[data-liquid-glass] .period-selector__kinds > .chip {
+  flex: 1 1 auto;
+  min-block-size: 44px;
+  padding: 6px clamp(8px, 2vw, 14px);
+  white-space: nowrap;
+}
+
+.product-ui[data-liquid-glass] .period-selector__kinds > .chip:not(.chip--active) {
+  color: var(--hint);
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.product-ui[data-liquid-glass] .period-selector__stepper {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  align-items: center;
+  gap: 4px;
+  min-inline-size: min(100%, 14rem);
+  padding: 1px;
+  border: 1px solid var(--liquid-line-soft);
+  border-radius: 17px;
+  background: var(--liquid-glass-tint);
+}
+
+.product-ui[data-liquid-glass] .period-selector__arrow {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.product-ui[data-liquid-glass] .period-selector__arrow .tab__icon { inline-size: 18px; block-size: 18px; }
+.product-ui[data-liquid-glass] .period-selector__arrow:first-child .tab__icon { transform: rotate(180deg); }
+
+.product-ui[data-liquid-glass] .period-selector__label {
+  padding-block: 4px;
+  font-size: .875rem;
+  font-weight: 600;
+  line-height: 1.3;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.product-ui[data-liquid-glass] :is(#view,.page-ghost__page) .management-metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background: var(--liquid-line-soft);
+}
+
+.product-ui[data-liquid-glass] .management-metrics__item {
+  display: grid;
+  align-content: center;
+  gap: 3px;
+  min-inline-size: 0;
+  padding: clamp(12px, 3vw, 20px);
+  background: var(--liquid-glass-solid);
+}
+
+.product-ui[data-liquid-glass] .management-metrics__item > .stat__label {
+  color: var(--hint);
+  overflow-wrap: anywhere;
+}
+
+.product-ui[data-liquid-glass] .management-metrics__item > .stat__value {
+  margin: 0;
+  font-size: clamp(1.25rem, 3.2vw, 1.875rem);
+  font-variant-numeric: tabular-nums;
+}
+
+.product-ui[data-liquid-glass] .management-summary-list > .card__title {
+  margin: 0;
+  padding-block: 14px 8px;
+}
+
+.product-ui[data-liquid-glass] :is(.management-member-row, .dashboard-event, .management-event-row) {
+  gap: 12px;
+  min-block-size: 48px;
+}
+
+.product-ui[data-liquid-glass] :is(.management-member-row, .dashboard-event, .management-event-row) > .tab__icon {
+  flex: 0 0 18px;
+  color: var(--hint);
+}
+
+.product-ui[data-liquid-glass] .analytics-comparison > .card__title { margin-block-start: 0; }
+.product-ui[data-liquid-glass] .analytics-comparison .table-scroll { overscroll-behavior-inline: contain; }
+.product-ui[data-liquid-glass] .analytics-comparison .table-scroll:focus-visible { outline-offset: -2px; }
+.product-ui[data-liquid-glass] .analytics-comparison td { font-variant-numeric: tabular-nums; }
+
+.product-ui[data-liquid-glass] .analytics-comparison .analytics-region {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  min-block-size: 44px;
+  padding: 0;
+  text-align: start;
+}
+
+.product-ui[data-liquid-glass] .analytics-comparison .analytics-region > span { min-inline-size: 0; overflow-wrap: anywhere; }
+.product-ui[data-liquid-glass] .analytics-comparison .analytics-region .tab__icon { flex: 0 0 16px; color: var(--hint); }
+
+.product-ui[data-liquid-glass] .report-form__fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: 12px;
+}
+
+.product-ui[data-liquid-glass] .report-form__fields .field { min-inline-size: 0; margin: 0; }
+.product-ui[data-liquid-glass] .report-form__formats { display: grid; gap: 8px; margin: 12px 0 0; }
+
+.product-ui[data-liquid-glass] .document-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  align-items: center;
+  gap: 8px;
+}
+
+.product-ui[data-liquid-glass] .document-row > .row__side { display: flex; gap: 5px; }
+.product-ui[data-liquid-glass] .document-row .row__sub { overflow-wrap: anywhere; }
+
+.product-ui[data-liquid-glass] :is(.management-application-list, .management-cell-list) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+  gap: 12px;
+  min-inline-size: 0;
+}
+
+.product-ui[data-liquid-glass] .management-cell-list .cell { margin: 0; }
+.product-ui[data-liquid-glass] .management-application .management-actions { margin-block-start: 14px; }
+.product-ui[data-liquid-glass] .management-application .row__sub { overflow-wrap: anywhere; }
+.product-ui[data-liquid-glass] #pendingApplications:empty { display: none; }
+.product-ui[data-liquid-glass] .funding-toolbar { margin: 0; }
+.product-ui[data-liquid-glass] .funding-actions { gap: 8px; }
+
+.product-ui[data-liquid-glass]:not([data-cabinet-mode="personal"]) .tasks-toolbar {
+  gap: 8px;
+}
+
+.product-ui[data-liquid-glass]:not([data-cabinet-mode="personal"]) .tasks-toolbar .tasks-create {
+  min-block-size: 44px;
+  padding-inline: .75rem;
+}
+
+.product-ui[data-liquid-glass] .view[data-screen="bureau"] .bureau__acts {
+  flex-flow: row wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+@media (max-width: 679px) {
+  .product-ui[data-liquid-glass] :is(.period-selector__kinds, .period-selector__stepper) { flex: 1 1 100%; }
+  .product-ui[data-liquid-glass] .management-metrics__item:last-child:nth-child(odd) { grid-column: 1 / -1; }
+}
+
+@media (min-width: 680px) {
+  .product-ui[data-liquid-glass] :is(#view,.page-ghost__page) .management-metrics { grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr)); }
+}
+
+@media (max-width: 520px) {
+  .product-ui[data-liquid-glass] .view[data-screen="bureau"] .row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    row-gap: 8px;
+  }
+
+  .product-ui[data-liquid-glass] .view[data-screen="bureau"] .bureau__acts {
+    grid-column: 2;
+    padding: 0;
+    margin-inline-start: var(--space-12);
+  }
+}
+
+@media (forced-colors: active) {
+  .product-ui[data-liquid-glass] .management-search,
+  .product-ui[data-liquid-glass] :is(.period-selector__kinds,.period-selector__stepper) { background: Canvas; border-color: CanvasText; }
+  .product-ui[data-liquid-glass] .period-selector__arrow { color: ButtonText; border-color: ButtonText; }
+  .product-ui[data-liquid-glass] .period-selector__kinds > .chip[aria-pressed="true"] { border-color: Highlight; }
 }
 
 body[data-liquid-glass] .participant-event .row__main { min-inline-size: 0; }

@@ -1,5 +1,5 @@
 import {
-  renderCabinetSwitch, renderTabs,
+  renderTabs,
   state
 } from "../app.js";
 import {
@@ -170,7 +170,7 @@ function wireQuestsCard(data) {
       }
     });
     const freshMe = await api('/me');
-    state.me = freshMe; renderTabs(); renderCabinetSwitch();
+    state.me = freshMe; renderTabs();
   }).catch(() => {});
   on('[data-lobby-branch]', 'click', async (event) => {
     const branchId = event.currentTarget.dataset.lobbyBranch;

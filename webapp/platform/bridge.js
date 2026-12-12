@@ -2,7 +2,7 @@ import {
   tg
 } from "./host.js";
 import {
-  motionPreference
+  getViewportTopInset, motionPreference
 } from "../core/navigation.js";
 
 
@@ -110,10 +110,8 @@ if (tg && tg.initData) {
   // expand() тянется только до высоты контента и на Telegram Desktop почти
   // не помогает — там Mini App может открыться совсем маленьким окном.
   // requestFullscreen() (Bot API 8.0+) разворачивает по-настоящему, и теперь
-  // просим его везде. Раньше на телефоне его избегали: он уходит под
-  // нативную шапку Telegram («Закрыть», часы, стрелка), и та перекрывала
-  // нашу. Теперь шапка отступает на --top-inset (styles.css), где эта панель
-  // как раз и учтена, — перекрывать нечему.
+  // просим его везде. --top-inset учитывает нативную панель Telegram,
+  // чтобы она не перекрывала содержимое Mini App.
   try {
     if (
       typeof tg.requestFullscreen === 'function' &&
@@ -151,17 +149,19 @@ function revealFocusedField(animate = true) {
   const viewport = window.visualViewport;
   if (viewport && Math.abs(viewport.scale - 1) >= .01) return;
   const viewportTop = viewport ? viewport.offsetTop : 0;
-  let top = viewportTop + 12;
+  let top = Math.max(viewportTop, getViewportTopInset()) + 12;
   let bottom = viewportTop + (viewport ? viewport.height : window.innerHeight) - 12;
   const scroller = focusedField.closest('.modal, .article-scroll');
   if (scroller) {
     const bounds = scroller.getBoundingClientRect();
     top = Math.max(top, bounds.top + 12); bottom = Math.min(bottom, bounds.bottom - 12);
   }
-  const header = scroller ? scroller.querySelector('.modal__header') : document.querySelector('.topbar');
+  const header = scroller?.querySelector('.modal__header');
   if (header && ['sticky','fixed'].includes(getComputedStyle(header).position)) top = Math.max(top, header.getBoundingClientRect().bottom + 12);
   const dock = !scroller && document.getElementById('tabs');
   if (dock && dock.getClientRects().length && getComputedStyle(dock).getPropertyValue('--rail').trim() !== '1') bottom = Math.min(bottom, dock.getBoundingClientRect().top - 12);
+  const accountNotice = scroller ? null : document.getElementById('impersonationBanner');
+  if (accountNotice?.getClientRects().length) bottom = Math.min(bottom, accountNotice.getBoundingClientRect().top - 12);
   const fieldBounds = focusedField.getBoundingClientRect();
   if (fieldBounds.top >= top && fieldBounds.bottom <= bottom) return;
   focusedField.scrollIntoView({ block: 'center', behavior: animate !== false && !window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'auto' });

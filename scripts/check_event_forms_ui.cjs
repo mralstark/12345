@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { launchBrowser } = require('./ui_test_runtime.cjs');
+const { launchBrowser, openAccountAction } = require('./ui_test_runtime.cjs');
 
 const output = path.resolve(process.argv[2] || path.join(__dirname, '../test-artifacts/events'));
 const assets = path.resolve(__dirname, '../webapp');
@@ -134,7 +134,7 @@ async function scenario(browser, host, width, loadingCheck = loadingMode) {
   const check = (label, facts) => result.push({host,width,label,...facts});
   const expectText = (selector, value) => page.waitForFunction(([selector,value]) => document.querySelector(selector)?.textContent.includes(value), [selector,value]);
   async function openManagedEvents() {
-    await click('#cabinetSwitch');
+    await openAccountAction(page, 'switch');
     await click('[data-cabinet="region:1"]');
     await page.locator('#view[data-screen="dashboard"]').waitFor();
     const firstRequest = managerEventScopes.length;

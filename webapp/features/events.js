@@ -279,11 +279,12 @@ function dayAgendaModal(iso, dayEvents, options) {
 
 function renderEventRows(items) {
   return items.length ? items.map((event) => {
-    return '<div class="row row--clickable" data-event="' + event.id + '">' +
-      '<div class="row__main"><div class="row__title">' + esc(event.title) +
-      (event.is_recurring ? ' 🔁' : '') + '</div>' +
-      '<div class="row__sub">' + dateRu(event.date) + (event.time ? ', ' + event.time : '') + ' · ' + esc(event.status_label) +
-      '</div></div></div>';
+    const when = dateRu(event.date) + (event.time ? ', ' + event.time : '');
+    const details = [when, event.location, event.status_label].filter(Boolean).join(' · ');
+    return '<button type="button" class="row row--clickable management-event-row" data-event="' + event.id + '">' +
+      '<span class="row__main"><span class="row__title">' + esc(event.title) +
+      (event.is_recurring ? ' <span aria-hidden="true">🔁</span><span class="sr-only"> Повторяющееся мероприятие</span>' : '') + '</span>' +
+      '<span class="row__sub">' + esc(details) + '</span></span>' + tabIcon('chevron') + '</button>';
   }).join('') : '<div class="empty">Мероприятий нет</div>';
 }
 
@@ -303,15 +304,15 @@ async function renderEvents(gen) {
   const calendarItems = calendarData.items.concat(deadlines);
 
   setView(
-    (canEdit() ? '<button class="btn btn--block" id="addEvent" title="Создать мероприятие">' +
-      compactAction('Создать мероприятие', tabIcon('plus')) + '</button>' : '') +
+    (canEdit() ? '<div class="btn-row management-actions"><button type="button" class="btn" id="addEvent" title="Создать мероприятие">' +
+      compactAction('Создать мероприятие', tabIcon('plus'), 'Создать') + '</button></div>' : '') +
     '<div class="card" id="calRoot"></div>' +
-    '<div class="chips" role="group" aria-label="Период мероприятий">' +
+    '<div class="chips management-status-filters" role="group" aria-label="Период мероприятий">' +
     [['upcoming', 'Предстоящие'], ['past', 'Прошедшие'], ['all', 'Все']].map((s2) =>
       '<button class="chip' + (state.eventsScope === s2[0] ? ' chip--active' : '') +
       '" aria-pressed="' + (state.eventsScope === s2[0]) + '" data-scope="' + s2[0] + '">' + s2[1] + '</button>').join('') +
     '</div>' +
-    '<div class="card">' + renderEventRows(listData.items) + '</div>'
+    '<div class="card card--rows">' + renderEventRows(listData.items) + '</div>'
   , gen);
 
   if (canEdit()) document.getElementById('addEvent').onclick = () => eventForm(null).catch(fail);
@@ -328,7 +329,7 @@ async function renderEvents(gen) {
     state.eventsScope = event.currentTarget.dataset.scope;
     startRender(renderEvents);
   });
-  on('[data-event]', 'click', (event) => eventCard(Number(event.currentTarget.dataset.event)).catch(fail));
+  on('[data-event]', 'click', (event) => eventCard(Number(event.currentTarget.dataset.event)).catch(fail), view());
 }
 
 // --- Мероприятия (личный кабинет участника) --------------------------------

@@ -226,7 +226,7 @@ function photoViewer(photos, startIndex, opener = document.activeElement) {
   else {
     root.setAttribute('open', '');
     root.setAttribute('role', 'dialog');
-    for (const node of document.querySelectorAll('.topbar, #view, #tabs, #modalRoot, .article-overlay')) {
+    for (const node of document.querySelectorAll('#impersonationBanner, #view, #tabs, #modalRoot, .article-overlay')) {
       fallbackBackground.push([node,node.inert]);
       node.inert = true;
     }
