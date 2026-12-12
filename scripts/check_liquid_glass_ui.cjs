@@ -41,6 +41,7 @@ async function setTheme(page, theme) {
 }
 
 async function geometry(page, scene, modal = false) {
+  await afterPaint(page);
   const result = await page.evaluate(({ modal }) => {
     const problems = [];
     const viewport = document.documentElement.clientWidth;
@@ -143,6 +144,30 @@ async function geometry(page, scene, modal = false) {
       }
     }
 
+    function checkSelectedMarker(group, button, markerClass, label) {
+      const markers = [...group.children].filter(element => element.classList.contains(markerClass));
+      const [marker] = markers;
+      if (markers.length !== 1 || !visible(marker) || marker.getAttribute('aria-hidden') !== 'true' ||
+          getComputedStyle(marker).pointerEvents !== 'none') {
+        problems.push('Нет единственной декоративной подложки: ' + label);
+        return;
+      }
+      const surface = marker.getBoundingClientRect();
+      const target = button.getBoundingClientRect();
+      if (!close(centerX(surface), centerX(target), 2) || !close(centerY(surface), centerY(target), 2) ||
+          surface.width > target.width + 1 || surface.height > target.height + 1) {
+        problems.push('Подложка смещена от выбранного раздела: ' + label);
+      }
+    }
+
+    const activeRoot = document.getElementById(modal ? 'modalRoot' : 'view');
+    for (const group of activeRoot.querySelectorAll('[data-glass-segments]')) {
+      if (!visible(group) || group.closest('[inert]')) continue;
+      const active = [...group.children].filter(element => element.matches('button[aria-pressed="true"]') && visible(element));
+      if (active.length === 1) checkSelectedMarker(group, active[0], 'segment-selection', group.dataset.glassSegments);
+      else if (active.length > 1) problems.push('В группе выбран более чем один раздел: ' + group.dataset.glassSegments);
+    }
+
     if (modal) {
       if (!dialogActions) problems.push('В открытом диалоге не найдены действия');
       return { viewport, actionCount, dialogActions, iconActions, problems };
@@ -154,7 +179,7 @@ async function geometry(page, scene, modal = false) {
     const active = buttons.filter(button => button.getAttribute('aria-current') === 'page');
     if (active.length !== 1) problems.push('Должен быть один текущий раздел в навигации');
     if (!buttons.some(button => button.id === 'tabMore')) problems.push('Меню разделов недоступно');
-    if (nav.querySelector('.tabs__marker')) problems.push('В панели осталась подложка выбранного раздела');
+    if (active.length === 1) checkSelectedMarker(nav, active[0], 'tabs__marker', 'Нижняя навигация');
     const navBounds = nav.getBoundingClientRect();
     for (const button of buttons) {
       const name = button.getAttribute('aria-label') || '(без имени)';

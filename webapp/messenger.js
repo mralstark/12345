@@ -235,6 +235,8 @@
     const filter = input('search', 'Найти чат');
     filter.setAttribute('aria-label', 'Фильтр по названию чата');
     const group = el('div', 'chat-switch');
+    group.dataset.glassSegments = 'chat-list';
+    group.setAttribute('role', 'group');
     group.setAttribute('aria-label', 'Список разговоров');
     const currentBtn = button('Входящие', () => chooseArchive(false)),
       archivedBtn = button('Архив', () => chooseArchive(true));

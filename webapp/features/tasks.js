@@ -119,13 +119,13 @@ async function renderTasks(gen) {
     (queue ? '<div class="tasks-toolbar"><h2>' + (box === 'inbox' ? 'Новые задачи' : 'Новые сдачи на проверку') +
       '</h2><button class="btn btn--ghost" id="taskExitQueue" type="button">Ко всем задачам</button></div>' :
     '<div class="tasks-toolbar">' +
-    (data.can_assign && data.has_inbox ? '<div class="chips tasks-boxes" aria-label="Ящик задач">' +
+    (data.can_assign && data.has_inbox ? '<div class="chips tasks-boxes" data-glass-segments="task-box" role="group" aria-label="Ящик задач">' +
       '<button class="chip' + (box === 'inbox' ? ' chip--active' : '') + '" data-box="inbox" aria-pressed="' + (box === 'inbox') + '">Мне</button>' +
       '<button class="chip' + (box === 'outbox' ? ' chip--active' : '') + '" data-box="outbox" aria-pressed="' + (box === 'outbox') + '">Я поручил</button></div>' :
       (!personal && box === 'outbox' ? '<span class="tasks-context">Поручения</span>' : '')) +
     (data.can_assign ? '<button type="button" class="btn tasks-create" id="addTask" aria-label="Поставить задачу">' + tabIcon('plus') + '<span>Создать</span></button>' : '') + '</div>') +
     '<div class="field tasks-search">' + tabIcon('search') + '<label class="sr-only" for="taskSearch">Поиск задач</label><input id="taskSearch" type="search" maxlength="128" placeholder="Поиск задач" value="' + esc(preferences.query) + '" autocomplete="off"></div>' +
-    (queue ? '' : '<div class="chips tasks-filters" aria-label="Статус задач"><button class="chip' + (preferences.status === 'active' ? ' chip--active' : '') + '" data-task-filter="active" aria-pressed="' + (preferences.status === 'active') + '">Активные <span class="tasks-segment-count">' + activeCount + '</span></button>' +
+    (queue ? '' : '<div class="chips tasks-filters" data-glass-segments="task-status" role="group" aria-label="Статус задач"><button class="chip' + (preferences.status === 'active' ? ' chip--active' : '') + '" data-task-filter="active" aria-pressed="' + (preferences.status === 'active') + '">Активные <span class="tasks-segment-count">' + activeCount + '</span></button>' +
     '<button class="chip' + (preferences.status === 'all' ? ' chip--active' : '') + '" data-task-filter="all" aria-pressed="' + (preferences.status === 'all') + '">Все <span class="tasks-segment-count">' + data.items.length + '</span></button></div>') +
     '<p class="task-search-feedback sr-only" id="taskSearchFeedback" role="status"></p>' +
     '<div class="card card--rows task-list" id="taskList" aria-label="Список задач"></div>' +

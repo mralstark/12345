@@ -105,7 +105,7 @@ async function renderAcademy(gen) {
   const sections = [['library','Библиотека','book'],['vocabulary','Словарь','documents']];
   if (me.ball && me.ball.invited) sections.push(['ball','Подготовка к балу','myEvents']);
   setView('<div class="academy-layout">' +
-    '<div class="chips academy-sections" aria-label="Разделы Академии">' +
+    '<div class="chips academy-sections" data-glass-segments="academy" role="group" aria-label="Разделы Академии">' +
     sections.map(sectionButton).join('') + '</div>' +
     (state.cabinetMode !== 'personal' && me.ball && me.ball.can_manage
       ? '<div class="academy-ball-manage"><button class="btn btn--small btn--ghost" data-section-go="ballManage">' + tabIcon('people') + '<span>Участники бала</span></button></div>' : '') +

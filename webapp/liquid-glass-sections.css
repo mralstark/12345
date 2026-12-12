@@ -97,6 +97,51 @@ body[data-liquid-glass] .management-shortcut {
 .product-ui[data-liquid-glass] .management-search > input:focus-visible { outline: none; }
 .product-ui[data-liquid-glass] .management-status-filters { margin: 0; }
 
+.product-ui[data-liquid-glass] .glass-segments {
+  position: relative;
+  isolation: isolate;
+}
+
+.product-ui[data-liquid-glass] .glass-segments--ready {
+  inline-size: fit-content;
+  max-inline-size: 100%;
+  border-radius: 17px;
+  background: var(--liquid-glass-tint);
+  box-shadow: inset 0 0 0 1px var(--liquid-line-soft);
+}
+
+.product-ui[data-liquid-glass] .glass-segments--ready > button[aria-pressed] {
+  position: relative;
+  z-index: 1;
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.product-ui[data-liquid-glass] .glass-segments--ready > button[aria-pressed="true"] {
+  color: var(--liquid-lens-ink);
+}
+
+@media (hover: hover) {
+  .product-ui[data-liquid-glass] .glass-segments--ready > button[aria-pressed="false"]:hover {
+    background: color-mix(in srgb, currentColor 11%, transparent);
+  }
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .product-ui[data-liquid-glass] .glass-segments--ready > button[aria-pressed="true"] { color: var(--primary-ink); }
+}
+
+.product-ui[data-liquid-glass]:where(.lightweight-glass *, [data-glass-opaque="true"])
+  .glass-segments--ready > button[aria-pressed="true"] { color: var(--primary-ink); }
+
+@media (forced-colors: active) {
+  .product-ui[data-liquid-glass] .glass-segments--ready { outline: 1px solid CanvasText; }
+  .product-ui[data-liquid-glass] .glass-segments--ready > button[aria-pressed="true"] { color: Highlight; }
+}
+
 .product-ui[data-liquid-glass] .period-selector {
   display: flex;
   flex-wrap: wrap;
@@ -114,6 +159,8 @@ body[data-liquid-glass] .management-shortcut {
   border-radius: 17px;
   background: var(--liquid-glass-tint);
 }
+
+.product-ui[data-liquid-glass] .period-selector__kinds.glass-segments--ready { box-shadow: none; }
 
 .product-ui[data-liquid-glass] .period-selector__kinds > .chip {
   flex: 1 1 auto;

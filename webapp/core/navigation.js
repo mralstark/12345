@@ -20,6 +20,7 @@ import {
 import {
   taskForm
 } from "../features/tasks.js";
+import "../ui/glass-segments.js";
 
 
 // --- Номер рендера экрана -------------------------------------------------
@@ -53,6 +54,7 @@ const MOTION = Object.freeze({
   easing: motionStyles.getPropertyValue('--system-ease').trim() || 'ease-out',
   section: motionDuration('section'),
   page: motionDuration('page'),
+  lens: motionDuration('lens'),
   sheet: motionDuration('sheet'),
   dimmer: motionDuration('fade'),
   settle: motionDuration('reveal'),

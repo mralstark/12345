@@ -47,7 +47,7 @@ function periodControls(period, prefix, label = '') {
   const all = period.kind === 'all';
   const caption = '<span class="' + (all ? 'sr-only' : 'period-selector__label') + '" id="' + labelId + '" role="status">' +
     esc(label || (all ? 'Всё время' : 'Загрузка периода…')) + '</span>';
-  return '<div class="period-selector"><div class="chips period-selector__kinds" role="group" aria-label="Период">' +
+  return '<div class="period-selector"><div class="chips period-selector__kinds" data-glass-segments="' + prefix + '-period" role="group" aria-label="Период">' +
     kinds.map(([kind, title]) => '<button type="button" class="chip' + (period.kind === kind ? ' chip--active' : '') +
       '" data-' + prefix + '-kind="' + kind + '" aria-pressed="' + (period.kind === kind) +
       '" aria-describedby="' + labelId + '">' + title + '</button>').join('') +

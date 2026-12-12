@@ -14,6 +14,7 @@ import {
   canEdit, compactAction, esc, fail, meHasRole,
   toast
 } from "./ui/format.js";
+import { moveGlassSlider } from "./ui/glass-slider.js";
 import {
   cabinetSections, displayedScreenKey, finishPageTransition,
   loadScreenModule, motionPreference, on, pageTransition, pendingSectionAction, rememberSectionAction,
@@ -304,6 +305,11 @@ function navigationCapacity() {
 }
 
 const dock = document.getElementById('tabs');
+const dockMarker = document.createElement('span');
+dockMarker.className = 'tabs__marker';
+dockMarker.setAttribute('aria-hidden', 'true');
+dock.appendChild(dockMarker);
+
 function syncDockLayout() {
   const capacity = navigationCapacity();
   document.documentElement.classList.toggle('large-navigation', capacity === 3);
@@ -312,6 +318,8 @@ function syncDockLayout() {
     return;
   }
   document.documentElement.style.setProperty('--dock-height', dock.getBoundingClientRect().height + 'px');
+  const active = dock.querySelector('.tab--active');
+  moveGlassSlider(dockMarker, active, active?.dataset.tab || active?.id, active?.querySelector('.tab__icon'));
 }
 
 if (window.ResizeObserver) new ResizeObserver(syncDockLayout).observe(dock, {box:'border-box'});

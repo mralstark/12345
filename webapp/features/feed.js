@@ -154,7 +154,7 @@ async function renderFeed(gen) {
 
   setView(
     (personal ? '' : workQueueHtml()) + (data.items.length ? '<div class="feed-toolbar">' +
-    ('<div class="chips feed-filters" aria-label="Вид публикаций"><button class="chip" data-feed-filter="all">Все</button><button class="chip" data-feed-filter="articles">Статьи</button></div>') +
+    ('<div class="chips feed-filters" data-glass-segments="feed-kind" role="group" aria-label="Вид публикаций"><button class="chip" data-feed-filter="all">Все</button><button class="chip" data-feed-filter="articles">Статьи</button></div>') +
     '<div class="feed-toolbar__actions">' +
     (data.items.length ? '<button type="button" class="btn-icon" id="feedSearchToggle" aria-label="Поиск по ленте" title="Поиск по ленте" aria-controls="feedSearchBox">' + tabIcon('search') + '</button>' : '') +
     createPost + '</div></div>' : '') +

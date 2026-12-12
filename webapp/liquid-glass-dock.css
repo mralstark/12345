@@ -1,4 +1,4 @@
-/* Shared dock surface. Individual destinations use unfilled line icons. */
+/* One glass surface carries the dock. Its moving lens identifies the active destination. */
 body[data-liquid-glass] {
   --glass-edge-left: max(12px, env(safe-area-inset-left, 0px), var(--tg-safe-area-inset-left, 0px));
   --glass-edge-right: max(12px, env(safe-area-inset-right, 0px), var(--tg-safe-area-inset-right, 0px));
@@ -43,9 +43,36 @@ body[data-liquid-glass] #tabs .tab {
 }
 
 body[data-liquid-glass] #tabs .tab__icon { width: 23px; height: 23px; }
-body[data-liquid-glass] #tabs .tab[aria-current="page"] > .tab__icon { stroke-width: 2; }
-body[data-liquid-glass] #tabs .tab:active { transform: none; }
-body[data-liquid-glass] #tabs .tab:active > .tab__icon { opacity: .7; }
+body[data-liquid-glass] #tabs .tab--active { color: var(--liquid-lens-ink); }
+
+body[data-liquid-glass] #tabs .tabs__marker,
+body[data-liquid-glass] .segment-selection {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 0;
+  pointer-events: none;
+  border: 0;
+  border-radius: 22px;
+  background-color: var(--liquid-lens-face);
+  background-image: radial-gradient(ellipse at 42% 0%, var(--liquid-lens-glint) 0%, transparent 62%);
+  box-shadow: inset 0 0 0 1px var(--liquid-lens-rim), 0 3px 12px rgb(23 14 10 / 25%);
+}
+
+body[data-liquid-glass] #tabs .tabs__marker::before,
+body[data-liquid-glass] .segment-selection::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: radial-gradient(ellipse at 35% 0%, var(--liquid-lens-glint), transparent 58%);
+  box-shadow: inset 0 0 0 1px var(--liquid-lens-rim), inset 0 0 6px var(--liquid-lens-rim);
+  opacity: 0;
+  transition: opacity var(--motion-control) var(--system-ease);
+}
+
+body[data-liquid-glass] #tabs .tabs__marker[data-traveling]::before,
+body[data-liquid-glass] .segment-selection[data-traveling]::before { opacity: 1; }
 
 .section-account {
   margin-block: 0 14px;
@@ -92,6 +119,17 @@ body[data-liquid-glass] #tabs .tab__dot {
 body[data-liquid-glass] #tabs .tab:focus-visible {
   outline: 2px solid var(--liquid-glass-focus, var(--accent));
   outline-offset: -2px;
+}
+
+@media (hover: hover) {
+  body[data-liquid-glass] #tabs .tab:hover {
+    background-color: color-mix(in srgb, currentColor 11%, transparent);
+  }
+}
+
+body[data-liquid-glass] #tabs .tab:active {
+  background-color: color-mix(in srgb, currentColor 18%, transparent);
+  transform: none;
 }
 
 body[data-liquid-glass] .more-list--sections .more-list__item:not([hidden]) {
@@ -146,6 +184,9 @@ body[data-liquid-glass] .more-list--cabinets .cabinet-row__check { inline-size: 
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
+  body[data-liquid-glass] #tabs .tabs__marker,
+  body[data-liquid-glass] .segment-selection { background: var(--liquid-lens-solid); }
+  body[data-liquid-glass] #tabs .tab--active { color: var(--primary-ink); }
 }
 
 .lightweight-glass body[data-liquid-glass] #tabs.bottom-nav,
@@ -154,6 +195,28 @@ body[data-liquid-glass][data-glass-opaque="true"] #tabs.bottom-nav {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
+
+body[data-liquid-glass]:where(.lightweight-glass *, [data-glass-opaque="true"]) #tabs .tabs__marker,
+body[data-liquid-glass]:where(.lightweight-glass *, [data-glass-opaque="true"]) .segment-selection {
+  background: var(--liquid-lens-solid);
+}
+body[data-liquid-glass]:where(.lightweight-glass *, [data-glass-opaque="true"]) #tabs .tab--active { color: var(--primary-ink); }
+
+@media (prefers-reduced-motion: reduce), (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  body[data-liquid-glass] #tabs .tabs__marker[data-traveling],
+  body[data-liquid-glass] .segment-selection[data-traveling] { opacity: 1 !important; }
+  body[data-liquid-glass] #tabs .tabs__marker::before,
+  body[data-liquid-glass] .segment-selection::before { display: none; }
+}
+
+:is(.lightweight-glass body[data-liquid-glass], body[data-liquid-glass][data-glass-opaque="true"])
+  #tabs .tabs__marker[data-traveling],
+:is(.lightweight-glass body[data-liquid-glass], body[data-liquid-glass][data-glass-opaque="true"])
+  .segment-selection[data-traveling] { opacity: 1 !important; }
+:is(.lightweight-glass body[data-liquid-glass], body[data-liquid-glass][data-glass-opaque="true"])
+  #tabs .tabs__marker::before,
+:is(.lightweight-glass body[data-liquid-glass], body[data-liquid-glass][data-glass-opaque="true"])
+  .segment-selection::before { display: none; }
 
 @media (forced-colors: active) {
   body[data-liquid-glass] #tabs.bottom-nav {
@@ -165,6 +228,9 @@ body[data-liquid-glass][data-glass-opaque="true"] #tabs.bottom-nav {
   }
   body[data-liquid-glass] #tabs .tab,
   body[data-liquid-glass] #tabs .tab__badge { color: ButtonText; }
+  body[data-liquid-glass] #tabs .tabs__marker,
+  body[data-liquid-glass] .segment-selection { background: Canvas; border: 1px solid Highlight; box-shadow: none; }
+  body[data-liquid-glass] #tabs .tab--active { color: Highlight; }
   body[data-liquid-glass] #tabs .tab:focus-visible { outline-color: Highlight; }
   body[data-liquid-glass] #tabs .tab__dot { background: Highlight; }
 }

@@ -16,6 +16,7 @@ body.product-ui[data-liquid-glass] {
   --liquid-line-soft: rgb(255 210 181 / 15%);
   --liquid-lens-glint: rgb(255 199 134 / 78%);
   --liquid-lens-face: rgb(231 96 24 / 42%);
+  --liquid-lens-solid: #6f361c;
   --liquid-lens-ink: #fff0d9;
   --liquid-lens-rim: rgb(255 172 101 / 56%);
   --liquid-danger: #ffb9b0;
@@ -70,6 +71,7 @@ body.product-ui[data-liquid-glass] {
   --liquid-line-soft: rgb(132 71 38 / 19%);
   --liquid-lens-glint: rgb(255 248 228 / 88%);
   --liquid-lens-face: rgb(213 102 39 / 28%);
+  --liquid-lens-solid: #8a421e;
   --liquid-lens-ink: #421d0c;
   --liquid-lens-rim: rgb(157 76 27 / 42%);
   --liquid-danger: #8e2d24;

@@ -307,7 +307,7 @@ async function renderEvents(gen) {
     (canEdit() ? '<div class="btn-row management-actions"><button type="button" class="btn" id="addEvent" title="Создать мероприятие">' +
       compactAction('Создать мероприятие', tabIcon('plus'), 'Создать') + '</button></div>' : '') +
     '<div class="card" id="calRoot"></div>' +
-    '<div class="chips management-status-filters" role="group" aria-label="Период мероприятий">' +
+    '<div class="chips management-status-filters" data-glass-segments="event-period" role="group" aria-label="Период мероприятий">' +
     [['upcoming', 'Предстоящие'], ['past', 'Прошедшие'], ['all', 'Все']].map((s2) =>
       '<button class="chip' + (state.eventsScope === s2[0] ? ' chip--active' : '') +
       '" aria-pressed="' + (state.eventsScope === s2[0]) + '" data-scope="' + s2[0] + '">' + s2[1] + '</button>').join('') +
@@ -425,7 +425,7 @@ async function renderParticipantEvents(gen) {
   const visibleCount = () => limits[state.myEventsScope] ?? PARTICIPANT_EVENT_FIRST_PAGE;
 
   setView(
-    '<div class="chips" role="group" aria-label="Период мероприятий">' +
+    '<div class="chips" data-glass-segments="event-period" role="group" aria-label="Период мероприятий">' +
     [['upcoming', 'Предстоящие'], ['past', 'Прошедшие'], ['all', 'Все']].map((v) =>
       '<button class="chip' + (state.myEventsScope === v[0] ? ' chip--active' : '') +
       '" aria-pressed="' + (state.myEventsScope === v[0]) + '" data-my-scope="' + v[0] + '">' + v[1] + '</button>').join('') +

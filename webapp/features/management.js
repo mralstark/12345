@@ -175,7 +175,7 @@ async function renderMembers(gen) {
     ? [previousSearch.selectionStart, previousSearch.selectionEnd, previousSearch.selectionDirection] : null;
   clearTimeout(state.membersSearchTimer);
 
-  const chips = '<div class="chips management-status-filters" role="group" aria-label="Статус участника">' +
+  const chips = '<div class="chips management-status-filters" data-glass-segments="member-status" role="group" aria-label="Статус участника">' +
     '<button class="chip' + (filter.status === '' ? ' chip--active' : '') + '" aria-pressed="' + !filter.status + '" data-status="">Все · ' + data.total + '</button>' +
     data.counts.map((row) =>
       '<button class="chip' + (filter.status === row.status ? ' chip--active' : '') +

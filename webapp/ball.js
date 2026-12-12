@@ -81,7 +81,7 @@
         '<form class="ball-filters" id="ballSearchForm">' + regionFilter + '<div class="field"><label for="ballSearch">Поиск по имени</label>' +
         '<div class="ball-search-row"><input id="ballSearch" type="search" maxlength="128" value="' + esc(filters.query) +
         '" placeholder="Имя или фамилия" autocomplete="off"><button class="btn btn--ghost" type="submit">Найти</button></div></div></form>' +
-        '<div class="chips ball-filters__tabs"><button class="chip' + (filters.status === 'invited' ? ' chip--active' : '') + '" data-ball-filter="invited" aria-pressed="' + (filters.status === 'invited') + '">Приглашённые (' + data.counts.invited + ')</button>' +
+        '<div class="chips ball-filters__tabs" data-glass-segments="ball-roster" role="group" aria-label="Участники бала"><button class="chip' + (filters.status === 'invited' ? ' chip--active' : '') + '" data-ball-filter="invited" aria-pressed="' + (filters.status === 'invited') + '">Приглашённые (' + data.counts.invited + ')</button>' +
         '<button class="chip' + (filters.status === 'available' ? ' chip--active' : '') + '" data-ball-filter="available" aria-pressed="' + (filters.status === 'available') + '">Пригласить (' + data.counts.available + ')</button></div>' +
         '<section class="card ball-roster" aria-label="Список участников">' + (rows || empty) + '</section>' +
         '<div class="btn-row">' + (filters.offset ? '<button class="btn btn--ghost" id="ballPrev">Назад</button>' : '') +
