@@ -48,15 +48,17 @@ async function loadScreenModule(load) {
 
 const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)');
 const opaquePagePreference = window.matchMedia('(prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active)');
+const motionStyles = getComputedStyle(document.documentElement);
+const motionDuration = (name) => Number.parseFloat(motionStyles.getPropertyValue('--motion-' + name)) || 0;
 const MOTION = Object.freeze({
-  easing: 'cubic-bezier(.24,.64,.31,1)',
-  section: 360,
-  page: 560,
-  lens: 620,
-  sheet: 560,
-  dimmer: 350,
-  settle: 430,
-  dismiss: 320,
+  easing: motionStyles.getPropertyValue('--system-ease').trim() || 'ease-out',
+  section: motionDuration('section'),
+  page: motionDuration('page'),
+  lens: motionDuration('lens'),
+  sheet: motionDuration('sheet'),
+  dimmer: motionDuration('fade'),
+  settle: motionDuration('reveal'),
+  dismiss: motionDuration('dismiss'),
 });
 const elementMotions = new WeakMap();
 const liveMotions = new Set();

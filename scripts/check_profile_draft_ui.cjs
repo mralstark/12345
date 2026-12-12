@@ -53,7 +53,7 @@ async function check(browser, host) {
   page.setDefaultTimeout(5000);
   page.on('pageerror', e => errors.push(e.message));
   const edit = page.locator('#pEdit'), faculty = page.locator('#pFaculty'), save = page.locator('#pSave');
-  const go = tab => page.locator('#tabs [data-tab="'+tab+'"]').click();
+  const go = tab => page.locator(tab === 'profile' ? '#cabinetProfile' : '#tabs [data-tab="'+tab+'"]').click();
   const shot = name => page.screenshot({path:path.join(output,host+'-'+name+'.png')});
   async function tap(control) {
     // Scroll as a touch user does before tapping, clear of the fixed bottom navigation.
@@ -125,7 +125,7 @@ async function check(browser, host) {
     await faculty.fill('Мой вариант');
     const peer = await context.newPage();
     await peer.goto(origin);
-    await peer.locator('#tabs [data-tab="profile"]').click();
+    await peer.locator('#cabinetProfile').click();
     const peerEdit = peer.locator('#pEdit');
     await peerEdit.click();
     await peer.locator('#pFaculty').fill('Из второй вкладки');

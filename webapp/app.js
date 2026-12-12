@@ -135,13 +135,12 @@ function tabsConfig() {
 
 function availableCabinetSections() {
   if (state.cabinetMode === 'personal') {
-    // Five daily destinations stay visible for every personal account.
-    // Shopping and account settings are secondary actions in the profile.
+    // The profile has a permanent place in the header.
     return [
       { id: 'home', label: 'Новости', badge: (state.me.counters || {}).news },
       { id: 'tasks', label: 'Задачи', badge: (state.me && state.me.counters || {}).new_tasks },
-      { id: 'character', label: 'Академия' },
       { id: 'myEvents', label: 'События', badge: (state.me.counters || {}).personal_events },
+      { id: 'character', label: 'Академия' },
       { id: 'profile', label: 'Профиль' },
     ];
   }
@@ -280,7 +279,7 @@ const TAB_ICONS = {
   applications: 'inbox',
   bureau: 'star',
   news: 'news',
-  character: 'academy',
+  character: 'book',
   academyManage: 'shield',
   shop: 'bag',
   profile: 'person',
@@ -447,7 +446,7 @@ function updateDockButton(button, next) {
 
 function renderTabs() {
   syncMessengerIdentity();
-  const items = tabsConfig();
+  const items = tabsConfig().filter(({id}) => id !== 'profile');
   // В личном кабинете лента новостей — не отдельный пункт панели, а экран,
   // куда уходят с «Главной». Подсвечиваем её, чтобы панель не выглядела
   // так, будто человек нигде.
@@ -456,6 +455,10 @@ function renderTabs() {
   if (state.tab === 'shop' && state.cabinetMode === 'personal') activeId = 'profile';
   // Страница человека — не вкладка: подсвечиваем ту, с которой на неё ушли.
   if (state.tab === 'person') activeId = state.personBackTab || 'home';
+  const profile = document.getElementById('cabinetProfile');
+  if (!profile.hidden && activeId === 'profile') profile.setAttribute('aria-current', 'page');
+  else profile.removeAttribute('aria-current');
+  document.getElementById('browserLogout').hidden = !usesBrowserSession() || (!profile.hidden && state.tab !== 'profile');
   // Панель всегда из пяти кнопок: не помещается — последняя становится «Ещё».
   const capacity = navigationCapacity();
   const visible = items.length > capacity ? items.slice(0, capacity - 1) : items;
@@ -692,6 +695,13 @@ function cabinetIcon(kind) {
     (paths[kind] || paths.region) + '"></path></svg>';
 }
 
+function usesBrowserSession() { return !vkMini && !tg?.initData; }
+
+async function logoutBrowser() {
+  try { await api('/auth/browser/logout', {method:'POST'}); rememberProfileDraft(null); location.reload(); }
+  catch (error) { fail(error); }
+}
+
 function renderCabinetSwitch() {
   const button = document.getElementById('cabinetSwitch');
   const items = cabinetItems();
@@ -700,8 +710,14 @@ function renderCabinetSwitch() {
   const context = document.getElementById('cabinetContext');
   context.hidden = !button.hidden || state.cabinetMode === 'personal';
   context.textContent = context.hidden ? '' : current.label;
+  const profile = document.getElementById('cabinetProfile');
+  profile.hidden = state.cabinetMode !== 'personal' || !state.me.has_personal_cabinet;
+  profile.firstElementChild.textContent = profile.hidden ? '' : (state.me.full_name || '').trim().charAt(0).toUpperCase() || '?';
+  profile.onclick = () => goSection('profile', true);
+  const logout = document.getElementById('browserLogout');
+  logout.onclick = logoutBrowser;
   const row = button.closest('.topbar__row');
-  row.hidden = button.hidden && context.hidden && !document.getElementById('browserLogout');
+  row.hidden = button.hidden && context.hidden && profile.hidden && !usesBrowserSession();
   row.closest('.topbar').classList.toggle('topbar--empty', row.hidden && !state.me.impersonated_by);
   if (button.hidden) return;
   // На кнопке — то, что ждёт в ДРУГИХ кабинетах: про текущий человек и так
@@ -1311,16 +1327,6 @@ async function boot() {
   } catch (_) {}
   document.querySelector('.topbar').hidden = false;
   document.getElementById('tabs').hidden = false;
-  if (!vkMini && (!tg || !tg.initData) && !document.getElementById('browserLogout')) {
-    const button = document.createElement('button');
-    button.id = 'browserLogout'; button.className = 'btn btn--small btn--ghost';
-    button.textContent = 'Выйти';
-    button.onclick = async () => {
-      try { await api('/auth/browser/logout', { method: 'POST' }); rememberProfileDraft(null); location.reload(); }
-      catch (error) { fail(error); }
-    };
-    document.querySelector('.topbar__actions').appendChild(button);
-  }
   const requestedArticle = Number(params.get('article'));
   const requestedPost = Number(params.get('post'));
   const taskReference = params.get('task') || '';

@@ -20,7 +20,7 @@ async function ready(page, selector) {
 }
 
 async function goTo(page, tab, selector) {
-  const button = page.locator('#tabs [data-tab="' + tab + '"]');
+  const button = page.locator(tab === 'profile' ? '#cabinetProfile' : '#tabs [data-tab="' + tab + '"]');
   if (await button.isVisible()) {
     await button.click();
   } else {
@@ -147,9 +147,10 @@ async function geometry(page, scene, modal = false) {
     const buttons = [...nav.querySelectorAll('button.tab')].filter(visible);
     if (buttons.length < 3) problems.push('В панели навигации меньше трёх направлений');
     const active = buttons.filter(button => button.getAttribute('aria-current') === 'page');
-    if (active.length !== 1) {
-      problems.push('В панели должен быть один текущий раздел');
-    } else {
+    const selectedProfile = document.querySelector('#cabinetProfile[aria-current="page"]:not([hidden])');
+    if (active.length + Number(Boolean(selectedProfile)) !== 1) {
+      problems.push('Должен быть один текущий раздел в панели или шапке');
+    } else if (active.length) {
       const marker = nav.querySelector('.tabs__marker');
       const panel = marker?.getBoundingClientRect();
       const target = active[0].getBoundingClientRect();
@@ -329,6 +330,8 @@ async function checkChat(page, output, width) {
   assert.notEqual(result.dark.message.color, result.light.message.color, 'Тема меняет цвет реплики');
   assert.notEqual(result.dark.composer.background, result.light.composer.background, 'Тема меняет фон поля');
   const composer = page.locator('.chat-composer');
+  const narrow = width < 850;
+  assert.equal(await page.locator('#tabs').isVisible(), !narrow, 'В узком окне открытый чат занимает рабочую область');
   const originalFont = await page.evaluate(() => document.documentElement.style.fontSize);
   if (width === 320) {
     await page.evaluate(() => { document.documentElement.style.fontSize = '125%'; });
@@ -350,6 +353,19 @@ async function checkChat(page, output, width) {
   assert(limits.verticalOffset <= 2, 'Поле и кнопка отправки центрированы по одной оси');
   const fallbacks = await opaque(page, ['.chat-composer', '.chat-room-header']);
   await page.screenshot({ path: path.join(output, 'participant-chat-' + width + '.png'), animations: 'disabled' });
+  if (narrow) {
+    const viewport = page.viewportSize();
+    try {
+      await page.setViewportSize({width, height:420});
+      await field.focus();
+      await afterPaint(page);
+      const bounds = await composer.boundingBox();
+      assert(bounds.y + bounds.height <= 421, 'Поле остаётся видимым при снижении высоты окна');
+    } finally { await page.setViewportSize(viewport); }
+    await page.getByRole('button', {name:'Назад к задаче', exact:true}).click();
+    await ready(page, '#modalRoot #taskDiscuss');
+    assert(await page.locator('#tabs').isVisible(), 'Панель возвращается после выхода из переписки');
+  }
   return [modal, { scene: 'participant-chat', viewport: width, themes: result, limits, fallbacks }];
 }
 
@@ -376,6 +392,8 @@ async function checkBall(page, output, width) {
 async function participantScreens(page, output, result, ball) {
   const width = page.viewportSize().width;
   await goTo(page, 'home', '#feedSearchToggle');
+  assert.deepEqual(await page.locator('#tabs button:visible').evaluateAll(buttons => buttons.map(button => button.dataset.tab)),
+    ['home', 'messenger', 'tasks', 'myEvents', 'character']);
   if (width === 320 || width === 390) {
     await page.screenshot({ path: path.join(output, 'participant-news-' + width + '.png'), animations: 'disabled' });
   }

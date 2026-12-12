@@ -347,7 +347,7 @@ body::before {
 .topbar__actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; flex: 0 1 auto; min-width: 0; }
 .topbar__actions:empty { display: none; }
 .topbar__actions .cabinet { max-width: 100%; }
-#browserLogout { min-height: 36px; min-width: 48px; flex-shrink: 0; padding: 6px 12px; background: transparent; font-size: 0.75rem; white-space: nowrap; }
+#browserLogout { min-height: 44px; min-width: 48px; flex-shrink: 0; padding: 6px 12px; background: transparent; font-size: 0.75rem; white-space: nowrap; }
 
 .card__title,
 .modal__title {
@@ -1300,11 +1300,13 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
   border-radius: 14px;
   font-size: 0.8125rem;
   z-index: 100;
+  pointer-events: none;
   border: 1px solid var(--rule-strong);
   max-width: calc(100% - 32px);
   width: max-content;
   line-height: 1.4;
 }
+.has-modal .toast[data-messenger-private-toast] { z-index: 11; }
 
 .checklist { max-height: 45vh; overflow-y: auto; }
 .checklist label {

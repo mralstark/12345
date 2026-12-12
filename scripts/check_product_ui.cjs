@@ -1079,6 +1079,7 @@ async function scenario(browser, role, membership, width, variant = 'content', o
   }
 
   async function goTab(tab) {
+    if (tab === 'profile') return page.locator('#cabinetProfile').click();
     const direct = page.locator('#tabs [data-tab="' + tab + '"]');
     if (await direct.count()) return direct.click();
     await page.locator('#tabMore').click();
@@ -1114,10 +1115,9 @@ async function scenario(browser, role, membership, width, variant = 'content', o
     await page.locator(empty ? '.feed-empty' : '#feedRecent').waitFor();
     await page.waitForFunction(() => !document.getElementById('intro') || document.getElementById('intro').classList.contains('intro--hidden'));
     assert.equal(await page.locator('#view [data-ball-materials], #view [data-dance-materials]').count(), 0);
-    assert.equal(await page.locator('#tabs button:visible').count(), 5, 'Personal navigation must have exactly five destinations');
-    for (const destination of ['home', 'tasks', 'character', 'myEvents', 'profile']) {
-      assert.equal(await page.locator('#tabs [data-tab="' + destination + '"]').count(), 1, 'Core destination must be direct: ' + destination);
-    }
+    const destinations = await page.locator('#tabs button:visible').evaluateAll(buttons => buttons.map(button => button.dataset.tab));
+    assert.deepEqual(destinations, ['home', 'tasks', 'myEvents', 'character'], 'Keep the four personal routes visible when chats are disabled');
+    await page.getByRole('button', {name:'Профиль', exact:true}).waitFor();
     if (options.micro) {
       const micro = await runMicroInteractions();
       assert.deepEqual(errors, [], name + ' JS errors');

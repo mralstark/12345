@@ -600,6 +600,9 @@ async function main() {
       assert.equal((await pulse()).status(), 403);
       await refused.waitFor({state: 'detached', timeout: 850});
       await toRoom(p, cid);
+      const profile = p.page.locator('#cabinetProfile');
+      if (!await profile.isVisible()) await p.page.getByRole('button', {name:'К списку чатов', exact:true}).click();
+      await profile.click();
       const ended = await notify('B');
       const logout = p.page.waitForResponse((r) => new URL(r.url()).pathname === '/api/auth/browser/logout');
       await p.page.locator('#browserLogout').click();
