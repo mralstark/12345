@@ -620,17 +620,17 @@
   body.product-ui:has(> #view[data-screen="messenger"] > .chat-workspace.chat-open) {
     padding-block: 0;
   }
-  body.product-ui:has(> #view[data-screen="messenger"] > .chat-workspace.chat-open) > #tabs,
-  .product-ui #view[data-screen="messenger"]:has(> .chat-workspace.chat-open) > :is(.screen-heading, .management-guide) {
+  body.product-ui[data-screen="messenger"]:has(> #view[data-screen="messenger"] > .chat-workspace.chat-open) > #tabs,
+  .product-ui :is(#view,.page-ghost__page)[data-screen="messenger"]:has(> .chat-workspace.chat-open) > :is(.screen-heading, .management-guide) {
     display: none;
   }
-  .product-ui #view[data-screen="messenger"]:has(> .chat-workspace.chat-open) {
+  .product-ui :is(#view,.page-ghost__page)[data-screen="messenger"]:has(> .chat-workspace.chat-open) {
     min-height: 0;
     max-width: none;
     margin: 0;
     padding: 0;
   }
-  .product-ui #view[data-screen="messenger"] > .chat-workspace.chat-open {
+  .product-ui :is(#view,.page-ghost__page)[data-screen="messenger"] > .chat-workspace.chat-open {
     --chat-safe-left: max(env(safe-area-inset-left, 0px), var(--tg-safe-area-inset-left, 0px));
     --chat-safe-right: max(env(safe-area-inset-right, 0px), var(--tg-safe-area-inset-right, 0px));
     --chat-safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--tg-safe-area-inset-bottom, 0px), var(--vk-safe-bottom, 0px));
@@ -638,7 +638,7 @@
     min-height: 0;
     margin-block-start: var(--visible-top, 0px);
   }
-  body[data-liquid-glass] #view[data-screen="messenger"] > .chat-open .chat-details {
+  body[data-liquid-glass] :is(#view,.page-ghost__page)[data-screen="messenger"] > .chat-open .chat-details {
     border-radius: 0;
     box-shadow: none;
   }

@@ -257,7 +257,7 @@ html:has(#view[data-page-transition="incoming"]) { overflow-x: clip; }
   display: block; inline-size: 18px; block-size: 18px;
 }
 .product-ui .calendar__nav button { display: inline-grid; place-items: center; padding: 0; }
-.product-ui .calendar__nav [data-cal-nav="-1"] .tab__icon { transform: rotate(180deg); }
+.product-ui .calendar__nav > button:first-child .tab__icon { transform: rotate(180deg); }
 .product-ui :is(input:where(:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"])),select,textarea) { font-size: 1rem; min-height: 48px; border-radius: 14px; background-color: var(--field-bg); border-color: var(--control-edge); }
 .product-ui .field { margin-bottom: 16px; }
 .product-ui .field > label { color: var(--hint); font-size: 0.8125rem; }
@@ -620,9 +620,9 @@ html:has(#view[data-page-transition="incoming"]) { overflow-x: clip; }
 }
 @media (max-width: 520px) {
   .product-ui .modal:has(input,select,textarea) .modal__header { position:static; }
-  .product-ui [data-screen="profile"] #profileTabBody .row { display:grid; grid-template-columns: minmax(0,1fr); gap:3px; justify-items:start; }
-  .product-ui [data-screen="profile"] #profileTabBody .row__side { text-align:start; max-width:100%; margin:0; }
-  .product-ui [data-screen="profile"] #profileTabBody .row__main .row__title { color:var(--hint); font-size:.8125rem; }
+  .product-ui [data-screen="profile"] .ptab-body .row { display:grid; grid-template-columns: minmax(0,1fr); gap:3px; justify-items:start; }
+  .product-ui [data-screen="profile"] .ptab-body .row__side { text-align:start; max-width:100%; margin:0; }
+  .product-ui [data-screen="profile"] .ptab-body .row__main .row__title { color:var(--hint); font-size:.8125rem; }
   .product-ui .view[data-screen="dashboard"] .grid > .stat + .stat { border-top: 1px solid var(--border); }
   .product-ui .card:has(> .calendar__grid) { width:calc(100% + 16px); max-width:none; margin-inline:-8px; padding-inline:1px; border-inline:0; }
   .product-ui .calendar__grid { grid-template-columns:repeat(7,minmax(0,1fr)); gap:0; }

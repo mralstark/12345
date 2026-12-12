@@ -159,7 +159,7 @@ body[data-liquid-glass] .management-shortcut {
   overflow-wrap: anywhere;
 }
 
-.product-ui[data-liquid-glass] #view .management-metrics {
+.product-ui[data-liquid-glass] :is(#view,.page-ghost__page) .management-metrics {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 1px;
@@ -277,7 +277,7 @@ body[data-liquid-glass] .management-shortcut {
 }
 
 @media (min-width: 680px) {
-  .product-ui[data-liquid-glass] #view .management-metrics { grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr)); }
+  .product-ui[data-liquid-glass] :is(#view,.page-ghost__page) .management-metrics { grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr)); }
 }
 
 @media (max-width: 520px) {

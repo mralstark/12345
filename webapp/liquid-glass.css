@@ -127,16 +127,16 @@ body.product-ui[data-liquid-glass] {
 [data-theme="light"] .product-ui[data-liquid-glass]::after,
 [data-theme="light"] .product-ui[data-liquid-glass] .page-cover__scene::after { opacity: .14; }
 
-.product-ui[data-liquid-glass] #view > :is(.card,.hero-card,.profile-top,.stat),
-.product-ui[data-liquid-glass] #view :is(.post,.grid > .stat,.funding-account,.course-module) {
+.product-ui[data-liquid-glass] :is(#view,.page-ghost__page) > :is(.card,.hero-card,.profile-top,.stat),
+.product-ui[data-liquid-glass] :is(#view,.page-ghost__page) :is(.post,.grid > .stat,.funding-account,.course-module) {
   min-width: 0;
   background: var(--liquid-highlight), var(--liquid-card-tint);
   border: 1px solid var(--liquid-card-rim);
   border-radius: var(--radius);
   box-shadow: var(--panel-shadow), inset 0 1px 0 var(--liquid-line-soft);
 }
-.product-ui[data-liquid-glass] #view .profile-top { padding-inline: clamp(14px, 4vw, 24px); }
-.product-ui[data-liquid-glass] #view[data-screen="dashboard"] .grid > .stat {
+.product-ui[data-liquid-glass] :is(#view,.page-ghost__page) .profile-top { padding-inline: clamp(14px, 4vw, 24px); }
+.product-ui[data-liquid-glass] :is(#view,.page-ghost__page)[data-screen="dashboard"] .grid > .stat {
   background: transparent;
   border: 0;
   border-radius: 0;
@@ -321,7 +321,7 @@ body.product-ui[data-liquid-glass] {
   .product-ui[data-liquid-glass]::before,
   .product-ui[data-liquid-glass]::after,
   .product-ui[data-liquid-glass] .page-cover__scene { display: none; }
-  .product-ui[data-liquid-glass] #view :is(.card,.post,.hero-card,.profile-top,.stat) {
+  .product-ui[data-liquid-glass] :is(#view,.page-ghost__page) :is(.card,.post,.hero-card,.profile-top,.stat) {
     background: var(--liquid-glass-solid);
     box-shadow: none;
   }
