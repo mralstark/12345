@@ -289,14 +289,14 @@ function beginPageTransition(node, ghost, direction) {
     if (pageTransition !== transition) return;
     if (motionPreference.matches || pageSuspended || document.visibilityState === 'hidden') { finishPageTransition(); return; }
     const options = nested ? {duration} : {duration, easing:'linear'};
-    // Give outgoing headings time to clear before the next screen becomes
-    // legible. Both layers share the same timeline and can be interrupted.
+    // Keep headings from the two screens from showing through each other.
+    const swap = .43;
     const outgoingFrames = nested
       ? [{transform:'translate3d(0,0,0)'}, {transform:'translate3d(' + (-sign*distance) + 'px,0,0)'}]
-      : [{opacity:1, easing:MOTION.easing}, {opacity:0, offset:.49}, {opacity:0}];
+      : [{opacity:1, easing:'ease-in'}, {opacity:0, offset:swap}, {opacity:0}];
     const incomingFrames = nested
       ? [{transform:'translate3d(' + (sign*distance) + 'px,0,0)'}, {transform:'translate3d(0,0,0)'}]
-      : [{opacity:0}, {opacity:0, offset:.21, easing:MOTION.easing}, {opacity:1}];
+      : [{opacity:0}, {opacity:0, offset:swap, easing:MOTION.easing}, {opacity:1}];
     const outgoing = animateSurface(ghost.page, outgoingFrames, options);
     const incoming = animateSurface(node, incomingFrames, options);
     transition.animations = [outgoing,incoming].filter(Boolean);
