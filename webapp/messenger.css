@@ -346,6 +346,8 @@
 }
 .chat-transcript {
   flex: 1;
+  display: flex;
+  flex-direction: column;
   overflow: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
@@ -353,6 +355,9 @@
   padding: 0.4rem 0.55rem;
   overflow-anchor: none;
 }
+.chat-transcript:has(.chat-bubble)::before { content: ''; margin-block-end: auto; }
+.chat-transcript > * { flex: none; }
+.chat-transcript > .chat-page { align-self: flex-start; }
 .chat-lines {
   padding: 0;
   margin: 0;
