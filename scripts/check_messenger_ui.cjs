@@ -39,10 +39,7 @@ async function main() {
         locale: 'ru-RU',
         reducedMotion: 'reduce'
       });
-    await ctx.route('**/*', (route) => {
-      const url = new URL(route.request().url());
-      return url.origin === origin || url.protocol === 'blob:' ? route.continue() : route.abort();
-    });
+    await ctx.route(url => url.origin !== origin && url.protocol !== 'blob:', route => route.abort('blockedbyclient'));
     const page = await ctx.newPage();
     page.setDefaultTimeout(15000);
     page.on('pageerror', (err) => warnings.push(role + ': ' + err.message));
