@@ -15,7 +15,8 @@ body.product-ui {
   margin-block-end: 1.25rem;
 }
 .work-queue__item {
-  display: flex;
+  display: grid;
+  grid-template-columns: 1.1rem minmax(0, 1fr) auto 1.1rem;
   align-items: center;
   gap: .6rem;
   min-height: 48px;
@@ -28,9 +29,10 @@ body.product-ui {
   text-align: start;
   cursor: pointer;
 }
-.work-queue__item span { flex: 1; overflow-wrap: anywhere; }
+.work-queue__item span { min-inline-size: 0; overflow-wrap: anywhere; }
 .work-queue__item strong { font-variant-numeric: tabular-nums; }
-.work-queue__item svg { flex: 0 0 1.1rem; width: 1.1rem; height: 1.1rem; }
+.work-queue__item svg { inline-size: 1.1rem; block-size: 1.1rem; }
+.work-queue__item svg:last-child { grid-column: 4; }
 .release-notice {
   position: fixed; inset-inline: .75rem; top: max(.75rem, env(safe-area-inset-top));
   z-index: 300; margin-inline: auto; width: fit-content; max-width: calc(100% - 1.5rem);
@@ -219,6 +221,11 @@ body.product-ui {
 }
 .product-ui .btn-icon--accent { color: var(--button-text); background: var(--accent); border-color: transparent; }
 .product-ui .btn .tab__icon { width: 18px; height: 18px; }
+.product-ui :is(.modal__close,.viewer__close,.calendar__nav button) > .tab__icon {
+  display: block; inline-size: 18px; block-size: 18px;
+}
+.product-ui .calendar__nav button { display: inline-grid; place-items: center; padding: 0; }
+.product-ui .calendar__nav [data-cal-nav="-1"] .tab__icon { transform: rotate(180deg); }
 .product-ui :is(input:where(:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"])),select,textarea) { font-size: 1rem; min-height: 48px; border-radius: 14px; background-color: var(--field-bg); border-color: var(--control-edge); }
 .product-ui .field { margin-bottom: 16px; }
 .product-ui .field > label { color: var(--hint); font-size: 0.8125rem; }

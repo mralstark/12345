@@ -49,13 +49,13 @@ async function loadScreenModule(load) {
 const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)');
 const MOTION = Object.freeze({
   easing: 'cubic-bezier(.24,.64,.31,1)',
-  section: 280,
-  page: 460,
-  lens: 520,
-  sheet: 480,
-  dimmer: 300,
-  settle: 360,
-  dismiss: 280,
+  section: 360,
+  page: 560,
+  lens: 620,
+  sheet: 560,
+  dimmer: 350,
+  settle: 430,
+  dismiss: 320,
 });
 const elementMotions = new WeakMap();
 const liveMotions = new Set();
@@ -66,7 +66,7 @@ function stopMotion(node) {
 function animateSurface(node, keyframes, options) {
   stopMotion(node);
   if (!node || motionPreference.matches || typeof node.animate !== 'function') return null;
-  const animation = node.animate(keyframes, {...options, easing:MOTION.easing});
+  const animation = node.animate(keyframes, {easing:MOTION.easing, ...options});
   elementMotions.set(node, animation); liveMotions.add(animation);
   const release = () => { liveMotions.delete(animation); if (elementMotions.get(node) === animation) elementMotions.delete(node); };
   animation.finished.then(release, release);
@@ -287,9 +287,17 @@ function beginPageTransition(node, ghost, direction) {
   return () => {
     if (pageTransition !== transition) return;
     if (motionPreference.matches || pageSuspended || document.visibilityState === 'hidden') { finishPageTransition(); return; }
-    const options = {duration};
-    const outgoing = animateSurface(ghost.page, nested ? [{transform:'translate3d(0,0,0)'},{transform:'translate3d(' + (-sign*distance) + 'px,0,0)'}] : [{opacity:1},{opacity:0}],options);
-    const incoming = animateSurface(node,nested ? [{transform:'translate3d(' + (sign*distance) + 'px,0,0)'},{transform:'translate3d(0,0,0)'}] : [{opacity:0},{opacity:1}],options);
+    const options = nested ? {duration} : {duration, easing:'linear'};
+    // Give outgoing headings time to clear before the next screen becomes
+    // legible. Both layers share the same timeline and can be interrupted.
+    const outgoingFrames = nested
+      ? [{transform:'translate3d(0,0,0)'}, {transform:'translate3d(' + (-sign*distance) + 'px,0,0)'}]
+      : [{opacity:1, easing:MOTION.easing}, {opacity:0, offset:.49}, {opacity:0}];
+    const incomingFrames = nested
+      ? [{transform:'translate3d(' + (sign*distance) + 'px,0,0)'}, {transform:'translate3d(0,0,0)'}]
+      : [{opacity:0}, {opacity:0, offset:.21, easing:MOTION.easing}, {opacity:1}];
+    const outgoing = animateSurface(ghost.page, outgoingFrames, options);
+    const incoming = animateSurface(node, incomingFrames, options);
     transition.animations = [outgoing,incoming].filter(Boolean);
     if (!transition.animations.length) { finishPageTransition(); return; }
     Promise.all(transition.animations.map(animation => animation.finished.catch(() => {}))).then(() => { if (pageTransition === transition) finishPageTransition(); });
@@ -358,7 +366,7 @@ function startRender(renderer, navigation = false) {
 // gen — номер рендера, от имени которого идёт запись. Без него (вызов не из
 // рендерера — например, фатальная ошибка при запуске) пишем всегда.
 // Only navigation moves pages. Local updates (like a task checkbox) stay in
-// place; both pages share one 320 ms timeline and one last-intent queue.
+// place; both pages share one timeline and one last-intent queue.
 let lastRenderedTab = null;
 let lastRenderedCabinet = null;
 let fieldLabelSequence = 0;
@@ -415,10 +423,21 @@ function setView(html, gen, {skeleton = false} = {}) {
   const hasOwnHeading = ['profile', 'person', 'academyManage', 'reports', 'messenger'].includes(state.tab);
   const sectionTitle = section?.label || (state.tab === 'funding' ? 'Финансирование' : '');
   const homeActions = state.me && state.cabinetMode === 'personal' && state.tab === 'home' ? workQueueHtml() : '';
-  const header = skeleton ? '' : (sectionTitle && !hasOwnHeading
+  const header = skeleton && !homeActions ? '' : (sectionTitle && !hasOwnHeading
     ? '<header class="screen-heading"><h1>' + esc(sectionTitle) + '</h1></header>' : '') + managementGuide();
-  node.innerHTML = header + homeActions + html;
-  if (homeActions) wireWorkQueue();
+  const currentHomeActions = homeActions && !screenChanged && node.querySelector(':scope > .work-queue');
+  const template = currentHomeActions && document.createElement('template');
+  if (template) template.innerHTML = homeActions;
+  if (currentHomeActions && currentHomeActions.isEqualNode(template.content.firstElementChild)) {
+    // Keep an already focused or pressed home button mounted while the
+    // independent news response replaces the rest of the screen.
+    for (const child of [...node.childNodes]) if (child !== currentHomeActions) child.remove();
+    currentHomeActions.insertAdjacentHTML('beforebegin', header);
+    currentHomeActions.insertAdjacentHTML('afterend', html);
+  } else {
+    node.innerHTML = header + homeActions + html;
+    if (homeActions) wireWorkQueue();
+  }
   associateFieldLabels(node);
   on('[data-section-go]', 'click', event => goSection(event.currentTarget.dataset.sectionGo), node);
   const managementBack = node.querySelector('#backToManagement');

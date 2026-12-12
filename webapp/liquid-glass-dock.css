@@ -1,8 +1,9 @@
 /* One glass surface carries the dock. Its moving lens identifies the active destination. */
 body[data-liquid-glass] #tabs.bottom-nav {
-  left: max(8px, env(safe-area-inset-left, 0px), var(--tg-safe-area-inset-left, 0px));
-  right: max(8px, env(safe-area-inset-right, 0px), var(--tg-safe-area-inset-right, 0px));
-  max-width: 336px;
+  --liquid-dock-face: rgb(24 15 11 / 43%);
+  left: max(12px, env(safe-area-inset-left, 0px), var(--tg-safe-area-inset-left, 0px));
+  right: max(12px, env(safe-area-inset-right, 0px), var(--tg-safe-area-inset-right, 0px));
+  max-width: 366px;
   gap: 4px;
   padding: 6px;
   border-color: transparent;
@@ -12,11 +13,15 @@ body[data-liquid-glass] #tabs.bottom-nav {
   box-shadow: inset 0 0 0 1px var(--liquid-glass-edge), var(--liquid-glass-bevel);
 }
 
+[data-theme="light"] body[data-liquid-glass] #tabs.bottom-nav {
+  --liquid-dock-face: rgb(255 240 225 / 55%);
+}
+
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   body[data-liquid-glass] #tabs.bottom-nav {
-    background: var(--liquid-rail, var(--glass-chrome));
-    -webkit-backdrop-filter: blur(14px) saturate(1.14);
-    backdrop-filter: blur(14px) saturate(1.14);
+    background: var(--liquid-dock-face);
+    -webkit-backdrop-filter: blur(8px) saturate(1.25);
+    backdrop-filter: blur(8px) saturate(1.25);
   }
 }
 
@@ -43,6 +48,19 @@ body[data-liquid-glass] #tabs .tabs__marker {
   background-image: radial-gradient(ellipse at 42% 0%, var(--liquid-lens-glint) 0%, transparent 62%);
   box-shadow: inset 0 0 0 1px var(--liquid-lens-rim), 0 3px 12px rgb(23 14 10 / 25%);
 }
+
+body[data-liquid-glass] #tabs .tabs__marker::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: radial-gradient(ellipse at 35% 0%, var(--liquid-lens-glint), transparent 58%);
+  box-shadow: inset 0 0 0 1px var(--liquid-lens-rim), inset 0 0 6px var(--liquid-lens-rim);
+  opacity: 0;
+  transition: opacity var(--motion-control) var(--system-ease);
+}
+
+body[data-liquid-glass] #tabs .tabs__marker[data-traveling]::before { opacity: 1; }
 
 body[data-liquid-glass] #tabs .tab__badge {
   top: 0;
@@ -82,12 +100,14 @@ body[data-liquid-glass] #tabs .tab:active {
 }
 
 body[data-liquid-glass] .more-list--sections .more-list__item:not([hidden]) {
+  --menu-side-width: 2rem;
   display: grid;
-  grid-template-columns: 2rem minmax(0, 1fr) 2rem;
+  grid-template-columns: var(--menu-side-width) minmax(0, 1fr) var(--menu-side-width);
   align-items: center;
   gap: 7px;
 }
-body[data-liquid-glass] .more-list--sections .more-list__item > .tab__icon { justify-self: center; }
+body[data-liquid-glass] .more-list--cabinets .more-list__item:not([hidden]) { --menu-side-width: 2.65rem; }
+body[data-liquid-glass] .more-list--sections .more-list__item > :is(.tab__icon,.cabinet__icon) { justify-self: center; }
 body[data-liquid-glass] .more-list--sections .more-list__label {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -105,6 +125,8 @@ body[data-liquid-glass] .more-list--sections .more-list__tail .tab__icon {
   inline-size: 15px;
   color: var(--hint);
 }
+body[data-liquid-glass] .more-list--cabinets :is(.cabinet-row__check,.more-list__badge) { margin: 0; }
+body[data-liquid-glass] .more-list--cabinets .cabinet-row__check { inline-size: 15px; block-size: 15px; }
 
 .large-navigation body[data-liquid-glass] #tabs.bottom-nav { max-width: 204px; }
 
@@ -133,6 +155,16 @@ body[data-liquid-glass][data-glass-opaque="true"] #tabs.bottom-nav {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
+
+@media (prefers-reduced-motion: reduce), (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  body[data-liquid-glass] #tabs .tabs__marker[data-traveling] { opacity: 1 !important; }
+  body[data-liquid-glass] #tabs .tabs__marker::before { display: none; }
+}
+
+:is(.lightweight-glass body[data-liquid-glass], body[data-liquid-glass][data-glass-opaque="true"])
+  #tabs .tabs__marker[data-traveling] { opacity: 1 !important; }
+:is(.lightweight-glass body[data-liquid-glass], body[data-liquid-glass][data-glass-opaque="true"])
+  #tabs .tabs__marker::before { display: none; }
 
 @media (forced-colors: active) {
   body[data-liquid-glass] #tabs.bottom-nav {

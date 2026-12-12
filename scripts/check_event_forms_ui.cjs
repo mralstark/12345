@@ -22,6 +22,7 @@ async function scenario(browser, host, width, loadingCheck = loadingMode) {
   const errors = [];
   page.on('pageerror', err => errors.push(err.message));
   const writes = [];
+  const readsForConfirmation = [];
   const managerEventScopes = [];
   const first = {id: 7, title, region_name: 'Учебный регион', description: 'Обсуждение прочитанной главы.', date: '2034-01-11',
     status: 'planned', status_label: 'Запланировано', going: null, tasks: [], members, attended_member_ids: [], total_attendees: null};
@@ -68,6 +69,11 @@ async function scenario(browser, host, width, loadingCheck = loadingMode) {
       }
       if (p === '/api/events/mine') {
         if (eventDelay) await wait(eventDelay);
+        const eventId = url.searchParams.get('event_id');
+        if (eventId) {
+          readsForConfirmation.push(Number(eventId));
+          return json({items:personalEvents.filter(event => event.id === Number(eventId)), seen_cursor:0});
+        }
         return json({items:personalEvents, seen_cursor:personalEvents.at(-1).id});
       }
       if (p === '/api/me/seen' && req.postDataJSON().section === 'events') {
@@ -223,7 +229,7 @@ async function scenario(browser, host, width, loadingCheck = loadingMode) {
       await page.locator('#modal').waitFor({state:'hidden'});
       await day.tap();
       await page.locator('[data-agenda-task="91"]').waitFor();
-      await click('#agendaClose');
+      await click('#modalCloseX');
       check('События доступны до загрузки календаря', {dialogStayedOpen:true, taskDeadlineVisible:true});
     } finally { release(); }
     await openHome();
@@ -256,11 +262,55 @@ async function scenario(browser, host, width, loadingCheck = loadingMode) {
       check('Запоздалый календарь не заменяет открытый раздел', {});
     } finally { release(); }
   }
+  async function checkAgendaRefresh() {
+    const date = page.locator('#calRootMine [data-cal-day="' + deadline + '"]');
+    await click('[data-work-queue="myEvents"]');
+    await date.waitFor();
+    await date.click();
+    const agenda = page.locator('#participantAgenda');
+    await agenda.waitFor();
+    const eventRow = agenda.locator('[data-agenda-event="7"]');
+    await eventRow.click();
+    let release, sent;
+    const gate = new Promise(resolve => { release = resolve; });
+    const started = new Promise(resolve => { sent = resolve; });
+    handleWrite = async route => {
+      sent();
+      await gate;
+      const nextDay = new Date(deadline + 'T12:00:00Z');
+      nextDay.setUTCDate(nextDay.getUTCDate() + 1);
+      first.date = nextDay.toISOString().slice(0, 10);
+      return route.fulfill({status:503, json:{detail:'Учебный обрыв подтверждения'}});
+    };
+    try {
+      await click('#rsvpYes');
+      await started;
+      await back();
+      await agenda.waitFor();
+      const initial = await agenda.elementHandle();
+      const task = agenda.locator('[data-agenda-task="91"]');
+      await task.focus();
+      release();
+      await eventRow.waitFor({state:'hidden'});
+      assert(await initial.evaluate(node => node === document.getElementById('participantAgenda')));
+      assert(await task.evaluate(node => node === document.activeElement));
+      await initial.dispose();
+      await click('#modalCloseX');
+      await page.locator('#modal').waitFor({state:'hidden'});
+      assert(await date.evaluate(node => node === document.activeElement));
+      check('Поздний перенос обновляет открытый день на месте и сохраняет фокус', {eventId:7});
+    } finally { release(); handleWrite = null; }
+  }
   try {
     await page.goto(origin);
     if (loadingCheck === 'manager-scopes') {
       await openManagedEvents();
       await checkManagerScopes();
+      assert.deepEqual(errors, []);
+      return;
+    }
+    if (loadingCheck === 'agenda-refresh') {
+      await checkAgendaRefresh();
       assert.deepEqual(errors, []);
       return;
     }
@@ -275,27 +325,36 @@ async function scenario(browser, host, width, loadingCheck = loadingMode) {
     await page.locator('#myEventList [data-my-event="3"]').waitFor();
     await click('#tabs [data-tab="home"]');
     await queued.waitFor();
-    assert.equal(await queued.locator('span').innerText(), 'Предстоящие события');
-    assert.equal(await queued.locator('strong').innerText(), 'Новых: 1');
+    assert.equal(await queued.locator('span').innerText(), 'События');
+    assert.equal(await queued.locator('strong').innerText(), '1');
     await queued.tap();
     await page.locator('[data-my-scope="upcoming"][aria-pressed="true"]').waitFor();
     assert.deepEqual(await page.locator('#myEventList [data-my-event]').evaluateAll(nodes=>nodes.map(n=>n.dataset.myEvent)), ['7','8']);
     check('Из рабочей очереди открыты предстоящие события', {newCount:1, upcomingRows:2});
     await click('#myEventList [data-my-event="7"]');
     await click('#rsvpYes');
-    await expectText('#rsvpStatus', 'Вы идёте');
+    await expectText('#rsvpStatus', 'Вы записаны');
     assert.equal(await modalTitle(), title);
     handleWrite = route => route.fulfill({status:503, json:{detail:'Ответ не сохранился. Попробуйте ещё раз.'}});
+    await click('#rsvpOptions');
     await click('#rsvpNo');
-    await expectText('#modal .action-error', 'Ответ не сохранился');
-    assert.equal(await page.locator('#rsvpStatus').textContent(), 'Вы идёте');
+    await page.locator('#rsvpRetry').waitFor();
+    assert.equal(await page.locator('#rsvpStatus').textContent(), 'Вы записаны');
     handleWrite = null;
-    await click('#rsvpNo');
+    await click('#rsvpRetry');
     await expectText('#rsvpStatus', 'Вы не идёте');
+    await click('#rsvpOptions');
+    handleWrite = (route, payload) => {
+      first.going = payload.going;
+      return route.abort('failed');
+    };
     await click('#rsvpYes');
-    await expectText('#rsvpStatus', 'Вы идёте');
+    await expectText('#rsvpStatus', 'Вы записаны');
+    handleWrite = null;
+    assert.deepEqual(readsForConfirmation, [7, 7]);
     assert.equal(await page.locator('#modal .action-error').count(), 0);
     assert.equal(await page.locator('#myEventList [data-my-event="7"] [data-event-answer]').textContent(), 'иду');
+    await click('#rsvpOptions');
     await click('#rsvpCancel');
     await expectText('#rsvpStatus', 'Отметка снята');
     assert.deepEqual(writes.filter(write => write.path.endsWith('/rsvp')).map(write => write.payload.going),
@@ -315,7 +374,7 @@ async function scenario(browser, host, width, loadingCheck = loadingMode) {
     assert.equal(await modalTitle(), agendaTitle);
     await expectText('[data-agenda-task="91"] [data-agenda-task-status]', 'В работе');
     assert(await page.locator('[data-agenda-task="91"]').evaluate(node => document.activeElement === node));
-    await click('#agendaClose');
+    await click('#modalCloseX');
     check('Смена статуса обычной задачи сохраняет выбранный день',{taskStatus:personalTask.status});
     await openManagedEvents();
     await checkManagerScopes();
@@ -444,11 +503,12 @@ async function scenario(browser, host, width, loadingCheck = loadingMode) {
   fs.mkdirSync(output,{recursive:true});
   const browser = await launchBrowser(process.env.PRODUCT_BROWSER || 'chromium');
   try {
-    const hosts = loadingMode === 'manager-scopes' ? [['telegram',390]] : [['browser',320],['telegram',390]];
+    const hosts = ['manager-scopes','agenda-refresh'].includes(loadingMode) ? [['telegram',390]] : [['browser',320],['telegram',390]];
     for (const [host,width] of hosts) {
       await scenario(browser,host,width);
       if (!loadingMode) await scenario(browser,host,width,'verify');
     }
+    if (!loadingMode) await scenario(browser,'telegram',390,'agenda-refresh');
     fs.writeFileSync(path.join(output,'checks.json'),JSON.stringify(result,null,2));
     console.log(JSON.stringify(result,null,2));
   } finally { await browser.close(); }

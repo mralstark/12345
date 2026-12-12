@@ -51,6 +51,8 @@ async function scenario(browser, role, membership, width, variant = 'content', o
   const invalidDateRequests = [];
   let deletedTaskRequests = 0;
   const externalRequests = [];
+  let releaseHomeNews;
+  const homeNewsGate = options.homeShortcut ? new Promise(resolve => { releaseHomeNews = resolve; }) : null;
   const requests = [];
   const errors = [];
   const audits = [];
@@ -133,12 +135,13 @@ async function scenario(browser, role, membership, width, variant = 'content', o
       body = {id:103};
     } else if (url.pathname === '/api/news/byline') body = {byline:'Тестовое отделение'};
     else if (url.pathname === '/api/news') {
-      if (feedError) { status = 503; body = { detail: 'Synthetic temporary failure' }; }
+      if (homeNewsGate) await homeNewsGate;
+      if (feedError || homeNewsGate) { status = 503; body = { detail: 'Synthetic temporary failure' }; }
       else body = { can_post: Boolean(options.authoring && !url.searchParams.has('personal')), reaction_set: [], seen_cursor: null, items: empty ? [] : [
         { id: 101, content_kind: 'post', byline: 'Тестовое отделение с длинным названием', text: 'Встречаемся в субботу. Возьмите с собой книгу и подготовьте вопросы для обсуждения.', created_at: '2026-11-29T10:00:00Z', photos: [{ id: 1, url: '/fixture/cover.svg' }], views: 12, reactions: liked ? [{ emoji: '❤️', mine: true, count: 1 }] : [], can_delete: false },
         { id: 102, content_kind: 'article', byline: 'Академия', text: 'Как читать и запоминать', article_title: 'Как читать внимательно и запоминать важное', article_summary: 'Практика чтения, заметок и самостоятельной работы.', created_at: '2026-11-28T10:00:00Z', photos: [], views: 8, reactions: [], can_delete: false },
       ] };
-      if (!feedError && !empty && options.longContent) {
+      if (status === 200 && !empty && options.longContent) {
         for (let i = 0; i < 18; i++) body.items.push({ id: 200 + i, content_kind: 'post', byline: 'Тестовая лента', text: 'Материал для проверки сохранения прокрутки. '.repeat(12), created_at: '2026-11-29T10:00:00Z', photos: [], views: i, reactions: [], can_delete: false });
       }
     } else if (url.pathname === '/api/news/101/reactions') { liked = !liked; body = { reactions: liked ? [{ emoji: '❤️', mine: true, count: 1 }] : [] }; }
@@ -807,7 +810,8 @@ async function scenario(browser, role, membership, width, variant = 'content', o
         if (target) {
           window.fixtureSurfaceMotions.push({
             target, duration: options.duration,
-            transformOnly: frames.every(frame => Object.keys(frame).every(key => key === 'transform' || key === 'offset')),
+            withoutLayout: frames.every(frame => Object.keys(frame).every(key => ['transform','opacity','offset'].includes(key))),
+            minimumOpacity: Math.min(...frames.map(frame => frame.opacity ?? 1)),
             initialY: new DOMMatrixReadOnly(frames[0].transform).m42,
           });
         }
@@ -861,7 +865,8 @@ async function scenario(browser, role, membership, width, variant = 'content', o
     } else {
       const lens = surfaceMotions.find(({target}) => target === 'lens');
       const [opening, closing] = surfaceMotions.filter(({target}) => target === 'sheet');
-      assert(lens && lens.duration >= 480 && lens.transformOnly, 'The lens must glide without animating its layout size');
+      assert(lens && lens.duration >= 600 && lens.withoutLayout && lens.minimumOpacity < .9,
+        'The lens must glide with a transparent middle phase and stable layout size');
       assert(opening && closing && opening.duration >= 420 && closing.duration >= 250 && closing.duration < opening.duration,
         'The sheet must settle slowly and release faster than it opens');
       assert(width >= 768 ? opening.initialY === 0 : opening.initialY > 0,
@@ -1082,6 +1087,23 @@ async function scenario(browser, role, membership, width, variant = 'content', o
 
   try {
     await page.goto(origin, { waitUntil: 'domcontentloaded' });
+    if (options.homeShortcut) {
+      const shortcut = page.locator('[data-work-queue="myEvents"]');
+      await shortcut.waitFor();
+      const initial = await shortcut.elementHandle();
+      await shortcut.focus();
+      const position = await shortcut.boundingBox();
+      releaseHomeNews();
+      await page.locator('#retrySection').waitFor();
+      assert(await initial.evaluate(node =>
+        node === document.querySelector('[data-work-queue="myEvents"]') && document.activeElement === node),
+      'Loading and retry states must keep the actual focused event shortcut mounted');
+      assert(Math.abs((await shortcut.boundingBox()).y - position.y) <= 1,
+        'The home shortcut must stay in the same position while news loads');
+      await initial.dispose();
+      assert.deepEqual(errors, [], name + ' JS errors');
+      return { name, role, membership, width, variant, passed: true, errors, audits, loadedAssets };
+    }
     if (feedError) {
       await page.locator('#retrySection').waitFor();
       await page.waitForFunction(() => !document.getElementById('intro') || document.getElementById('intro').classList.contains('intro--hidden'));
@@ -1218,7 +1240,7 @@ async function scenario(browser, role, membership, width, variant = 'content', o
     await page.screenshot({ path: path.join(screenshotDir, name + '-failure.png'), fullPage: true }).catch(() => {});
     fs.writeFileSync(path.join(output, name + '-failure.json'), JSON.stringify({ name, errors, audits, loadedAssets, micro:microProgress, requests: requests.slice(-20), message: error.message }, null, 2));
     throw error;
-  } finally { await context.close(); }
+  } finally { releaseHomeNews?.(); await context.close(); }
 }
 
 (async () => {
@@ -1227,6 +1249,7 @@ async function scenario(browser, role, membership, width, variant = 'content', o
   try {
     if (microChecks) {
       for (const options of [
+        { mode:'home-shortcut', width:320, homeShortcut:true },
         { mode:'private-loading', width:390, privateLoading:true },
         { mode:'academy-loading-browser', width:390, searchBack:'browser', academyLoading:'verify' },
         { mode:'academy-loading-telegram', width:390, searchBack:'telegram', academyLoading:'verify' },

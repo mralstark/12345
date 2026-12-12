@@ -1,15 +1,15 @@
 /* Shared application surfaces, semantic text, controls and motion. */
 :root {
   --system-ease: cubic-bezier(.24,.64,.31,1);
-  --motion-control: 240ms;
-  --motion-fade: 300ms;
-  --motion-reveal: 340ms;
-  --motion-slide: 430ms;
-  --motion-sheet: 480ms;
-  --motion-lens: 520ms;
-  --motion-dismiss: 280ms;
-  --motion-intro: 720ms;
-  --motion-media-fade: 760ms;
+  --motion-control: 270ms;
+  --motion-fade: 350ms;
+  --motion-reveal: 400ms;
+  --motion-slide: 490ms;
+  --motion-sheet: 560ms;
+  --motion-lens: 620ms;
+  --motion-dismiss: 320ms;
+  --motion-intro: 780ms;
+  --motion-media-fade: 820ms;
 }
 
 body.product-ui {

@@ -417,7 +417,7 @@
   overflow: auto;
 }
 .chat-compose-line {
-  align-items: flex-end;
+  align-items: center;
   gap: 0.25rem;
 }
 .chat-compose-controls {

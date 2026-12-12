@@ -96,9 +96,9 @@ function calendarGridHtml(events, monthDate) {
       '<span class="calendar__day-num" aria-hidden="true">' + cell.day + '</span>' + dots + '</button>';
   }).join('');
 
-  return '<div class="calendar__nav"><button type="button" data-cal-nav="-1" aria-label="Предыдущий месяц">‹</button>' +
+  return '<div class="calendar__nav"><button type="button" data-cal-nav="-1" aria-label="Предыдущий месяц">' + tabIcon('chevron') + '</button>' +
     '<div class="calendar__nav-title">' + esc(monthLabel.charAt(0).toUpperCase() + monthLabel.slice(1)) + '</div>' +
-    '<button type="button" data-cal-nav="1" aria-label="Следующий месяц">›</button></div>' +
+    '<button type="button" data-cal-nav="1" aria-label="Следующий месяц">' + tabIcon('chevron') + '</button></div>' +
     '<div class="calendar__grid" role="group" aria-label="' + esc(monthLabel) + '. Выбор даты стрелками, Home и End.">' +
     weekdays.map((w) => '<div class="calendar__weekday" aria-hidden="true">' + w + '</div>').join('') + dayCells + '</div>';
 }
@@ -183,6 +183,31 @@ function renderCalendarGrid(container, events, monthDate, handlers) {
   }, container);
 }
 
+function agendaTaskRow(item) {
+  return '<button type="button" class="row row--clickable" data-agenda-task="' + esc(item.id) + '"><span class="row__main">' +
+    '<div class="row__title">' + esc(item.title) + '</div>' +
+    '<span class="row__sub" data-agenda-task-status>Срок задачи · ' + esc(item.status_label) + '</span></span></button>';
+}
+
+function participantDayRows(dayEvents) {
+  if (!dayEvents.length) return '<div class="empty">Ничего не назначено</div>';
+  const events = dayEvents.filter(item => item.kind !== 'task').sort(compareParticipantSchedule);
+  const knownTimes = events.filter(item => item.time);
+  const unknownTimes = events.filter(item => !item.time);
+  const tasks = dayEvents.filter(item => item.kind === 'task');
+  const eventRow = item => participantEventRow(item, true);
+  return knownTimes.map(eventRow).join('') +
+    participantEventGroup('Время не указано', 'time-unknown', unknownTimes.map(eventRow).join(''), 'h3') +
+    participantEventGroup('Сроки задач', 'tasks', tasks.map(agendaTaskRow).join(''), 'h3');
+}
+
+function focusedControlSelector(container, attributes) {
+  const active = document.activeElement;
+  if (!container.contains(active)) return null;
+  const attribute = attributes.find(name => active.hasAttribute(name));
+  return attribute ? '[' + attribute + '="' + CSS.escape(active.getAttribute(attribute)) + '"]' : null;
+}
+
 // options: { canCreate, showRsvp, onOpen(eventId), onCreate(iso) }
 function dayAgendaModal(iso, dayEvents, options) {
   const currentDayEvents = () => options.readDayEvents ? options.readDayEvents() : dayEvents;
@@ -197,58 +222,56 @@ function dayAgendaModal(iso, dayEvents, options) {
       returnControl?.focus({preventScroll:true});
     };
   };
-  function agendaRow(item) {
-    if (item.kind === 'task') {
-      return '<button type="button" class="row row--clickable" data-agenda-task="' + esc(item.id) + '"><span class="row__main">' +
-        '<div class="row__title">' + esc(item.title) + '</div>' +
-        '<span class="row__sub" data-agenda-task-status>Срок задачи · ' + esc(item.status_label) + '</span></span></button>';
-    }
-    if (options.showRsvp) return participantEventRow(item, true);
-    return '<button type="button" class="row row--clickable agenda-event" data-agenda-event="' + item.id + '">' +
-      '<span class="row__main"><span class="row__title">' + esc(item.title) + (item.is_recurring ? ' 🔁' : '') + '</span>' +
-      '<span class="row__sub">' + esc(item.status_label) + '</span></span></button>';
+  function openTask(button) {
+    const item = currentDayEvents().find(e => e.kind === 'task' && String(e.id) === button.dataset.agendaTask);
+    if (!item) return;
+    const selector = '[data-agenda-task="' + CSS.escape(String(item.id)) + '"]';
+    taskCard(item.task, returnToRow(selector), updated => {
+      item.status_label = updated.status_label;
+      const label = document.querySelector('#participantAgenda ' + selector + ' [data-agenda-task-status]');
+      if (label) label.textContent = 'Срок задачи · ' + item.status_label;
+    });
   }
-  let rows = '<div class="empty">Ничего не назначено</div>';
-  if (dayEvents.length && options.showRsvp) {
-    const events = dayEvents.filter(item => item.kind !== 'task').sort(compareParticipantSchedule);
-    const knownTimes = events.filter(item => item.time);
-    const unknownTimes = events.filter(item => !item.time);
-    const tasks = dayEvents.filter(item => item.kind === 'task');
-    rows = knownTimes.map(agendaRow).join('') +
-      participantEventGroup('Время не указано', 'time-unknown', unknownTimes.map(agendaRow).join(''), 'h3') +
-      participantEventGroup('Сроки задач', 'tasks', tasks.map(agendaRow).join(''), 'h3');
-  } else if (dayEvents.length) {
-    rows = dayEvents.map(agendaRow).join('');
+  function openEvent(button) {
+    const id = Number(button.dataset.agendaEvent);
+    const back = returnToRow('[data-agenda-event="' + id + '"]');
+    closeModal();
+    options.onOpen(id, back);
   }
+  const managerRows = () => dayEvents.length ? dayEvents.map(item => item.kind === 'task' ? agendaTaskRow(item) :
+    '<button type="button" class="row row--clickable agenda-event" data-agenda-event="' + item.id + '">' +
+    '<span class="row__main"><span class="row__title">' + esc(item.title) + (item.is_recurring ? ' 🔁' : '') + '</span>' +
+    '<span class="row__sub">' + esc(item.status_label) + '</span></span></button>').join('') :
+    '<div class="empty">Ничего не назначено</div>';
+  const dismiss = options.restoreDayFocus ? () => {
+    closeModal();
+    options.restoreDayFocus();
+  } : undefined;
 
   modal(dateRu(iso),
-    '<div class="card card--rows"' + (options.showRsvp ? ' id="participantAgenda"' : '') + '>' + rows + '</div>' +
+    '<div class="card card--rows"' + (options.showRsvp ? ' id="participantAgenda" data-agenda-date="' + esc(iso) + '"' : '') + '>' +
+    (options.showRsvp ? participantDayRows(dayEvents) : managerRows()) + '</div>' +
     (options.canCreate ? '<button class="btn btn--block" id="agendaAdd" title="Создать на этот день">' +
       compactAction('Создать на этот день', tabIcon('plus')) + '</button>' : '') +
     (options.showRsvp ? '' : '<div class="btn-row"><button class="btn btn--ghost" id="agendaClose">Закрыть</button></div>'),
     () => {
-      const close = document.getElementById('agendaClose');
-      if (close) close.onclick = closeModal;
-      on('[data-agenda-task]', 'click', event => {
-        const item = dayEvents.find(e => e.kind === 'task' && String(e.id) === event.currentTarget.dataset.agendaTask);
-        if (!item) return;
-        const selector = '[data-agenda-task="' + CSS.escape(String(item.id)) + '"]';
-        taskCard(item.task, returnToRow(selector), updated => {
-          item.status_label = updated.status_label;
-          const label = document.querySelector('#participantAgenda ' + selector + ' [data-agenda-task-status]');
-          if (label) label.textContent = 'Срок задачи · ' + item.status_label;
-        });
-      });
-      on('[data-agenda-event]', 'click', (event) => {
-        const id = Number(event.currentTarget.dataset.agendaEvent);
-        const back = returnToRow('[data-agenda-event="' + id + '"]');
-        closeModal();
-        options.onOpen(id, back);
-      });
+      if (options.showRsvp) {
+        const agenda = document.getElementById('participantAgenda');
+        agenda.onclick = event => {
+          const button = event.target.closest('button[data-agenda-task],button[data-agenda-event]');
+          if (!button || !agenda.contains(button)) return;
+          if (button.hasAttribute('data-agenda-task')) openTask(button);
+          else openEvent(button);
+        };
+      } else {
+        document.getElementById('agendaClose').onclick = closeModal;
+        on('[data-agenda-task]', event => openTask(event.currentTarget));
+        on('[data-agenda-event]', event => openEvent(event.currentTarget));
+      }
       if (options.canCreate) {
         document.getElementById('agendaAdd').onclick = () => options.onCreate(iso, returnToDay);
       }
-    });
+    }, dismiss);
 }
 
 // --- Мероприятия ----------------------------------------------------------
@@ -328,11 +351,15 @@ function compareParticipantSchedule(left, right) {
 }
 
 function participantEventScopes(items) {
-  const today = todayIsoLocal();
+  const now = new Date();
+  const today = isoFromYMD(now.getFullYear(), now.getMonth(), now.getDate());
+  const time = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
   const upcoming = [], past = [], changes = [];
   for (const event of items) {
-    if (event.date < today) past.push(event);
-    else if (event.status === 'planned') upcoming.push(event);
+    if (event.date < today ||
+        (event.date === today && event.status === 'planned' && event.time && event.time < time)) {
+      past.push(event);
+    } else if (event.status === 'planned') upcoming.push(event);
     else changes.push(event);
   }
   const newestFirst = (left, right) => compareParticipantSchedule(right, left);
@@ -400,6 +427,8 @@ async function renderParticipantEvents(gen) {
   const list = document.getElementById('myEventList');
   const more = document.getElementById('myEventsMore');
   const feedback = document.getElementById('myEventsListFeedback');
+  let deadlines = [];
+  const entriesForDay = iso => items.concat(deadlines).filter(item => item.date === iso);
   let drawCalendar;
   function showEvents() {
     const section = state.myEventsScope;
@@ -416,6 +445,7 @@ async function renderParticipantEvents(gen) {
   const updateAnswer = (event, going, refreshed) => {
     const current = items.find(item => item.id === event.id);
     if (!current) return;
+    const previousDate = current.date;
     const removed = refreshed === null;
     const scheduleChanged = removed || (refreshed && ['title','date','time','location','status','status_label'].some(key => current[key] !== refreshed[key]));
     if (removed) items = items.filter(item => item.id !== event.id);
@@ -424,15 +454,36 @@ async function renderParticipantEvents(gen) {
       current.going = going;
       event.going = going;
     }
-    if (!list.isConnected || screenScopeKey() !== scope) return;
+    if (gen !== viewGen || screenScopeKey() !== scope || !list.isConnected) return;
     if (scheduleChanged) {
+      const scrollTop = window.scrollY;
+      const focusedRow = focusedControlSelector(list, ['data-my-event']);
+      const moreHadFocus = document.activeElement === more;
+      const redrawCalendar = removed || current.date !== previousDate;
+      const focusedDay = redrawCalendar ? focusedControlSelector(calendar, ['data-cal-day','data-cal-nav']) : null;
       byScope = participantEventScopes(items);
       showEvents();
-      drawCalendar?.();
+      if (redrawCalendar) drawCalendar?.();
+      if (focusedRow || (moreHadFocus && more.hidden)) {
+        const target = (focusedRow && list.querySelector(focusedRow)) || view().querySelector('[data-my-scope][aria-pressed="true"]');
+        target?.focus({preventScroll:true});
+      }
+      if (focusedDay) (calendar.querySelector(focusedDay) || calendar.querySelector('[data-cal-day][tabindex="0"]'))?.focus({preventScroll:true});
+      if (window.scrollY !== scrollTop) window.scrollTo({top:scrollTop, behavior:'instant'});
+      const agenda = document.getElementById('participantAgenda');
+      const dialog = agenda?.closest('.modal');
+      const agendaDate = agenda?.dataset.agendaDate;
+      if ((agendaDate === previousDate || agendaDate === current.date) && isCurrentDialog(dialog)) {
+        const focused = focusedControlSelector(agenda, ['data-agenda-event','data-agenda-task']);
+        const agendaScroll = dialog.scrollTop;
+        agenda.innerHTML = participantDayRows(entriesForDay(agendaDate));
+        dialog.scrollTop = agendaScroll;
+        if (focused) (agenda.querySelector(focused) || dialog.querySelector('#modalCloseX'))?.focus({preventScroll:true});
+      }
+      return;
     }
     const listAnswer = list.querySelector('[data-my-event="' + event.id + '"] [data-event-answer]');
     const dayAnswer = document.querySelector('#participantAgenda [data-agenda-event="' + event.id + '"] [data-event-answer]');
-    if (removed) { dayAnswer?.closest('[data-agenda-event]').remove(); return; }
     for (const answer of [listAnswer, dayAnswer]) {
       if (!answer) continue;
       answer.textContent = participantAnswer(going, current.status);
@@ -483,14 +534,21 @@ async function renderParticipantEvents(gen) {
   };
 
   // Встречи доступны, пока календарь ждёт дополнительные сроки задач.
-  const deadlines = await deadlinesRequest;
+  deadlines = await deadlinesRequest;
   if (gen !== viewGen || screenScopeKey() !== scope || !calendar.isConnected) return;
   drawCalendar = () => renderCalendarGrid(calendar, items.concat(deadlines), state.myEventsCalendarMonth, {
     onMonthChange: (next) => { state.myEventsCalendarMonth = next; },
     onDayClick: (iso, dayEvents) => dayAgendaModal(iso, dayEvents, {
       canCreate: false,
       showRsvp: true,
-      readDayEvents: () => items.concat(deadlines).filter(item => item.date === iso),
+      readDayEvents: () => entriesForDay(iso),
+      restoreDayFocus: () => {
+        const active = document.activeElement;
+        if (screenScopeKey() !== scope || !calendar.isConnected ||
+            (active !== document.body && !active?.closest('.modal-backdrop--closing'))) return;
+        const fallback = calendar.querySelector('[data-cal-day][tabindex="0"]');
+        (calendar.querySelector('[data-cal-day="' + CSS.escape(iso) + '"]') || fallback)?.focus({preventScroll:true});
+      },
       onOpen: (id, returnToDay) => {
         const event = items.find(item => item.date === iso && item.id === id);
         if (event) participantEventCard(event, updateAnswer, returnToDay);
@@ -834,7 +892,8 @@ async function eventTasksModal(event, editable, back) {
     '</div>' +
     (editable
       ? '<div class="row__side"><button class="btn-icon" data-task-edit="' + t.id + '" aria-label="Изменить">' + tabIcon('edit') + '</button>' +
-        '<button class="btn-icon btn-icon--danger" data-task-delete="' + t.id + '" aria-label="Удалить">✕</button></div>'
+        '<button type="button" class="btn-icon btn-icon--danger" data-task-delete="' + t.id + '" aria-label="Удалить">' +
+        tabIcon('trash') + '</button></div>'
       : '<span class="badge">' + esc(t.status_label) + '</span>') +
     '</div>' +
     (editable

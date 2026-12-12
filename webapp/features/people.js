@@ -210,7 +210,7 @@ function photoViewer(photos, startIndex, opener = document.activeElement) {
     (photos.length > 1 ? '<button type="button" class="btn-icon viewer__prev" aria-label="Предыдущее фото">' + tabIcon('chevron') + '</button>' : '') +
     '<span class="viewer__counter" role="status" aria-atomic="true"></span>' +
     (photos.length > 1 ? '<button type="button" class="btn-icon viewer__next" aria-label="Следующее фото">' + tabIcon('chevron') + '</button>' : '') + '</div>' +
-    '<button type="button" class="viewer__close" aria-label="Закрыть">×</button></div>' +
+    '<button type="button" class="viewer__close" aria-label="Закрыть">' + tabIcon('close') + '</button></div>' +
     '<div class="viewer__track">' +
     photos.map((photo, i) => '<div class="viewer__slide"><img src="' + esc(photo.url) + '" alt="' + esc(photo.description || ('Фото ' + (i + 1) + ' из ' + photos.length)) + '"></div>').join('') +
     '</div><p class="viewer__description" aria-hidden="true" hidden></p>';

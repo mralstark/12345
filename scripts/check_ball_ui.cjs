@@ -190,6 +190,15 @@ async function scenario(browser, role, invited, width, browserEntry = false) {
       await page.locator('#tabMore').click();
       await page.getByRole('button', { name: 'Участники бала', exact: true }).click();
       await page.locator('.ball-management').waitFor();
+      const originalFont = await page.evaluate(() => document.documentElement.style.fontSize);
+      if (width === 320) await page.evaluate(() => { document.documentElement.style.fontSize = '125%'; });
+      const searchAlignment = await page.locator('.ball-search-row').evaluate(row => {
+        const field = row.querySelector('input').getBoundingClientRect();
+        const button = row.querySelector('button').getBoundingClientRect();
+        return {offset: Math.abs((field.top + field.bottom - button.top - button.bottom) / 2), height: button.height};
+      });
+      if (width === 320) await page.evaluate(value => { document.documentElement.style.fontSize = value; }, originalFont);
+      assert(searchAlignment.offset <= 2 && searchAlignment.height >= 44, 'Ball search controls share a center');
       await page.locator('#ballFirstInvite').click();
       await page.locator('[data-ball-change="101"]').click();
       await page.locator('#confirmYes').evaluate(button => { button.click(); button.click(); });

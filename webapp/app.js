@@ -304,10 +304,11 @@ function navigationCapacity() {
   return innerWidth < 430 && parseFloat(getComputedStyle(document.documentElement).fontSize) >= 20 ? 3 : NAV_SLOTS;
 }
 
-// Подложка активной вкладки переезжает, а не перескакивает. Живёт
-// отдельным элементом поверх сетки кнопок: сама сетка перерисовывается
-// целиком при каждой смене раздела, и полоска внутри неё анимироваться бы
-// не смогла — новый элемент начинает сразу на месте.
+const lensPhases = [0,.12,.18,.3,.44,.54,.66,.72,.84,.9,1];
+let travelingLens = null;
+let pulsingTabIcon = null;
+
+// Подложка живёт отдельно от кнопок, сохраняя физическую область касания.
 function moveTabMarker(tabs) {
   if (!tabs || !tabs.isConnected) return;
   const capacity = navigationCapacity();
@@ -324,7 +325,15 @@ function moveTabMarker(tabs) {
     tabs.appendChild(marker);
   }
   const active = tabs.querySelector('.tab--active');
-  if (!active || !tabs.getClientRects().length) { stopMotion(marker); marker.style.opacity = '0'; marker.dataset.target = ''; return; }
+  if (!active || !tabs.getClientRects().length) {
+    stopMotion(marker);
+    stopMotion(pulsingTabIcon);
+    pulsingTabIcon = null;
+    marker.style.opacity = '0';
+    marker.dataset.target = '';
+    delete marker.dataset.traveling;
+    return;
+  }
   const inset = 2;
   const width = Math.max(0, active.offsetWidth - inset * 2);
   const height = Math.max(0, active.offsetHeight - inset * 2);
@@ -332,12 +341,22 @@ function moveTabMarker(tabs) {
   const y = active.offsetTop - marker.offsetTop + inset;
   marker.style.bottom = 'auto';
   const target = [x, y, width, height].join(':');
-  if (marker.dataset.target === target && marker.style.opacity === '1') return;
+  const nextTab = active.dataset.tab || active.id;
+  const changesTab = marker.dataset.destination !== nextTab;
+  marker.dataset.destination = nextTab;
+  if (marker.dataset.target === target && marker.style.opacity === '1') {
+    if (changesTab) {
+      stopMotion(pulsingTabIcon);
+      pulsingTabIcon = null;
+    }
+    return;
+  }
   const visible = marker.style.opacity === '1';
   const previous = window.getComputedStyle(marker);
   const previousTransform = previous.transform;
   const previousWidth = parseFloat(previous.width);
   const previousHeight = parseFloat(previous.height);
+  const previousOpacity = Number(previous.opacity);
   stopMotion(marker);
   marker.style.transition = 'none';
   marker.style.opacity = '1';
@@ -347,7 +366,10 @@ function moveTabMarker(tabs) {
   marker.dataset.target = target;
   marker.setAttribute('aria-hidden', 'true');
   if (!visible || motionPreference.matches || previousTransform === 'none' ||
-      typeof DOMMatrixReadOnly !== 'function' || !(width && height && previousWidth && previousHeight)) return;
+      typeof DOMMatrixReadOnly !== 'function' || !(width && height && previousWidth && previousHeight)) {
+    delete marker.dataset.traveling;
+    return;
+  }
 
   // Keep the lens on its rendered center when a second tap interrupts it.
   // Its dimensions stay fixed during motion, including the stretch.
@@ -358,17 +380,46 @@ function moveTabMarker(tabs) {
   const dy = y - startY;
   const startScaleX = matrix.m11 * previousWidth / width;
   const startScaleY = matrix.m22 * previousHeight / height;
-  const start = {transform:`translate(${startX}px,${startY}px) scale(${startScaleX},${startScaleY})`, offset:0};
-  const end = {transform:marker.style.transform + ' scale(1)', offset:1};
-  const frames = [start, end];
-  if (Math.abs(dx) > Math.max(12, Math.abs(dy))) {
-    const stretch = Math.min(.18, Math.abs(dx) * .14 / width);
-    frames.splice(1, 0, {
-      transform:`translate(${startX + dx * .54}px,${startY + dy * .54}px) scale(${1 + stretch},.95)`,
-      offset:.5,
-    });
+  const horizontal = Math.abs(dx) >= Math.abs(dy);
+  const stretchX = horizontal ? Math.min(.21, Math.abs(dx) * .32 / width, 18 / width) : 0;
+  const stretchY = horizontal ? -.07 : Math.min(.18, Math.abs(dy) * .32 / height);
+  const frames = lensPhases.map(offset => {
+    const time = Math.min(1, offset / .86);
+    // Match the reference's position at the start, middle and end of
+    // the rolling stretch, then leave time for the landing to settle.
+    const distance = 1 - (1 - time) ** 2 * (1 + 1.45 * time);
+    const wave = changesTab && offset < .9 ? Math.sin(Math.PI * offset / .9) : 0;
+    const arrival = changesTab && offset > .55 && offset < 1 ? .085 * Math.sin(Math.PI * (offset - .55) / .45) ** 2 : 0;
+    // Blend out the sampled shape before applying the full new stretch.
+    // This keeps quick reversals from adding one stretch to the next.
+    const shapeTime = Math.min(1, offset / .24);
+    const shape = shapeTime * shapeTime * (3 - 2 * shapeTime);
+    const scaleX = startScaleX * (1 - shape) + (1 + stretchX * wave + arrival) * shape;
+    const scaleY = startScaleY * (1 - shape) + (1 + stretchY * wave + arrival) * shape;
+    const opacity = 1 - Math.max((1 - previousOpacity) * (1 - distance), .24 * wave);
+    return {offset, opacity, transform:`translate(${startX + dx * distance}px,${startY + dy * distance}px) scale(${scaleX},${scaleY})`};
+  });
+  const animation = animateSurface(marker, frames, {duration:MOTION.lens, easing:'linear'});
+  if (animation) {
+    travelingLens = animation;
+    if (changesTab) marker.dataset.traveling = 'true';
+    const settle = () => {
+      if (travelingLens !== animation) return;
+      travelingLens = null;
+      delete marker.dataset.traveling;
+    };
+    animation.finished.then(settle, settle);
   }
-  animateSurface(marker, frames, {duration:MOTION.lens});
+  if (changesTab) {
+    stopMotion(pulsingTabIcon);
+    pulsingTabIcon = active.querySelector('.tab__icon');
+    animateSurface(pulsingTabIcon, [
+      {transform:'scale(1)', offset:0},
+      {transform:'scale(1.13)', offset:.55},
+      {transform:'scale(1.06)', offset:.76},
+      {transform:'scale(1)', offset:1},
+    ], {duration:MOTION.lens, easing:'linear'});
+  }
 }
 
 // Resize and font loading can change Russian labels and the selected pill.
@@ -415,11 +466,14 @@ function renderTabs() {
     const active = activeId === item.id;
     const badgeId = 'tab-badge-' + item.id;
     const count = esc(String(item.badge));
+    const capped = Number(item.badge) > 99;
+    const badgeText = capped ? '99+' : count;
+    const accessibleName = item.badge ? label + ', новых ' + badgeText : label;
     return '<button type="button" class="tab' + (active ? ' tab--active' : '') + '" data-tab="' + item.id + '"' +
-      ' aria-label="' + label + '" title="' + label + '"' + (active ? ' aria-current="page"' : '') +
-      (item.badge ? ' aria-describedby="' + badgeId + '"' : '') + '>' + tabIcon(item.id) +
-      (item.badge ? '<span class="tab__badge" aria-hidden="true">' + (Number(item.badge) > 99 ? '99+' : count) + '</span>' +
-        '<span class="sr-only" id="' + badgeId + '">Новых: ' + count + '</span>' : '') + '</button>';
+      ' aria-label="' + accessibleName + '" title="' + label + '"' + (active ? ' aria-current="page"' : '') +
+      (capped ? ' aria-describedby="' + badgeId + '"' : '') + '>' + tabIcon(item.id) +
+      (item.badge ? '<span class="tab__badge" aria-hidden="true">' + badgeText + '</span>' : '') +
+      (capped ? '<span class="sr-only" id="' + badgeId + '">Всего новых: ' + count + '</span>' : '') + '</button>';
   }).join('');
 
   if (hidden.length) {
@@ -674,18 +728,21 @@ function renderCabinetSwitch() {
 function cabinetSheet() {
   const items = cabinetItems();
   modal('Кабинеты',
-    '<div class="more-list">' + items.map((item) =>
+    '<div class="more-list more-list--sections more-list--cabinets">' + items.map((item) =>
       '<button type="button" class="more-list__item cabinet-row' +
       (item.active ? ' more-list__item--active' : '') +
-      '" data-cabinet="' + esc(item.value) + '">' +
+      '" data-cabinet="' + esc(item.value) + '" title="' + esc(item.label) + '"' +
+      (item.active ? ' aria-current="true"' : '') + '>' +
       cabinetIcon(item.kind) +
       '<span class="more-list__label">' + esc(item.label) + '</span>' +
-      (item.badge ? '<span class="more-list__badge">' + item.badge + '</span>' : '') +
+      '<span class="more-list__tail">' +
+      (item.badge ? '<span class="more-list__badge" aria-hidden="true">' +
+        (item.badge > 99 ? '99+' : item.badge) + '</span><span class="sr-only">Новых: ' + item.badge + '</span>' : '') +
       (item.active
-        ? '<svg class="cabinet-row__check" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
+        ? '<svg class="cabinet-row__check" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
           'stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg>'
         : '') +
-      '</button>').join('') + '</div>' + (state.authOptions && (state.authOptions.vk || state.authOptions.vk_mini) ? '<button type="button" class="btn btn--ghost btn--block" id="accountLoginSettings">Способы входа</button>' : ''),
+      '</span></button>').join('') + '</div>' + (state.authOptions && (state.authOptions.vk || state.authOptions.vk_mini) ? '<button type="button" class="btn btn--ghost btn--block" id="accountLoginSettings">Способы входа</button>' : ''),
     () => {
       const settings = document.getElementById('accountLoginSettings');
       if (settings) settings.onclick = () => loginSettings().catch(fail);
