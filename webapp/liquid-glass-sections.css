@@ -11,7 +11,7 @@ body[data-liquid-glass] .funding-toolbar :is(input, select) {
   color: var(--liquid-glass-ink);
 }
 
-body[data-liquid-glass] :is(.funding-entry, .funding-totals, .funding-pagination, .funding-history article) {
+body[data-liquid-glass] :is(.funding-entry, .funding-pagination, .funding-history article) {
   border-color: var(--liquid-line-soft);
 }
 

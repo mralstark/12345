@@ -64,7 +64,7 @@
       const view = document.getElementById('fundingMonth').closest('#view');
       view.setAttribute('aria-busy', 'true');
       document.getElementById('fundingPending').hidden = false;
-      view.querySelectorAll('.funding-totals,.funding-accounts,.funding-ledger,#fundingWithoutPlans,#fundingExportResult')
+      view.querySelectorAll('.management-metrics,.funding-accounts,.funding-ledger,#fundingWithoutPlans,#fundingExportResult')
         .forEach(node => { node.hidden = true; });
       document.getElementById('fundingExport').disabled = true;
       return control ? ctx.refreshFromControl(control) : ctx.refresh();
@@ -124,9 +124,11 @@
         showMonth(data.month);
         data.items.forEach(row => {if (row.plan) byId.set(String(row.plan.id),row);});
         const empty = data.totals.without_plan === data.items.length;
-        planBox.innerHTML = '<div class="funding-totals"><div><span>Всего запланировано</span><strong>' + (empty ? '—' : money(data.totals.planned)) + '</strong></div>' +
-          '<div><span>Всего выдано</span><strong>' + money(data.totals.issued) + '</strong></div>' +
-          '<div><span>' + (data.totals.remaining < 0 ? 'Всего сверх плана' : 'Осталось выдать') + '</span><strong>' + (empty ? '—' : money(Math.abs(data.totals.remaining))) + '</strong></div></div>' +
+        planBox.innerHTML = ctx.managementMetrics([
+          ['Запланировано', empty ? '—' : money(data.totals.planned)],
+          ['Выдано', money(data.totals.issued)],
+          [data.totals.remaining < 0 ? 'Сверх плана' : 'Осталось выдать', empty ? '—' : money(Math.abs(data.totals.remaining))],
+        ]) +
           (data.totals.without_plan ? '<p class="row__sub" id="fundingWithoutPlans">Бюджетов без плана: ' + data.totals.without_plan + '. Они не включены в плановую сумму.</p>' : '') +
           '<div class="funding-accounts">' + data.items.map(renderAccount).join('') + '</div>';
         on('[data-funding-plan]', 'click', event => planForm(data.items[Number(event.currentTarget.dataset.fundingPlan)]), planBox);

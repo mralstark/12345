@@ -2658,9 +2658,6 @@ body[data-cabinet-mode="own"] .row, body[data-cabinet-mode="region"] .row { padd
 .funding-toolbar { display: flex; align-items: end; flex-wrap: wrap; gap: 16px; margin: 24px 0; }
 .funding-toolbar .field { flex: 1 1 190px; min-width: 0; margin: 0; }
 .funding-toolbar > .btn { flex: 0 1 auto; }
-.funding-totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 20px; padding: 8px 0 24px; border-bottom: 1px solid var(--border); }
-.funding-totals span { display: block; color: var(--hint); font-size: 0.875rem; }
-.funding-totals strong { display: block; font-size: 1.5rem; font-weight: 500; margin-top: 8px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .funding-accounts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); align-items: start; gap: 20px; margin: 24px 0; }
 .funding-account { margin: 0; min-width: 0; }
 .funding-account__heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: 12px; }
@@ -2697,8 +2694,6 @@ body[data-cabinet-mode="own"] .row, body[data-cabinet-mode="region"] .row { padd
   .funding-accounts { gap: 16px; }
   .funding-account h2 { font-size: 1.625rem; }
   .funding-numbers { gap: 12px; }
-  .funding-totals { gap: 16px; }
-  .funding-totals strong { font-size: 1.375rem; }
 }
 
 /* Orientation and report preparation share the existing neutral surfaces. */

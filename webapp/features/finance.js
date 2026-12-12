@@ -89,7 +89,7 @@ async function renderFunding(gen) {
   }
   if (gen !== viewGen) return;
   return window.CabinetFunding.render({api, state, gen, setView, esc, money, modal, closeModal,
-    submitOnce, on, fail, toast, dateRu, todayIsoLocal, wireDownloadLink,
+    submitOnce, on, fail, toast, dateRu, todayIsoLocal, wireDownloadLink, managementMetrics,
     isCurrentDialog, pendingUiCheckpoint, isUiCheckpointCurrent,
     openReport: (month, region) => openContextReport({kind:'funding', month, region}),
     isCurrentView: () => gen === viewGen,
