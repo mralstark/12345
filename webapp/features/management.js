@@ -7,7 +7,7 @@ import {
   universityNameProblem
 } from "../core/http.js";
 import {
-  applyDateMask, applyPhoneMask, canEdit, compactAction, dateRu, esc, fail, fieldError, isoToRuDate, money,
+  applyDateMask, applyPhoneMask, bindSearchClear, canEdit, compactAction, dateRu, esc, fail, fieldError, isoToRuDate, managementMetrics, money,
   ruDateToIso,
   toast
 } from "../ui/format.js";
@@ -62,22 +62,17 @@ async function renderDashboard(gen) {
     : '';
 
   setView(workQueueHtml() +
-    (events ? '<div class="card"><div class="card__title">Ближайшие события</div>' + events + '</div>' : '') +
-    '<div class="grid">' +
-    '<div class="stat"><div class="stat__label">' + (state.me.cell ? 'Баланс ячейки' : 'Баланс региона') + '</div>' +
-    '<div class="stat__value">' + money(data.finance.balance) + '</div></div>' +
-    '<div class="stat"><div class="stat__label">Состав</div>' +
-    '<div class="stat__value">' + data.members.total + '</div></div>' +
-    '<div class="stat"><div class="stat__label">Доходы' + (data.finance.period_label ? ' · ' + esc(data.finance.period_label) : '') + '</div>' +
-    '<div class="stat__value' + (data.finance.period_income == null ? '' : ' stat__value--income') + '">' + money(data.finance.period_income) + '</div></div>' +
-    '<div class="stat"><div class="stat__label">Расходы' + (data.finance.period_label ? ' · ' + esc(data.finance.period_label) : '') + '</div>' +
-    '<div class="stat__value' + (data.finance.period_expense == null ? '' : ' stat__value--expense') + '">' + money(data.finance.period_expense) + '</div></div>' +
-    '<div class="stat"><div class="stat__label">Новых в этом месяце</div>' +
-    '<div class="stat__value stat__value--income">' + (data.members.new_this_month || 0) + '</div></div>' +
-    '</div>' +
-
-    '<div class="card"><div class="card__title">Состав по статусам</div>' + statuses + '</div>' +
-    (birthdays ? '<div class="card"><div class="card__title">Дни рождения</div>' + birthdays + '</div>' : '')
+    (events ? '<section class="card card--rows management-summary-list"><h2 class="card__title">Ближайшие события</h2>' + events + '</section>' : '') +
+    managementMetrics([
+      ['Состав', data.members.total], ['Новых в этом месяце', data.members.new_this_month || 0],
+      ['Доходы' + (data.finance.period_label ? ' · ' + data.finance.period_label : ''),
+        money(data.finance.period_income), data.finance.period_income == null ? '' : 'income'],
+      ['Расходы' + (data.finance.period_label ? ' · ' + data.finance.period_label : ''),
+        money(data.finance.period_expense), data.finance.period_expense == null ? '' : 'expense'],
+      [state.me.cell ? 'Баланс ячейки' : 'Баланс региона', money(data.finance.balance)],
+    ]) +
+    '<section class="card card--rows management-summary-list"><h2 class="card__title">Состав по статусам</h2>' + statuses + '</section>' +
+    (birthdays ? '<section class="card card--rows management-summary-list"><h2 class="card__title">Дни рождения</h2>' + birthdays + '</section>' : '')
   , gen);
   if (gen !== viewGen) return;
   wireWorkQueue();
@@ -180,7 +175,7 @@ async function renderMembers(gen) {
     ? [previousSearch.selectionStart, previousSearch.selectionEnd, previousSearch.selectionDirection] : null;
   clearTimeout(state.membersSearchTimer);
 
-  const chips = '<div class="chips">' +
+  const chips = '<div class="chips management-status-filters" role="group" aria-label="Статус участника">' +
     '<button class="chip' + (filter.status === '' ? ' chip--active' : '') + '" aria-pressed="' + !filter.status + '" data-status="">Все · ' + data.total + '</button>' +
     data.counts.map((row) =>
       '<button class="chip' + (filter.status === row.status ? ' chip--active' : '') +
@@ -188,31 +183,34 @@ async function renderMembers(gen) {
     '</div>';
 
   const rows = data.items.length ? data.items.map((member) =>
-    '<div class="row row--clickable" data-member="' + member.id + '">' +
-    '<div class="row__main"><div class="row__title">' + esc(member.full_name) +
-    (member.has_unseen_purchases ? ' <span class="dot dot--alert"></span>' : '') + '</div>' +
-    '<div class="row__sub">' + esc(member.status_label) +
+    '<button type="button" class="row row--clickable management-member-row" data-member="' + member.id + '">' +
+    '<span class="row__main"><span class="row__title">' + esc(member.full_name) +
+    (member.has_unseen_purchases ? ' <span class="dot dot--alert"></span>' : '') + '</span>' +
+    '<span class="row__sub">' + esc(member.status_label) +
     (member.phone ? ' · ' + esc(member.phone) : '') +
-    (member.birth_date ? ' · ' + dateRu(member.birth_date) : '') + '</div>' +
-    (memberEducationLine(member) ? '<div class="row__sub">' + memberEducationLine(member) + '</div>' : '') +
-    '</div>' +
-    '</div>').join('') : (requestedQuery || filter.status
+    (member.birth_date ? ' · ' + dateRu(member.birth_date) : '') + '</span>' +
+    (memberEducationLine(member) ? '<span class="row__sub">' + memberEducationLine(member) + '</span>' : '') +
+    '</span>' + tabIcon('chevron') + '</button>').join('') : (requestedQuery || filter.status
       ? '<div class="empty" role="status">Никого не найдено</div><button type="button" class="btn btn--ghost btn--block" id="membersReset">Показать весь состав</button>'
       : '<div class="empty">В составе пока нет участников</div>');
 
+  const editable = canEdit();
+  const actions = (editable ? '<button type="button" class="btn" id="addMember">' + tabIcon('plus') + 'Добавить участника</button>' : '') +
+    (data.new_purchases ? '<button type="button" class="btn btn--ghost" id="membersNewPurchases">Новые покупки · ' + data.new_purchases + '</button>' : '');
   setView(
-    '<div class="field"><input id="memberSearch" data-scope="' + esc(scope) + '" type="search" aria-label="Поиск по ФИО" placeholder="Поиск по ФИО" value="' + esc(searchValue) + '" /></div>' +
-    (data.new_purchases ? '<button type="button" class="btn btn--ghost btn--block" id="membersNewPurchases">Новые покупки · ' + data.new_purchases + '</button>' : '') +
-    (canEdit() ? '<button class="btn btn--block" id="addMember">Добавить участника</button>' : '') +
+    '<div class="field management-search"><label for="memberSearch" class="sr-only">Поиск по ФИО</label>' + tabIcon('search') +
+    '<input id="memberSearch" data-scope="' + esc(scope) + '" type="search" placeholder="Поиск по ФИО" value="' + esc(searchValue) + '" /></div>' +
+    (actions ? '<div class="btn-row management-actions">' + actions + '</div>' : '') +
     chips +
-    '<div class="card">' + rows + '</div>'
+    '<div class="card card--rows">' + rows + '</div>'
   , gen);
 
-  if (canEdit()) document.getElementById('addMember').onclick = () => memberForm(null).catch(fail);
+  if (editable) document.getElementById('addMember').onclick = () => memberForm(null).catch(fail);
   const purchases = document.getElementById('membersNewPurchases');
   if (purchases) purchases.onclick = () => newMemberPurchases().catch(fail);
 
   const search = document.getElementById('memberSearch');
+  bindSearchClear(search, tabIcon('close'));
   const queueSearch = () => {
     clearTimeout(state.membersSearchTimer);
     state.membersSearchTimer = setTimeout(() => {

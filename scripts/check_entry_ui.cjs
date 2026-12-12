@@ -142,7 +142,7 @@ async function scenario(browser, name, options = {}) {
       await page.getByText('Не удалось загрузить кабинет.', { exact: false }).waitFor();
       assert.equal(await page.evaluate(() => window.CabinetStartup.cancelled), true);
       assert.equal(authenticatedRequests, 0);
-      assert.equal(await page.locator('.topbar').isVisible(), false);
+      assert.equal(await page.locator('.topbar').count(), 0);
       assert.equal(await page.locator('#tabs').isVisible(), false);
     } else if (options.brokenBridge) {
       await page.getByText('Не удалось загрузить кабинет.', { exact: false }).waitFor();

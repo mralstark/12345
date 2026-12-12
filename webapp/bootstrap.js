@@ -97,7 +97,8 @@
     } catch (_) { /* A storage-disabled browser can still sign in. */ }
     const view = document.getElementById('view');
     document.getElementById('intro').hidden = true;
-    document.querySelector('.topbar').hidden = true; document.getElementById('tabs').hidden = true;
+    document.getElementById('impersonationBanner').hidden = true;
+    document.getElementById('tabs').hidden = true;
     view.innerHTML = '<section class="card browser-login"><header class="browser-login__brand"><img src="/static/entry-mark.webp" width="50" height="53" alt="Братство Академистов"><h1>Личный кабинет</h1></header>'+
       '<p id="browserLoginHint">Подтвердите вход в боте и вернитесь в эту вкладку.</p>'+
       '<div id="browserLoginStatus" role="status" aria-live="polite"></div>'+
@@ -290,7 +291,7 @@
     startup.cancelled = true;
     cancellation.abort();
     document.documentElement.classList.add('entry-shell');
-    const topbar = document.querySelector('.topbar'); if (topbar) topbar.hidden = true;
+    document.getElementById('impersonationBanner').hidden = true;
     const tabs = document.getElementById('tabs'); if (tabs) tabs.hidden = true;
     const view = document.getElementById('view');
     if (!view) return;

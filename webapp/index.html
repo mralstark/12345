@@ -10,7 +10,7 @@
     @keyframes startup-help{to{visibility:visible}}.entry-shell #startupHelp a{color:inherit;display:inline-flex;align-items:center;min-height:44px;text-underline-offset:3px}
     @font-face{font-family:EntryForum;src:url('/static/fonts/forum-entry-v1.woff2') format('woff2');font-display:swap}
     .entry-shell{color-scheme:dark;background:#110d0b;color:#fff3e8;font:16px/1.5 system-ui,-apple-system,Roboto,sans-serif}
-    .entry-shell body{margin:0}.entry-shell [hidden],.entry-shell :is(.topbar,.bottom-nav,.skip-link,.intro__bg,.intro__scrim,.intro__caption,.intro__greeting,.intro--hidden),.entry-shell #view>.loader{display:none!important}
+    .entry-shell body{margin:0}.entry-shell [hidden],.entry-shell :is(.bottom-nav,.skip-link,.intro__bg,.intro__scrim,.intro__caption,.intro__greeting,.intro--hidden),.entry-shell #view>.loader{display:none!important}
     .entry-shell .intro__startup{padding:18vh 24px;text-align:center}.entry-shell main{max-width:28rem;margin:0 auto;padding:clamp(36px,12vh,110px) 16px}
     .entry-shell:has(.browser-login){background:linear-gradient(155deg,#120b09b5,#51220baa),#28150e url('/static/backgrounds/entry-graphite.webp') center/cover fixed}
     .entry-shell .browser-login{background:linear-gradient(155deg,#ffcaa222,transparent 58%),#251810eb;padding:clamp(22px,6vw,36px);border:1px solid #ffc08c45;border-radius:26px;box-shadow:inset 0 1px 0 #ffddc02c,0 18px 48px #0e050780}
@@ -50,28 +50,15 @@
     </div>
   </div>
 
-  <header class="topbar">
-    <div class="impersonation-banner" id="impersonationBanner" hidden>
-      <span>👁 Вы смотрите как: <b id="impersonationName"></b></span>
-      <button id="impersonationExit" class="btn btn--small btn--ghost" type="button">Выйти</button>
-    </div>
-    <div class="topbar__row">
-      <span class="topbar__context" id="cabinetContext" hidden></span>
-      <div class="topbar__actions">
-        <button type="button" id="cabinetSwitch" class="cabinet" hidden></button>
-        <button type="button" id="browserLogout" class="btn btn--small btn--ghost" hidden>Выйти</button>
-        <button type="button" id="cabinetProfile" class="topbar__profile" aria-label="Профиль" title="Профиль" hidden>
-          <span aria-hidden="true"></span>
-        </button>
-      </div>
-    </div>
-  </header>
-
   <main id="view" class="view" tabindex="-1">
     <div class="loader">Загрузка кабинета…</div>
   </main>
 
-  <nav class="bottom-nav" id="tabs" aria-label="Разделы кабинета"></nav>
+  <aside class="account-preview" id="impersonationBanner" aria-label="Режим просмотра" hidden>
+    <span role="status">Просмотр от имени <strong id="impersonationName"></strong></span>
+    <button id="impersonationExit" class="btn btn--small btn--ghost" type="button">В свой кабинет</button>
+  </aside>
+  <nav class="bottom-nav" id="tabs" aria-label="Разделы кабинета" hidden></nav>
 
   <div id="modalRoot"></div>
 

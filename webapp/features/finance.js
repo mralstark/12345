@@ -7,7 +7,7 @@ import {
   wireDownloadLink
 } from "../core/http.js";
 import {
-  canEdit, compactAction, dateRu, dateShort, esc, fail, fieldError, money, parseRubles,
+  canEdit, compactAction, dateRu, dateShort, esc, fail, fieldError, managementMetrics, money, parseRubles,
   toast
 } from "../ui/format.js";
 import {
@@ -38,34 +38,50 @@ function ensureWorkspace(name, ready) {
   return window.CabinetModules ? window.CabinetModules.ensure(name) : Promise.reject(new Error('Workspace unavailable'));
 }
 
-function periodControls(period, prefix) {
+function periodControls(period, prefix, label = '') {
   const kinds = [['month', 'Месяц'], ['semester', 'Семестр'], ['year', 'Год'], ['all', 'Всё время']];
-  return '<div class="chips">' +
-    kinds.map((k) => '<button class="chip' + (period.kind === k[0] ? ' chip--active' : '') +
-      '" data-' + prefix + '-kind="' + k[0] + '">' + k[1] + '</button>').join('') +
-    (period.kind === 'all' ? '' :
-      '<button class="chip" data-' + prefix + '-shift="-1">‹ Пред.</button>' +
-      '<button class="chip" data-' + prefix + '-shift="1">След. ›</button>') +
-    '</div>';
+  const labelId = prefix + 'PeriodLabel';
+  const shift = (step, name) => '<button type="button" class="btn-icon period-selector__arrow" data-' +
+    prefix + '-shift="' + step + '" aria-label="' + name + '" aria-describedby="' + labelId + '">' +
+    tabIcon('chevron') + '</button>';
+  const all = period.kind === 'all';
+  const caption = '<span class="' + (all ? 'sr-only' : 'period-selector__label') + '" id="' + labelId + '" role="status">' +
+    esc(label || (all ? 'Всё время' : 'Загрузка периода…')) + '</span>';
+  return '<div class="period-selector"><div class="chips period-selector__kinds" role="group" aria-label="Период">' +
+    kinds.map(([kind, title]) => '<button type="button" class="chip' + (period.kind === kind ? ' chip--active' : '') +
+      '" data-' + prefix + '-kind="' + kind + '" aria-pressed="' + (period.kind === kind) +
+      '" aria-describedby="' + labelId + '">' + title + '</button>').join('') +
+    '</div>' + (all ? caption : '<div class="period-selector__stepper" role="group" aria-label="Выбранный период">' +
+      shift(-1, 'Предыдущий период') + caption + shift(1, 'Следующий период') + '</div>') + '</div>';
 }
 
-function bindPeriod(period, prefix, rerender) {
-  on('[data-' + prefix + '-kind]', 'click', (event) => {
-    period.kind = event.currentTarget.dataset[prefix + 'Kind'];
-    period.offset = 0;
-    rerender();
+function bindPeriod(period, prefix, rerender, previousFocus) {
+  const kindAttribute = 'data-' + prefix + '-kind', shiftAttribute = 'data-' + prefix + '-shift';
+  const root = document.getElementById('view');
+  const controls = [...root.querySelectorAll('[' + kindAttribute + '],[' + shiftAttribute + ']')];
+  controls.forEach(button => {
+    button.onclick = () => {
+      const kind = button.getAttribute(kindAttribute);
+      if (kind) {
+        period.kind = kind;
+        period.offset = 0;
+      } else period.offset += Number(button.getAttribute(shiftAttribute));
+      rerender();
+    };
   });
-  on('[data-' + prefix + '-shift]', 'click', (event) => {
-    period.offset += Number(event.currentTarget.dataset[prefix + 'Shift']);
-    rerender();
-  });
+  if (!previousFocus || previousFocus.isConnected || document.activeElement !== document.body) return;
+  const kind = previousFocus.getAttribute(kindAttribute), shift = previousFocus.getAttribute(shiftAttribute);
+  if (kind === null && shift === null) return;
+  const replacement = controls.find(button => kind !== null
+    ? button.getAttribute(kindAttribute) === kind : button.getAttribute(shiftAttribute) === shift);
+  replacement?.focus({preventScroll:true});
 }
 
 async function renderFunding(gen) {
   try { await ensureWorkspace('funding', () => Boolean(window.CabinetFunding)); }
   catch (error) {
     if (gen !== viewGen) return;
-    setView('<div class="screen-heading"><h1>Финансирование</h1></div><section class="card" role="status">' +
+    setView('<section class="card" role="status">' +
       '<p>Не удалось открыть планы и выдачи. Проверьте соединение и повторите попытку.</p>' +
       '<button class="btn" id="fundingModuleRetry" type="button">Повторить</button></section>', gen);
     document.getElementById('fundingModuleRetry').onclick = () => startRender(renderFunding);
@@ -94,9 +110,11 @@ async function renderFinance(gen) {
   const query = 'region_id=' + regionId + '&period=' + period.kind + '&offset=' + period.offset;
   const editable = canEdit(), withFunding = state.me.funding_enabled && !state.me.cell;
   const current = () => gen === viewGen && state.tab === 'finance';
-  setView('<div class="btn-row finance-actions">' + (editable ? '<button class="btn" id="addTx">' + tabIcon('plus') + 'Записать операцию</button>' +
-      (!state.me.cell ? '<button class="btn btn--ghost" id="manageCats">Категории</button>' : '') : '') +
-    '<button class="btn btn--ghost" id="exportCsv">' + tabIcon('download') + 'Скачать отчёт</button></div>' +
+  const previousFocus = document.activeElement;
+  setView('<div class="btn-row management-actions finance-actions">' + (editable ? '<button type="button" class="btn" id="addTx">' +
+      compactAction('Записать операцию', tabIcon('plus'), 'Записать') + '</button>' +
+      (!state.me.cell ? '<button type="button" class="btn btn--ghost" id="manageCats">Категории</button>' : '') : '') +
+    '<button type="button" class="btn btn--ghost" id="exportCsv">' + tabIcon('download') + 'Скачать отчёт</button></div>' +
     periodControls(period, 'fin') + '<div id="financeOverview" aria-live="polite"></div>' +
     '<section class="card"><h2 class="card__title" id="journalTitle">Операции</h2><div id="financeRows"></div><div id="financeMore" aria-live="polite"></div></section>' +
     (withFunding ? '<section class="card funding-region-summary"><h2 class="card__title" id="financePlanTitle">Планы и выдачи</h2><div id="financePlan" aria-live="polite"></div>' +
@@ -106,12 +124,18 @@ async function renderFinance(gen) {
   const summary = document.getElementById('financeOverview'), breakdown = document.getElementById('financeBreakdown');
   const rows = document.getElementById('financeRows'), more = document.getElementById('financeMore');
   const plan = document.getElementById('financePlan'), entries = new Map();
+  const periodCaption = document.getElementById('finPeriodLabel');
   let skip = 0, loadingRows = false, month = '', periodLabel = '';
   const restoreJournal = returnToJournal?.scope === screenScopeKey() ? returnToJournal : null;
   clearReportJournal();
   function retry(box, message, action) {
     box.innerHTML = '<p class="row__sub">' + message + '</p><button class="btn btn--ghost" type="button">Повторить</button>';
     box.querySelector('button').onclick = action;
+  }
+  function showPeriod(label) {
+    if (!label) return;
+    periodLabel = label;
+    periodCaption.textContent = label;
   }
   async function loadPlan() {
     if (!plan || !current()) return;
@@ -131,14 +155,14 @@ async function renderFinance(gen) {
     try {
       const overview = await api('/finance/overview?' + query);
       if (!current()) return;
-      periodLabel = overview.period.label;
+      showPeriod(overview.period.label);
       month = period.kind === 'month' ? overview.period.start.slice(0, 7) : '';
       if (plan && month) document.getElementById('financePlanTitle').textContent = 'Планы и выдачи · ' + periodLabel;
-      summary.innerHTML = '<div class="grid">' + [
-        ['Баланс за всё время', overview.balance, ''], ['Доходы · ' + periodLabel, overview.income, ' stat__value--income'],
-        ['Расходы · ' + periodLabel, overview.expense, ' stat__value--expense'], ['Итог периода', overview.net, '']
-      ].map(([label, value, color]) => '<div class="stat"><div class="stat__label">' + esc(label) +
-        '</div><div class="stat__value' + color + '">' + money(value) + '</div></div>').join('') + '</div>';
+      summary.innerHTML = managementMetrics([
+        ['Баланс за всё время', money(overview.balance)],
+        ['Доходы', money(overview.income), 'income'], ['Расходы', money(overview.expense), 'expense'],
+        ['Итог периода', money(overview.net)],
+      ]);
       breakdown.innerHTML = '<section class="card"><h2 class="card__title">Расходы по категориям</h2>' +
         (overview.expense_by_category.map(row => {
           const share = overview.expense ? Math.round(row.amount / overview.expense * 100) : 0;
@@ -147,7 +171,12 @@ async function renderFinance(gen) {
             '<div class="row__side row__side--tight">' + money(row.amount) + '<div class="row__sub">' + share + '%</div></div></div>';
         }).join('') || '<div class="empty">Расходов за период нет</div>') + '</section>';
       void loadPlan();
-    } catch (error) { if (current()) retry(summary, 'Не удалось загрузить итоги периода.', loadOverview); }
+    } catch (error) {
+      if (current()) {
+        if (!periodLabel && period.kind !== 'all') periodCaption.textContent = 'Период не загрузился';
+        retry(summary, 'Не удалось загрузить итоги периода.', loadOverview);
+      }
+    }
   }
   async function loadRows() {
     if (loadingRows || !current()) return;
@@ -156,8 +185,7 @@ async function renderFinance(gen) {
     try {
       const page = await api('/finance/transactions?' + query + '&limit=60&skip=' + skip);
       if (!current()) return;
-      periodLabel = page.period_label || periodLabel;
-      document.getElementById('journalTitle').textContent = 'Операции' + (periodLabel ? ' · ' + periodLabel : '');
+      showPeriod(page.period_label);
       skip += page.items.length;
       let html = '';
       for (const tx of page.items) {
@@ -178,7 +206,7 @@ async function renderFinance(gen) {
     } catch (error) { if (current()) retry(more, 'Не удалось загрузить операции.', loadRows); }
     finally { loadingRows = false; }
   }
-  bindPeriod(state.financePeriod, 'fin', () => startRender(renderFinance));
+  bindPeriod(state.financePeriod, 'fin', () => startRender(renderFinance), previousFocus);
   if (plan) document.getElementById('openRegionFunding').onclick = () => requestNavigation(() => {
     if (month) state.fundingMonth = month;
     state.fundingSkip = 0; state.tab = 'funding'; renderTabs(); renderTab();

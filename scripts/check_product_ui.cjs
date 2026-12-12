@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
-const { launchBrowser, findAxe } = require('./ui_test_runtime.cjs');
+const { launchBrowser, findAxe, openAccountAction } = require('./ui_test_runtime.cjs');
 const root = path.resolve(__dirname, '..', 'webapp');
 const output = path.resolve(process.argv[2] || path.join(__dirname, '..', 'test-artifacts', 'product'));
 const origin = 'http://127.0.0.1:8357';
@@ -28,6 +28,7 @@ async function scenario(browser, role, membership, width, variant = 'content', o
   let statusChanges = 0;
   let taskBoxRequests = [];
   let profileLoadGate = null;
+  let dashboardLoadGate = null;
   const academyReplies = new Map();
   let taskVisitGate = null;
   let browserMismatchGate = null;
@@ -82,8 +83,8 @@ async function scenario(browser, role, membership, width, variant = 'content', o
       const view = document.getElementById('view');
       if (!view) return;
       const oldViewCleared = !view.hasChildNodes() &&
-        !document.querySelector('.page-ghost, .modal-backdrop') &&
-        document.querySelector('.topbar')?.hidden && document.getElementById('tabs')?.hidden;
+        !document.querySelector('.page-ghost, .page-cover, .modal-backdrop, #impersonationBanner:not([hidden])') &&
+        document.getElementById('tabs')?.hidden;
       sessionStorage.setItem('fixture_previous_cabinet_cleared', String(Boolean(oldViewCleared)));
     }));
   }
@@ -253,7 +254,10 @@ async function scenario(browser, role, membership, width, variant = 'content', o
         body = plan;
       }
     }
-    else if (url.pathname === '/api/dashboard') body = { members: { by_status: [], total: 0 }, upcoming_events: [], birthdays: [], finance: { balance: 0 }, counters: {} };
+    else if (url.pathname === '/api/dashboard') {
+      if (dashboardLoadGate) await dashboardLoadGate;
+      body = { members: { by_status: [], total: 0 }, upcoming_events: [], birthdays: [], finance: { balance: 0 }, counters: {} };
+    }
     else if (url.pathname.startsWith('/api/')) body = {};
     if (body !== undefined) return route.fulfill({ status, json: body });
     const relative = url.pathname === '/' ? 'index.html' : url.pathname.replace(/^\/static\//, '');
@@ -316,25 +320,18 @@ async function scenario(browser, role, membership, width, variant = 'content', o
       };
       const controls = Array.from(document.querySelectorAll('button,[role="button"],a[href],summary,input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]),select,textarea')).filter(visible)
         .filter(node => !node.matches('.skip-link:not(:focus),.album__cell'));
-      const identity = document.querySelector('.topbar__identity');
-      const actions = document.querySelector('.topbar__actions');
-      const identityRect = identity?.getBoundingClientRect();
-      const actionsRect = actions?.getBoundingClientRect();
       const chrome = getComputedStyle(document.getElementById('tabs'));
       return {
         overflow: document.documentElement.scrollWidth > innerWidth + 1,
-        headerOverlap: Boolean(identity && actions && visible(identity) && visible(actions) && actionsRect.width > 0 && identityRect.right > actionsRect.left + 1),
+        hasAppHeader: Boolean(document.querySelector('.topbar')),
         unnamed: buttons.filter(node => !named(node)).map(describe),
         smallTargets: buttons.filter(node => { const r = node.getBoundingClientRect(); return r.width < 43.5 || r.height < 43.5; }).map(node => ({ target: describe(node), width: Math.round(node.getBoundingClientRect().width), height: Math.round(node.getBoundingClientRect().height) })),
         blurSupported: CSS.supports('backdrop-filter', 'blur(1px)') || CSS.supports('-webkit-backdrop-filter', 'blur(1px)'),
         reducedTransparency: matchMedia('(prefers-reduced-transparency: reduce)').matches,
         glassControls: controls.map(material),
-        floatingNavigation: Array.from(document.querySelectorAll('.topbar:not(.topbar--empty),.bottom-nav')).filter(visible).map(material),
+        floatingNavigation: Array.from(document.querySelectorAll('.bottom-nav')).filter(visible).map(material),
         framedControls: controls.filter(node => !node.matches('[aria-invalid="true"]') && framed(node)).map(describe),
         framedPanels: Array.from(document.querySelectorAll('.card,.post,.modal,.bottom-nav')).filter(visible).filter(framed).map(describe),
-        // Reduced transparency deliberately replaces translucent gradients with solid contrast.
-        flatSelections: (matchMedia('(prefers-reduced-transparency: reduce)').matches ? [] : Array.from(document.querySelectorAll('.tabs__marker')).filter(visible))
-          .filter(node => !getComputedStyle(node).backgroundImage.includes('gradient(')).map(describe),
         gradientsOnSecondary: controls.filter(node => node.matches('.chip,.more-list__item,.act,.tab') &&
           getComputedStyle(node).backgroundImage.includes('gradient(')).map(describe),
         chromeMaterial: {backdrop:chrome.backdropFilter, prefixed:chrome.webkitBackdropFilter, background:chrome.backgroundColor, image:chrome.backgroundImage},
@@ -342,7 +339,7 @@ async function scenario(browser, role, membership, width, variant = 'content', o
     });
     audits.push({ stage, ...result });
     assert.equal(result.overflow, false, `${name} horizontal overflow on ${stage}`);
-    assert.equal(result.headerOverlap, false, `${name} profile identity overlaps cabinet actions on ${stage}`);
+    assert.equal(result.hasAppHeader, false, `${name} unexpectedly has a persistent app header on ${stage}`);
     if (width === 390 && ((role === 'participant' && membership === 'activist') || role === 'superuser') &&
         ['feed', 'tasks', 'academy-books', 'profile', 'management-more', 'funding-plan-conflict'].includes(stage)) {
       if (fs.existsSync(axePath)) {
@@ -358,7 +355,8 @@ async function scenario(browser, role, membership, width, variant = 'content', o
   }
 
   async function settleMotion() {
-    await page.waitForFunction(() => !document.querySelector('#view')?.getAnimations({subtree:true}).some(animation => animation.playState === 'running'));
+    await page.waitForFunction(() => !document.querySelector('.page-ghost, .page-cover') &&
+      !document.querySelector('#view')?.getAnimations({subtree:true}).some(animation => animation.playState === 'running'));
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   }
 
@@ -372,25 +370,22 @@ async function scenario(browser, role, membership, width, variant = 'content', o
     await page.waitForFunction(() => document.querySelector('[data-task-filter="all"]')?.getAttribute('aria-pressed') === 'true');
     await settleMotion();
     const state = await page.evaluate(() => {
-      const selected = document.querySelector('#tabs [aria-current="page"]'), marker = document.querySelector('.tabs__marker');
-      const bounds = node => {const r = node.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};};
+      const selected = document.querySelector('#tabs [aria-current="page"]');
       const material = node => {
         const s = getComputedStyle(node);
         return {image:s.backgroundImage,color:s.backgroundColor};
       };
       return {current:selected?.dataset.tab,currentCount:document.querySelectorAll('#tabs [aria-current="page"]').length,
-        marker:getComputedStyle(marker).backgroundImage,markerColor:getComputedStyle(marker).backgroundColor,
-        markerCenter:bounds(marker),tabCenter:bounds(selected),
+        marker:Boolean(document.querySelector('#tabs .tabs__marker')), tab:selected && material(selected),
+        idleTab:material(document.querySelector('#tabs [data-tab="home"]')),
         selected:material(document.querySelector('[data-task-filter="all"]')),idle:material(document.querySelector('[data-task-filter="active"]'))};
     });
     assert.equal(state.current,'tasks'); assert.equal(state.currentCount,1);
     assert.equal(await active.getAttribute('aria-pressed'),'false');
-    assert.match(state.marker,/gradient\(/,'Main selected tab must retain its gradient');
-    const colors = [...(state.marker + ' ' + state.markerColor).matchAll(/rgba?\(([^)]*)\)/g)]
-      .map(match=>match[1].split(',').map(Number));
-    assert(colors.filter(([r,g,b,a])=>r>g&&g>b&&a>0&&a<1).length>=2,
-      'The selected destination must layer a translucent copper face and warm highlight');
-    assert(Math.abs(state.markerCenter.x-state.tabCenter.x)<=2&&Math.abs(state.markerCenter.y-state.tabCenter.y)<=2,'Marker must follow the selected section');
+    assert.equal(state.marker,false,'The dock must not add a marker behind the selected section');
+    assert.deepEqual(state.tab,state.idleTab,'The selected dock button must have the same surface as an idle one');
+    assert.equal(state.tab.image,'none');
+    assert.match(state.tab.color,/^(transparent|rgba\(0,\s*0,\s*0,\s*0\))$/);
     assert.equal(state.selected.image,'none'); assert.equal(state.idle.image,'none');
     assert.notEqual(state.selected.color,state.idle.color,'The selected filter must be distinguishable from its neighbour');
     return state;
@@ -615,14 +610,36 @@ async function scenario(browser, role, membership, width, variant = 'content', o
       profileLoadGate = new Promise(resolve => { resolveProfile = resolve; });
       try {
         await goTab('profile');
-        await currentView.locator('.section-refresh').waitFor();
+        await page.locator('#view[aria-busy="true"]').waitFor();
         assert.equal(await currentView.getByText(detail, {exact:true}).count(), 0,
-          'The loading screen must not display the previous private profile');
-        assert.equal(await currentView.locator('.section-skeleton').count(), 1);
+          'A return to Profile must wait for fresh private data');
+        assert(await currentView.locator('#taskList').isVisible(), 'A same-cabinet request should keep the last rendered page in place');
+        assert(await currentView.evaluate(node => node.inert), 'Controls from the previous page must not act on the pending destination');
+        assert.equal(await page.locator('.page-ghost, .page-cover').count(), 0,
+          'A delayed destination must not start a screen transition');
       } finally { resolveProfile(); }
       await currentView.getByText('Не удалось загрузить раздел', {exact:true}).waitFor();
       assert.equal(await currentView.getByText(detail, {exact:true}).count(), 0);
       return {mode:options.mode, privateDataAbsentWhileLoading:true, accessFailureShown:true};
+    }
+    if (options.cabinetLoading) {
+      await goTab('profile');
+      const currentView = page.locator('#view');
+      await currentView.getByText('Тестовый университет', {exact:true}).waitFor();
+      let releaseDashboard;
+      dashboardLoadGate = new Promise(resolve => { releaseDashboard = resolve; });
+      try {
+        await openAccountAction(page, 'switch');
+        const request = page.waitForRequest(item => new URL(item.url()).pathname === '/api/dashboard');
+        await page.locator('[data-cabinet="region:1"]').click();
+        await request;
+        await currentView.locator('.section-skeleton').waitFor();
+        assert.equal(await currentView.getByText('Тестовый университет', {exact:true}).count(), 0);
+        assert.equal(await page.locator('.page-ghost, .page-cover').count(), 0,
+          'Switching cabinets must not preserve the previous private page as a visual layer');
+      } finally { releaseDashboard(); }
+      await page.locator('#view[data-screen="dashboard"]:not([aria-busy="true"])').waitFor();
+      return {mode:options.mode, previousCabinetCleared:true};
     }
     if (options.taskDetail) {
       await goTab('tasks');
@@ -784,7 +801,7 @@ async function scenario(browser, role, membership, width, variant = 'content', o
     }
     const motion = microProgress = { mode: options.mode };
     const newsAnchor = () => page.locator('#feedRecent').evaluate(feed => {
-      const top = Math.max(0, document.querySelector('.topbar')?.getBoundingClientRect().bottom || 0);
+      const top = window.visualViewport?.offsetTop || 0;
       const card = Array.from(feed.querySelectorAll('[data-post]')).find(node => {
         const bounds = node.getBoundingClientRect();
         return bounds.bottom > top && bounds.top < window.innerHeight;
@@ -806,13 +823,25 @@ async function scenario(browser, role, membership, width, variant = 'content', o
       const animate = Element.prototype.animate;
       window.fixtureSurfaceMotions = [];
       Element.prototype.animate = function (frames, options) {
-        const target = this.matches('.tabs__marker') ? 'lens' : this.matches('.modal') ? 'sheet' : null;
+        const target = this.matches('#view') ? 'page' : this.matches('.page-cover') ? 'cover' : this.matches('.modal') ? 'sheet' : null;
         if (target) {
+          const first = new DOMMatrixReadOnly(frames[0].transform);
+          const last = new DOMMatrixReadOnly(frames.at(-1).transform);
+          const ghost = document.querySelector('.page-ghost');
+          const previousPage = ghost?.querySelector('.page-ghost__page');
+          let coverAlpha;
+          if (target === 'cover') {
+            const canvas = document.createElement('canvas').getContext('2d');
+            canvas.fillStyle = getComputedStyle(this).backgroundColor;
+            canvas.fillRect(0, 0, 1, 1);
+            coverAlpha = canvas.getImageData(0, 0, 1, 1).data[3];
+          }
           window.fixtureSurfaceMotions.push({
             target, duration: options.duration,
-            withoutLayout: frames.every(frame => Object.keys(frame).every(key => ['transform','opacity','offset'].includes(key))),
-            minimumOpacity: Math.min(...frames.map(frame => frame.opacity ?? 1)),
-            initialY: new DOMMatrixReadOnly(frames[0].transform).m42,
+            transformOnly: frames.every(frame => Object.keys(frame).every(key => ['transform','easing','offset'].includes(key))),
+            initialX: first.m41, initialY: first.m42, finalX: last.m41, finalY: last.m42,
+            coverAlpha, ghostInert: Boolean(ghost?.inert && ghost.getAttribute('aria-hidden') === 'true'),
+            previousPageStatic: Boolean(previousPage && !previousPage.getAnimations().length),
           });
         }
         return animate.call(this, frames, options);
@@ -824,9 +853,12 @@ async function scenario(browser, role, membership, width, variant = 'content', o
     await taskTab.focus();
     await page.keyboard.press('Enter');
     await page.locator('[data-task="1"]').waitFor();
-    motion.taskEntryAnimations = await page.evaluate(() => [...document.querySelector('#view').getAnimations({subtree:true}), ...document.querySelector('#tabs').getAnimations({subtree:true})].filter(animation => animation.playState === 'running').length);
-    if (options.reducedMotion === 'no-preference') assert(motion.taskEntryAnimations > 0, 'Normal motion must animate navigation');
+    if (options.reducedMotion === 'no-preference') {
+      await page.waitForFunction(() => window.fixtureSurfaceMotions.some(animation => animation.target === 'page'));
+    }
     await settleMotion();
+    motion.taskEntryAnimations = await page.evaluate(() => window.fixtureSurfaceMotions
+      .filter(({target}) => target === 'page' || target === 'cover').length);
     await counterRefresh;
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     assert.equal(await pointerTarget.evaluate(icon => icon === document.querySelector('#tabs [data-tab="tasks"] svg')), true,
@@ -861,12 +893,19 @@ async function scenario(browser, role, membership, width, variant = 'content', o
     await page.waitForFunction(() => !document.querySelector('.modal-backdrop'));
     const surfaceMotions = await page.evaluate(() => window.fixtureSurfaceMotions);
     if (options.reducedMotion === 'reduce') {
-      assert.deepEqual(surfaceMotions, [], 'Reduced motion must skip lens and sheet animations');
+      assert.deepEqual(surfaceMotions, [], 'Reduced motion must skip page and sheet animations');
     } else {
-      const lens = surfaceMotions.find(({target}) => target === 'lens');
+      const incoming = surfaceMotions.find(({target}) => target === 'page');
+      const cover = surfaceMotions.find(({target}) => target === 'cover');
       const [opening, closing] = surfaceMotions.filter(({target}) => target === 'sheet');
-      assert(lens && lens.duration >= 600 && lens.withoutLayout && lens.minimumOpacity < .9,
-        'The lens must glide with a transparent middle phase and stable layout size');
+      assert(incoming && incoming.initialX > 0 && incoming.finalX === 0 && incoming.initialY === 0 && incoming.finalY === 0,
+        'The new screen must move in from the right and settle without a vertical jump');
+      assert(cover && incoming.transformOnly && cover.transformOnly && cover.coverAlpha === 255 &&
+        cover.initialX === incoming.initialX && cover.finalX === incoming.finalX && cover.duration === incoming.duration,
+        'The opaque cover must track the incoming screen without transparency or layout changes');
+      assert(incoming.ghostInert && incoming.previousPageStatic,
+        'The previous screen must remain stationary and be isolated from interaction');
+      motion.navigationCover = {incoming, cover};
       assert(opening && closing && opening.duration >= 420 && closing.duration >= 250 && closing.duration < opening.duration,
         'The sheet must settle slowly and release faster than it opens');
       assert(width >= 768 ? opening.initialY === 0 : opening.initialY > 0,
@@ -965,7 +1004,7 @@ async function scenario(browser, role, membership, width, variant = 'content', o
       assert(audits.at(-1).glassControls.every(control => !control.ownBlur && !control.glassParent), 'Reduced transparency must remove blur from all profile controls and parents');
     }
     if (options.moreSearch || options.authoring) {
-      await page.locator('#cabinetSwitch').click();
+      await openAccountAction(page, 'switch');
       await page.locator('[data-cabinet="own"]').click();
       await page.waitForFunction(() => document.querySelector('#view')?.getAttribute('aria-busy') !== 'true');
     }
@@ -1079,7 +1118,7 @@ async function scenario(browser, role, membership, width, variant = 'content', o
   }
 
   async function goTab(tab) {
-    if (tab === 'profile') return page.locator('#cabinetProfile').click();
+    if (tab === 'profile') return openAccountAction(page, 'profile');
     const direct = page.locator('#tabs [data-tab="' + tab + '"]');
     if (await direct.count()) return direct.click();
     await page.locator('#tabMore').click();
@@ -1115,9 +1154,9 @@ async function scenario(browser, role, membership, width, variant = 'content', o
     await page.locator(empty ? '.feed-empty' : '#feedRecent').waitFor();
     await page.waitForFunction(() => !document.getElementById('intro') || document.getElementById('intro').classList.contains('intro--hidden'));
     assert.equal(await page.locator('#view [data-ball-materials], #view [data-dance-materials]').count(), 0);
-    const destinations = await page.locator('#tabs button:visible').evaluateAll(buttons => buttons.map(button => button.dataset.tab));
-    assert.deepEqual(destinations, ['home', 'tasks', 'myEvents', 'character'], 'Keep the four personal routes visible when chats are disabled');
-    await page.getByRole('button', {name:'Профиль', exact:true}).waitFor();
+    const destinations = await page.locator('#tabs button:visible').evaluateAll(buttons => buttons.map(button => button.dataset.tab || button.id));
+    assert.deepEqual(destinations, ['home', 'tasks', 'myEvents', 'character', 'tabMore'],
+      'Keep the four personal routes and the permanent Sections menu visible when chats are disabled');
     if (options.micro) {
       const micro = await runMicroInteractions();
       assert.deepEqual(errors, [], name + ' JS errors');
@@ -1201,12 +1240,12 @@ async function scenario(browser, role, membership, width, variant = 'content', o
     await page.getByRole('button', {name:'Вернуться в профиль', exact:true}).click();
     await page.locator('#pEdit').waitFor();
     if (manager) {
-      await page.locator('#cabinetSwitch').click();
+      await openAccountAction(page, 'switch');
       await page.locator('[data-cabinet="' + (own ? 'own' : 'region:1') + '"]').click();
       await page.waitForFunction(() => document.querySelector('#view')?.getAttribute('aria-busy') !== 'true');
       await audit('management');
       await page.locator('#tabMore').click();
-      await page.locator('.more-list').waitFor();
+      await page.getByRole('group', {name:'Разделы и действия'}).waitFor();
       await audit('management-more');
       await page.locator('.modal__close').click();
       await goTab('tasks');
@@ -1251,6 +1290,7 @@ async function scenario(browser, role, membership, width, variant = 'content', o
       for (const options of [
         { mode:'home-shortcut', width:320, homeShortcut:true },
         { mode:'private-loading', width:390, privateLoading:true },
+        { mode:'cabinet-loading', role:'leader', width:390, cabinetLoading:true, reducedMotion:'no-preference' },
         { mode:'academy-loading-browser', width:390, searchBack:'browser', academyLoading:'verify' },
         { mode:'academy-loading-telegram', width:390, searchBack:'telegram', academyLoading:'verify' },
         { mode:'academy-timing', width:390, searchBack:'telegram', academyLoading:'measure' },
@@ -1294,7 +1334,7 @@ async function scenario(browser, role, membership, width, variant = 'content', o
     }
     const issues = results.flatMap(result => result.audits.flatMap(audit => [...audit.unnamed.map(target => ({ scenario: result.name, stage: audit.stage, type: 'unnamed', target })), ...audit.smallTargets.map(target => ({ scenario: result.name, stage: audit.stage, type: 'touch', ...target }))]));
     const glassIssues = results.flatMap(result => result.audits.filter(audit => audit.blurSupported && !audit.reducedTransparency).flatMap(audit => audit.floatingNavigation.filter(surface => surface.opaque || !surface.ownBlur).map(surface => ({scenario:result.name, stage:audit.stage, ...surface}))));
-    const borderIssues = results.flatMap(result => result.audits.flatMap(audit => [...audit.framedControls.map(target => ({scenario:result.name,stage:audit.stage,target,type:'control-frame'})), ...audit.framedPanels.map(target => ({scenario:result.name,stage:audit.stage,target,type:'panel-frame'})), ...audit.flatSelections.map(target => ({scenario:result.name,stage:audit.stage,target,type:'flat-selection'})), ...audit.gradientsOnSecondary.map(target => ({scenario:result.name,stage:audit.stage,target,type:'secondary-gradient'}))]));
+    const borderIssues = results.flatMap(result => result.audits.flatMap(audit => [...audit.framedControls.map(target => ({scenario:result.name,stage:audit.stage,target,type:'control-frame'})), ...audit.framedPanels.map(target => ({scenario:result.name,stage:audit.stage,target,type:'panel-frame'})), ...audit.gradientsOnSecondary.map(target => ({scenario:result.name,stage:audit.stage,target,type:'secondary-gradient'}))]));
     fs.writeFileSync(path.join(output, microChecks ? 'micro-checks.json' : 'product-checks.json'), JSON.stringify({ results, issues, glassIssues, borderIssues }, null, 2));
     const axeViolations = results.flatMap(result => result.audits).reduce((total, audit) => total + (audit.accessibility?.violations.length || 0), 0);
     console.log(JSON.stringify({ engine: browserEngine, cases: results.length, passed: issues.length === 0 && axeViolations === 0 && (!glassChecks || glassIssues.length === 0) && (!borderlessChecks || borderIssues.length === 0), unnamedControls: issues.filter(i => i.type === 'unnamed').length, smallTargets: issues.filter(i => i.type === 'touch').length,
@@ -1303,7 +1343,7 @@ async function scenario(browser, role, membership, width, variant = 'content', o
     assert.equal(issues.length, 0, 'Visible controls need accessible names and at least 44px targets');
     assert.equal(axeViolations, 0, 'Accessibility violations remain');
     if (glassChecks) assert.equal(glassIssues.length, 0, 'Floating navigation needs translucent materials and its own blur in supported glass mode');
-    if (borderlessChecks) assert.equal(borderIssues.length, 0, 'Borderless surfaces and gradient selections are required');
+    if (borderlessChecks) assert.equal(borderIssues.length, 0, 'Borderless surfaces and quiet secondary controls are required');
   } finally {
     await browser.close();
   }

@@ -47,19 +47,22 @@ async function loadScreenModule(load) {
 }
 
 const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)');
-const opaquePagePreference = window.matchMedia('(prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active)');
 const motionStyles = getComputedStyle(document.documentElement);
 const motionDuration = (name) => Number.parseFloat(motionStyles.getPropertyValue('--motion-' + name)) || 0;
 const MOTION = Object.freeze({
   easing: motionStyles.getPropertyValue('--system-ease').trim() || 'ease-out',
   section: motionDuration('section'),
   page: motionDuration('page'),
-  lens: motionDuration('lens'),
   sheet: motionDuration('sheet'),
   dimmer: motionDuration('fade'),
   settle: motionDuration('reveal'),
   dismiss: motionDuration('dismiss'),
 });
+const sectionEasing = motionStyles.getPropertyValue('--section-ease').trim() || MOTION.easing;
+
+function getViewportTopInset() {
+  return Number.parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
+}
 const elementMotions = new WeakMap();
 const liveMotions = new Set();
 function stopMotion(node) {
@@ -151,6 +154,8 @@ function restoreScreenPosition(key, gen, top, afterRestore) {
 // The browser reload replaces this document after a change of account.
 function invalidateSessionRendering() {
   sessionRenderingInvalidated = true;
+  finishPageTransition();
+  clearPageLoading();
   viewGen++;
   queuedNavigation = null;
   queuedRender = null;
@@ -158,8 +163,7 @@ function invalidateSessionRendering() {
   pendingSectionAction = null;
 }
 
-// Queue intent before changing application state. A fast third tap replaces
-// the second queued tap, while the page already moving completes normally.
+// Settle an interrupted cover before the next navigation changes state.
 function requestNavigation(action) {
   if (sessionRenderingInvalidated) return;
   if (pageSuspended || document.visibilityState === 'hidden') { queuedNavigation = action; queuedRender = null; return; }
@@ -191,7 +195,7 @@ function showPageLoading() {
   clearPageLoading();
   const node = view();
   const destination = screenKey();
-  if (displayedScreenKey !== destination) {
+  if (displayedScreenKey !== destination && displayedScopeKey !== screenScopeKey()) {
     // Only the fresh server response may fill a private screen.
     setView('<div class="section-refresh" role="status">Загружаем…</div>' +
       '<div class="section-skeleton" aria-hidden="true"><span></span><span></span><span></span></div>',
@@ -204,29 +208,32 @@ function showPageLoading() {
     node.innerHTML = '<div class="screen-loading" role="status"><span class="screen-loading__spinner" aria-hidden="true"></span><span>Загрузка…</span></div>';
     return;
   }
-  // Do not let controls from another region submit using the new region ID.
-  // Navigation and scrolling remain available; this lock ends before motion.
-  if (displayedScopeKey !== screenScopeKey()) {
+  // Keep the outgoing section visible while the target loads. Its controls
+  // must not run after the selected section has changed.
+  if (displayedScreenKey !== destination) {
     const modalBaseline = modalBackgroundState.find(entry => entry[0] === node);
-    pendingViewInert = {node, original:modalBaseline ? modalBaseline[1] : node.inert}; node.inert = true;
+    pendingViewInert = {node, original:modalBaseline ? modalBaseline[1] : node.inert,
+      hadFocus:node.contains(document.activeElement)};
+    node.inert = true;
   }
   pageLoading = document.createElement('div');
   pageLoading.className = 'page-loading';
   pageLoading.setAttribute('role', 'status');
   pageLoading.setAttribute('aria-label', 'Загрузка раздела');
   pageLoading.innerHTML = '<span class="screen-loading__spinner" aria-hidden="true"></span>';
-  pageLoading.style.cssText = 'position:fixed;right:18px;top:' + Math.max(12, (document.querySelector('.topbar')?.getBoundingClientRect().bottom || 0) + 8) + 'px;pointer-events:none;z-index:30';
   document.body.appendChild(pageLoading);
 }
 function makePageGhost(node) {
   const rect = node.getBoundingClientRect();
-  const headerBottom = Math.max(0, document.querySelector('.topbar')?.getBoundingClientRect().bottom || 0);
-  const tabs = document.getElementById('tabs');
-  const dockTop = tabs && !tabs.hidden && getComputedStyle(tabs).getPropertyValue('--rail').trim() !== '1' ? tabs.getBoundingClientRect().top : window.innerHeight;
-  const bottom = dockTop > headerBottom ? Math.min(window.innerHeight, dockTop) : window.innerHeight;
+  const viewport = window.visualViewport;
+  const top = Math.max(getViewportTopInset(), viewport?.offsetTop || 0);
+  const bottom = viewport ? Math.min(window.innerHeight, viewport.offsetTop + viewport.height) : window.innerHeight;
   const shell = document.createElement('div');
   shell.className = 'page-ghost'; shell.inert = true; shell.setAttribute('aria-hidden', 'true');
-  shell.style.cssText = 'position:fixed;pointer-events:none;overflow:hidden;contain:layout paint;z-index:2;left:0;right:0;top:' + headerBottom + 'px;height:' + Math.max(0,bottom-headerBottom) + 'px';
+  shell.style.top = top + 'px';
+  shell.style.height = Math.max(0, bottom - top) + 'px';
+  shell.style.setProperty('--page-cover-top', top + 'px');
+  shell.style.setProperty('--page-cover-scene-height', window.innerHeight + 'px');
   const page = document.createElement('div');
   page.className = node.className + ' page-ghost__page';
   page.dataset.screen = node.dataset.screen || '';
@@ -243,6 +250,15 @@ function makePageGhost(node) {
     properties.forEach(([property,value]) => child.style.setProperty(property,value));
     if (width && height) { child.style.width = width + 'px'; child.style.height = height + 'px'; child.style.boxSizing = 'border-box'; }
   }
+  for (const media of node.querySelectorAll('audio,video')) media.pause();
+  for (const frame of node.querySelectorAll('iframe')) {
+    const bounds = frame.getBoundingClientRect();
+    const placeholder = document.createElement('div');
+    placeholder.className = 'page-ghost__media';
+    placeholder.style.width = bounds.width + 'px';
+    placeholder.style.height = bounds.height + 'px';
+    frame.replaceWith(placeholder);
+  }
   for (const child of node.querySelectorAll('*')) {
     for (const attr of Array.from(child.attributes)) {
       if (attr.name === 'id' || attr.name === 'name' || attr.name === 'for' || attr.name === 'autofocus' || attr.name.startsWith('data-') || attr.name.startsWith('on')) child.removeAttribute(attr.name);
@@ -252,9 +268,13 @@ function makePageGhost(node) {
   while (node.firstChild) page.appendChild(node.firstChild);
   // Moving real image nodes preserves decoded resources and never fetches a
   // second copy. The fixed clipped layer is outside the document flow.
-  page.style.cssText = 'position:absolute;left:' + rect.left + 'px;top:' + (rect.top-headerBottom) + 'px;width:' + rect.width + 'px;max-width:none;margin:0;min-height:' + rect.height + 'px;box-sizing:border-box;animation:none';
-  shell.appendChild(page); document.body.appendChild(shell);
-  return {shell, page};
+  page.style.cssText = 'position:absolute;left:' + rect.left + 'px;top:' + (rect.top - top) + 'px;width:' + rect.width + 'px;max-width:none;margin:0;min-height:' + rect.height + 'px;box-sizing:border-box;animation:none';
+  const cover = document.createElement('div');
+  cover.className = 'page-cover';
+  cover.innerHTML = '<div class="page-cover__scene"></div>';
+  shell.append(page, cover);
+  document.body.appendChild(shell);
+  return {shell, cover};
 }
 function finishPageTransition() {
   const transition = pageTransition;
@@ -265,47 +285,33 @@ function finishPageTransition() {
   for (const animation of transition.animations) animation.cancel();
   transition.ghost.shell.remove();
   transition.node.style.transform = '';
-  transition.node.style.willChange = '';
   transition.node.removeAttribute('data-page-transition');
-  document.body.classList.remove('page-transition-active');
   scrollTrackingPaused = false;
+  document.dispatchEvent(new Event('cabinet:section-settled'));
   // A synchronous setView is followed by renderer event bindings. Give them
   // their turn before executing the next requested navigation.
   Promise.resolve().then(flushNavigation);
 }
 function beginPageTransition(node, ghost, direction) {
   const sign = direction === 'left' ? -1 : 1;
-  const distance = Math.max(1, Math.min(node.getBoundingClientRect().width, window.innerWidth));
-  const nested = Boolean(direction);
-  const duration = nested ? MOTION.page : MOTION.section;
+  const start = 'translate3d(' + (sign * document.documentElement.clientWidth) + 'px,0,0)';
+  const duration = direction ? MOTION.page : MOTION.section;
   const transition = {node,ghost,animations:[],timer:0};
   pageTransition = transition;
   node.dataset.pageTransition = 'incoming';
-  document.body.classList.add('page-transition-active');
-  if (nested) node.style.transform = 'translate3d(' + (sign*distance) + 'px,0,0)';
-  node.style.willChange = nested ? 'transform' : 'opacity';
-  // The document clips horizontal overflow. A clip-path here would create a
-  // backdrop root and flatten glass panels until the transition ends.
+  node.style.transform = ghost.cover.style.transform = start;
   transition.timer = setTimeout(finishPageTransition, duration + 180);
   return () => {
     if (pageTransition !== transition) return;
     if (motionPreference.matches || pageSuspended || document.visibilityState === 'hidden') { finishPageTransition(); return; }
-    const options = nested ? {duration} : {duration, easing:'linear'};
-    // Keep headings from the two screens from showing through each other.
-    const swap = .43;
-    const outgoingFrames = nested
-      ? [{transform:'translate3d(0,0,0)'}, {transform:'translate3d(' + (-sign*distance) + 'px,0,0)'}]
-      : [{opacity:1, easing:'ease-in'}, {opacity:0, offset:swap}, {opacity:0}];
-    const incomingFrames = nested
-      ? [{transform:'translate3d(' + (sign*distance) + 'px,0,0)'}, {transform:'translate3d(0,0,0)'}]
-      : [{opacity:0}, {opacity:0, offset:swap, easing:MOTION.easing}, {opacity:1}];
-    const outgoing = animateSurface(ghost.page, outgoingFrames, options);
-    const incoming = animateSurface(node, incomingFrames, options);
-    transition.animations = [outgoing,incoming].filter(Boolean);
+    const frames = [{transform:start}, {transform:'translate3d(0,0,0)'}];
+    transition.animations = [ghost.cover, node].map(surface => animateSurface(surface, frames,
+      {duration, easing:sectionEasing, fill:'forwards'})).filter(Boolean);
     if (!transition.animations.length) { finishPageTransition(); return; }
     Promise.all(transition.animations.map(animation => animation.finished.catch(() => {}))).then(() => { if (pageTransition === transition) finishPageTransition(); });
   };
 }
+window.addEventListener('resize', finishPageTransition, {passive:true});
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') finishPageTransition();
   else flushNavigation();
@@ -389,7 +395,6 @@ function associateFieldLabels(root) {
 function setView(html, gen, {skeleton = false} = {}) {
   if (sessionRenderingInvalidated || (gen !== undefined && gen !== viewGen)) throw STALE_RENDER;
   if (disconnectFeed) { disconnectFeed(); disconnectFeed = null; }
-  disposeMessengerScreen();
   finishStartup();
   const node = view();
   const cabinet = (state.cabinetMode || 'personal') + ':' + (state.regionId || '');
@@ -402,12 +407,13 @@ function setView(html, gen, {skeleton = false} = {}) {
   let restoreTop = null;
   if (skeleton) restoreTop = 0;
   else if (screenChanged || node.dataset.skeleton === 'true') restoreTop = screenPositions.get(nextScreenKey) || 0;
-  const returnViewFocus = screenChanged && node.contains(document.activeElement);
+  const returnViewFocus = screenChanged && (node.contains(document.activeElement) || pendingViewInert?.hadFocus);
   clearPageLoading();
   const canSlide = changed && displayedScreenKey && displayedScopeKey === nextScopeKey && node.children.length &&
-    (from || !opaquePagePreference.matches) && !motionPreference.matches && !pageSuspended &&
+    !node.dataset.skeleton && !motionPreference.matches && !pageSuspended &&
     document.visibilityState !== 'hidden' && typeof node.animate === 'function';
-  const ghost = canSlide && node.dataset.screen !== 'messenger' && !node.querySelector('.ball-course') ? makePageGhost(node) : null;
+  const ghost = canSlide ? makePageGhost(node) : null;
+  disposeMessengerScreen({preserveView:Boolean(ghost)});
   scrollTrackingPaused = true;
   displayedScreenKey = nextScreenKey;
   displayedScopeKey = nextScopeKey;
@@ -446,9 +452,6 @@ function setView(html, gen, {skeleton = false} = {}) {
   on('[data-section-go]', 'click', event => goSection(event.currentTarget.dataset.sectionGo), node);
   const managementBack = node.querySelector('#backToManagement');
   if (managementBack) managementBack.onclick = returnFromRegion;
-  // WAAPI owns the surface transform, so CSS never runs a second animation.
-  node.classList.remove('view--enter', 'view--from-right', 'view--from-left');
-  node.style.animation = 'none';
   const startMotion = ghost ? beginPageTransition(node, ghost, from) : null;
   restoreScreenPosition(nextScreenKey, gen, restoreTop, () => {
     if (returnViewFocus && document.activeElement === document.body && !document.body.classList.contains('has-modal')) {
@@ -495,7 +498,7 @@ function on(selector, event, handler, root) {
 
 export {
   MOTION, STALE_RENDER, animateSurface, associateFieldLabels, cabinetSections,
-  displayedScreenKey, finishPageTransition, invalidateSessionRendering, loadScreenModule, motionPreference, on, pageTransition,
+  displayedScreenKey, finishPageTransition, getViewportTopInset, invalidateSessionRendering, loadScreenModule, motionPreference, on, pageTransition,
   pendingSectionAction, pendingViewInert, registerFeedCleanup, rememberSectionAction,
   requestNavigation, screenKey, screenScopeKey, setView, showPageLoading,
   startRender, stopMotion,

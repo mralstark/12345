@@ -10,7 +10,7 @@ import {
   compactAction, esc
 } from "./format.js";
 import {
-  MOTION, animateSurface, associateFieldLabels, displayedScreenKey, motionPreference, pendingViewInert,
+  MOTION, animateSurface, associateFieldLabels, displayedScreenKey, finishPageTransition, motionPreference, pendingViewInert,
   screenKey, startRender, stopMotion,
   viewGen
 } from "../core/navigation.js";
@@ -226,6 +226,7 @@ function protectDraft(dialog, cancel, hasDraft, title, onDiscard) {
 }
 
 function modal(title, bodyHtml, onMount, onDismiss) {
+  finishPageTransition();
   modalRevision++;
   closeModal(true);
   modalReturnFocus = document.activeElement;
@@ -251,7 +252,7 @@ function modal(title, bodyHtml, onMount, onDismiss) {
   if (onMount) onMount(root);
   associateFieldLabels(root);
   document.body.classList.add('has-modal');
-  modalBackgroundState = Array.from(document.querySelectorAll('.topbar, #view, #tabs, .article-overlay'), node => [node, node.inert]);
+  modalBackgroundState = Array.from(document.querySelectorAll('#impersonationBanner, #view, #tabs, .article-overlay'), node => [node, node.inert]);
   modalBackgroundState.forEach(([node]) => { node.inert = true; });
   const dialog = root.querySelector('.modal');
   backdrop.style.animation = 'none'; dialog.style.animation = 'none';

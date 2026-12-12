@@ -82,8 +82,8 @@ function reopenBrowserCabinet() {
   forgetMessengerAccount();
   closeModal(true);
   document.getElementById('view')?.replaceChildren();
-  document.querySelectorAll('.page-ghost').forEach(node => node.remove());
-  document.querySelector('.topbar')?.setAttribute('hidden', '');
+  document.getElementById('impersonationBanner')?.setAttribute('hidden', '');
+  document.getElementById('impersonationName')?.replaceChildren();
   document.getElementById('tabs')?.setAttribute('hidden', '');
   location.reload();
 }

@@ -38,7 +38,7 @@ async function renderCells(gen) {
   const rows = data.items.length ? data.items.map((cell) =>
     '<button type="button" class="card cell" data-cell="' + cell.id + '">' +
     '<span class="cell__head"><span class="cell__name">' + esc(cell.name) + '</span>' +
-    '<span class="row__chev">›</span></span>' +
+    tabIcon('chevron') + '</span>' +
 
     '<span class="cell__line">' +
     '<span class="cell__chip' + (cell.leader_name ? '' : ' cell__chip--empty') + '">' +
@@ -53,9 +53,11 @@ async function renderCells(gen) {
       ? '<span class="cell__line row__sub">' + iconCalendar() +
         esc(cell.next_event.title) + ' — ' + dateRu(cell.next_event.date) + '</span>'
       : '') +
-    '</button>').join('') : '<div class="empty">Вузовских ячеек в этом отделении нет</div>';
+    '</button>').join('') : '';
 
-  setView('<div class="btn-row"><button class="btn btn--ghost" id="cellsReport">' + tabIcon('download') + 'Скачать отчёт</button></div>' + rows, gen);
+  setView('<div class="btn-row management-actions"><button type="button" class="btn btn--ghost" id="cellsReport">' +
+    tabIcon('download') + 'Скачать отчёт</button></div>' + (rows ? '<div class="management-cell-list">' + rows + '</div>' :
+    '<div class="empty">Вузовских ячеек в этом отделении нет</div>'), gen);
   document.getElementById('cellsReport').onclick = () => openContextReport({kind:'cells', region:String(state.regionId), cell:'', mode:'list'});
 
   on('[data-cell]', 'click', (event) => {

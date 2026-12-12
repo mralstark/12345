@@ -1,5 +1,5 @@
 import {
-  enterMessenger, messengerOwner, renderCabinetSwitch, renderTab, renderTabs, state, tabIcon,
+  enterMessenger, messengerOwner, renderTab, renderTabs, state, tabIcon,
   view, wireWorkQueue,
   workQueueHtml
 } from "../app.js";
@@ -11,7 +11,7 @@ import {
   toast
 } from "../ui/format.js";
 import {
-  STALE_RENDER, loadScreenModule, on, registerFeedCleanup, requestNavigation, screenScopeKey, setView,
+  STALE_RENDER, getViewportTopInset, loadScreenModule, on, registerFeedCleanup, requestNavigation, screenScopeKey, setView,
   startRender,
   viewGen
 } from "../core/navigation.js";
@@ -123,7 +123,7 @@ async function acknowledgeSection(section, cursor, regionId) {
   if (!cursor) return;
   try {
     await api('/me/seen', {method:'POST', body:{section:section, cursor:cursor, region_id:regionId || null}});
-    state.me = await api('/me'); renderTabs(); renderCabinetSwitch();
+    state.me = await api('/me'); renderTabs();
   } catch (error) { console.warn('Не удалось сохранить просмотр раздела'); }
 }
 
@@ -223,13 +223,13 @@ async function renderFeed(gen) {
   rememberArchive = () => {
     interrupts.forEach(name => window.removeEventListener(name, stopRestoring));
     if (!archiveMode() && !recentMark) {
-      const top = Math.max(0, document.querySelector('.topbar')?.getBoundingClientRect().bottom || 0);
+      const top = getViewportTopInset();
       const anchor = nodes.find(node => node.getBoundingClientRect().bottom > top);
       if (anchor) prefs.recentBookmark = {id:anchor.dataset.post, offset:anchor.getBoundingClientRect().top,
         through:Math.min(nodes.length, nodes.indexOf(anchor) + 10)};
     }
     if (!archiveMode() || !loadedThrough || restoring) return;
-    const inset = Math.max(0, document.querySelector('.topbar')?.getBoundingClientRect().bottom || 0);
+    const inset = getViewportTopInset();
     const anchor = Array.from(archive.children).find(card => card.getBoundingClientRect().bottom > inset);
     prefs.bookmark = {through:loadedThrough, id:anchor?.dataset.post, offset:anchor?.getBoundingClientRect().top, y:window.scrollY};
   };

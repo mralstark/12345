@@ -5,10 +5,10 @@
   --motion-fade: 430ms;
   --motion-reveal: 490ms;
   --motion-slide: 590ms;
-  --motion-section: 450ms;
+  --section-ease: cubic-bezier(.24,.48,.22,1);
+  --motion-section: 620ms;
   --motion-page: 680ms;
   --motion-sheet: 680ms;
-  --motion-lens: 780ms;
   --motion-dismiss: 390ms;
   --motion-intro: 880ms;
   --motion-media-fade: 940ms;

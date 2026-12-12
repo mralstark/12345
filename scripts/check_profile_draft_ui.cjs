@@ -2,7 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { launchBrowser } = require('./ui_test_runtime.cjs');
+const { launchBrowser, openAccountAction } = require('./ui_test_runtime.cjs');
 
 const root = path.resolve(__dirname, '../webapp');
 const output = path.resolve(process.argv[2] || path.join(__dirname, '../test-artifacts/profile-draft'));
@@ -53,7 +53,7 @@ async function check(browser, host) {
   page.setDefaultTimeout(5000);
   page.on('pageerror', e => errors.push(e.message));
   const edit = page.locator('#pEdit'), faculty = page.locator('#pFaculty'), save = page.locator('#pSave');
-  const go = tab => page.locator(tab === 'profile' ? '#cabinetProfile' : '#tabs [data-tab="'+tab+'"]').click();
+  const go = tab => tab === 'profile' ? openAccountAction(page, 'profile') : page.locator('#tabs [data-tab="' + tab + '"]').click();
   const shot = name => page.screenshot({path:path.join(output,host+'-'+name+'.png')});
   async function tap(control) {
     // Scroll as a touch user does before tapping, clear of the fixed bottom navigation.
@@ -125,7 +125,7 @@ async function check(browser, host) {
     await faculty.fill('Мой вариант');
     const peer = await context.newPage();
     await peer.goto(origin);
-    await peer.locator('#cabinetProfile').click();
+    await openAccountAction(peer, 'profile');
     const peerEdit = peer.locator('#pEdit');
     await peerEdit.click();
     await peer.locator('#pFaculty').fill('Из второй вкладки');

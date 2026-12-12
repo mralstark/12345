@@ -14,7 +14,9 @@
     search: 'M20 20l-5-5 M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0',
     back: 'M15 5l-7 7 7 7',
     more: 'M5 12h.01 M12 12h.01 M19 12h.01',
-    send: 'm22 2-7 20-4-9-9-4 20-7ZM22 2 11 13',
+    send: 'M20.2 3.2a.95.95 0 0 1 1.15 1.18l-4.1 15.03a1 1 0 0 1-1.6.46l-4.1-3.78-3.06 2.45a.7.7 0 0 1-1.14-.57l.14-4.47-4.67-1.9a.9.9 0 0 1 .04-1.68L20.2 3.2Zm-3.19 4.3-7.49 5.03 1.98.81 5.51-5.84Z',
+    check: 'm5 12 4 4L19 6',
+    checks: 'm3 12 4 4L17 6m-5 9 2 2L22 9',
     file: 'M8 13l6-6a2 2 0 0 1 3 3l-7 7a4 4 0 0 1-6-6l9-9',
     mic: 'M9 10V6a3 3 0 0 1 6 0v4a3 3 0 0 1-6 0 M5 10a7 7 0 0 0 14 0 M12 17v4 M9 21h6',
     close: 'M6 6l12 12 M18 6L6 18',
@@ -29,6 +31,9 @@
     if (cls) node.className = cls;
     if (text !== undefined) node.textContent = text;
     return node;
+  }
+  function initials(name) {
+    return name.trim().split(/\s+/).slice(0, 2).map(part => part[0] || '').join('').toLocaleUpperCase('ru');
   }
   function markedText(text, ranges, excerpt = false) {
     if (!excerpt && !ranges?.length) return text;
@@ -117,7 +122,7 @@
     n.setAttribute('role', 'status');
     return n;
   }
-  const viewKit = {el, markedText, button, field, input, select, status, icon, kinds};
+  const viewKit = {el, initials, markedText, button, field, input, select, status, icon, kinds};
   const volatileDrafts = new Map();
   // File objects are never written to browser storage. A same-document back/forward
   // keeps the selection; reloading lets the author choose the file again.
@@ -307,16 +312,7 @@
         row.setAttribute('aria-current', String(r.id === room?.id));
         const name = roomName(r),
           caption = el('span', 'chat-row-body');
-        const avatar = el(
-          'span',
-          'chat-avatar',
-          name
-            .split(/\s+/)
-            .slice(0, 2)
-            .map((p) => p[0] || '')
-            .join('')
-            .toLocaleUpperCase('ru')
-        );
+        const avatar = el('span', 'chat-avatar', initials(name));
         avatar.setAttribute('aria-hidden', 'true');
         const subtitle = [
           r.pinned ? 'Закреплён' : '',
@@ -330,6 +326,7 @@
           .join(' · ');
         caption.append(el('strong', '', name), el('small', '', subtitle));
         row.append(avatar, caption);
+        const meta = el('span', 'chat-row-side');
         const when = r.last_activity_at && new Date(r.last_activity_at);
         if (when && Number.isFinite(when.getTime())) {
           const today = when.toDateString() === new Date().toDateString();
@@ -342,13 +339,14 @@
             ).format(when)
           );
           t.dateTime = when.toISOString();
-          row.append(t);
+          meta.append(t);
         }
         if (r.unread) {
           const n = el('span', 'chat-badge', r.unread > 99 ? '99+' : r.unread);
           n.setAttribute('aria-label', 'Непрочитанных ' + r.unread);
-          row.append(n);
+          meta.append(n);
         }
+        if (meta.childElementCount) row.append(meta);
         rows.append(row);
       }
       if (focused) rows.querySelector('[data-room="' + Number(focused) + '"]')?.focus({preventScroll: true});
@@ -950,22 +948,26 @@
     vv?.addEventListener('resize', layout, {signal});
     vv?.addEventListener('scroll', layout, {signal});
     window.addEventListener('resize', layout, {signal});
+    document.addEventListener('cabinet:section-settled', layout, {signal});
     layout();
     const observer = window.ResizeObserver ? new ResizeObserver(layout) : null;
-    for (const n of [document.getElementById('tabs'), document.querySelector('.topbar')])
+    for (const n of [document.getElementById('tabs'), document.getElementById('impersonationBanner')])
       if (n) observer?.observe(n);
     void tick();
     return {
-      dispose() {
+      dispose({preserveView = false} = {}) {
+        const keepSnapshot = preserveView && root.closest('.page-ghost') !== null;
         clearTimeout(timer);
         observer?.disconnect();
         life.abort();
-        active?.dispose();
+        active?.dispose({preserveView: keepSnapshot});
         releaseBack?.();
         if (dialog?.isConnected) ctx.closeModal(true);
-        root.classList.remove('chat-open');
-        root.style.removeProperty('--chat-height');
-        root.replaceChildren();
+        if (!keepSnapshot) {
+          root.classList.remove('chat-open');
+          root.style.removeProperty('--chat-height');
+          root.replaceChildren();
+        }
       }
     };
   }

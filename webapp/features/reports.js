@@ -7,11 +7,11 @@ import {
   wireDownloadLink
 } from "../core/http.js";
 import {
-  dateRu, esc, money,
+  dateRu, esc, managementMetrics, money,
   toast
 } from "../ui/format.js";
 import {
-  motionPreference, on, requestNavigation, screenScopeKey, setView, startRender,
+  getViewportTopInset, motionPreference, on, requestNavigation, screenScopeKey, setView, startRender,
   viewGen
 } from "../core/navigation.js";
 import {
@@ -28,12 +28,14 @@ import {
 async function renderAnalytics(gen) {
   const period = state.analyticsPeriod;
   const data = await api('/analytics/regions?period=' + period.kind + '&offset=' + period.offset);
-
-  const head = '<tr><th>Регион</th><th class="num">Состав</th><th class="num">Новых</th><th class="num">Баланс</th>' +
-    '<th class="num">Доходы</th><th class="num">Расходы</th><th class="num">Мероприятия<br><small>проведено / всего</small></th></tr>';
+  const previousFocus = document.activeElement;
+  const headings = ['Состав', 'Новых', 'Баланс', 'Доходы', 'Расходы'];
+  const head = '<tr><th scope="col">Регион</th>' + headings.map(label => '<th scope="col" class="num">' + label + '</th>').join('') +
+    '<th scope="col" class="num">Мероприятия<br><small>проведено / всего</small></th></tr>';
   const body = data.items.map((row) =>
-    '<tr data-region="' + row.region_id + '"><th scope="row"><button type="button" class="analytics-region">' + esc(row.region) + '</button>' +
-    '<div class="row__sub">' + esc(row.leader || '—') + '</div></th>' +
+    '<tr data-region="' + row.region_id + '"><th scope="row"><button type="button" class="analytics-region"><span>' +
+    esc(row.region) + '</span>' + tabIcon('chevron') + '</button>' +
+    (row.leader ? '<div class="row__sub">' + esc(row.leader) + '</div>' : '') + '</th>' +
     '<td class="num">' + row.members_total + '</td>' +
     '<td class="num">' + row.new_members + '</td>' +
     '<td class="num">' + money(row.balance) + '</td>' +
@@ -42,20 +44,19 @@ async function renderAnalytics(gen) {
     '<td class="num">' + row.events_done + ' / ' + row.events_total + '</td></tr>').join('');
 
   setView(workQueueHtml() +
-    periodControls(period, 'an') +
-    '<details class="inline-help"><summary>Как считаются новые участники</summary><p>Новых — действующие участники, у которых дата вступления корпорантом попадает в выбранный период. После одобрения анкеты и сохранения этой даты показатель обновляется. Создание аккаунта само по себе его не меняет.</p></details>' +
-    '<div class="grid">' +
-    '<div class="stat"><div class="stat__label">Регионов</div><div class="stat__value">' + data.items.length + '</div></div>' +
-    '<div class="stat"><div class="stat__label">Всего людей</div><div class="stat__value">' + (data.totals.members || 0) + '</div></div>' +
-    '<div class="stat"><div class="stat__label">Новых · ' + esc(data.period_label) + '</div><div class="stat__value">' + (data.totals.new_members || 0) + '</div></div>' +
-    '<div class="stat"><div class="stat__label">Суммарный баланс</div><div class="stat__value">' + money(data.totals.balance || 0) + '</div></div>' +
-    '<div class="stat"><div class="stat__label">Мероприятий · ' + esc(data.period_label) + '</div><div class="stat__value">' + (data.totals.events || 0) + '</div></div>' +
-    '</div>' +
-    '<div class="card"><div class="card__title">Сравнение регионов · ' + esc(data.period_label) + '</div>' +
-    '<div class="table-scroll" role="region" aria-label="Сравнение регионов: таблица с горизонтальной прокруткой" tabindex="0"><table><thead>' + head + '</thead><tbody>' + body + '</tbody></table></div></div>'
+    periodControls(period, 'an', data.period_label) +
+    managementMetrics([
+      ['Регионов', data.items.length], ['Всего участников', data.totals.members || 0],
+      ['Новых участников', data.totals.new_members || 0], ['Мероприятий', data.totals.events || 0],
+      ['Баланс за всё время', money(data.totals.balance || 0)],
+    ]) +
+    '<section class="card analytics-comparison"><h2 class="card__title">Сравнение регионов</h2>' +
+    (body ? '<div class="table-scroll" role="region" aria-label="Сравнение регионов: таблица с горизонтальной прокруткой" tabindex="0">' +
+      '<table><thead>' + head + '</thead><tbody>' + body + '</tbody></table></div>' :
+      '<p class="empty">Нет доступных регионов</p>') + '</section>'
   , gen);
 
-  bindPeriod(period, 'an', () => startRender(renderAnalytics));
+  bindPeriod(period, 'an', () => startRender(renderAnalytics), previousFocus);
   if (gen !== viewGen) return;
   wireWorkQueue();
   on('tr[data-region]', 'click', (event) => {
@@ -124,7 +125,7 @@ async function renderReports(gen) {
     analytics:'К аналитике', dashboard:'К сводке', regions:'К регионам'})[destination.tab] || 'Назад';
   setView('<header class="screen-heading"><h1>' + (cellOnly ? 'Отчёт по операциям' : 'Отчёты') + '</h1></header>' +
     '<button class="btn btn--small btn--ghost guide-back" id="reportBack">' + tabIcon('arrowLeft') + esc(returnLabel) + '</button>' +
-    '<section class="card"><div class="field"><label for="rpKind">Что скачать</label><select id="rpKind" aria-describedby="rpHelp">' +
+    '<section class="card report-form"><div class="report-form__fields"><div class="field"><label for="rpKind">Что скачать</label><select id="rpKind" aria-describedby="rpHelp">' +
     kinds.map(option).join('') + '</select></div>' +
     '<div class="field" id="rpModeField" hidden><label for="rpMode">Содержание отчёта</label><select id="rpMode">' +
     [['list','Список ячеек'],['members','Численность и состав'],['finance','Финансы'],['all','Всё вместе']].map(option).join('') + '</select></div>' +
@@ -133,8 +134,8 @@ async function renderReports(gen) {
     '<div class="field" id="rpCellField" hidden><label for="rpCell">Ячейка</label><select id="rpCell"></select><div id="rpCellStatus" role="status"></div></div>' +
     '<div class="field" id="rpPeriodField"><label for="rpPeriod">Период</label><select id="rpPeriod">' +
     [['month','Текущий месяц'],['semester','Текущий семестр'],['year','Текущий год'],['all','За всё время']].map(option).join('') + '</select></div>' +
-    '<div class="field" id="rpMonthField" hidden><label for="rpMonth">Месяц плана</label><input type="month" id="rpMonth" min="2000-01" max="2100-12" /></div>' +
-    '<p id="rpHelp" class="row__sub"></p><div class="field"><span id="rpFormatLabel">Подготовить отчёт</span><div class="btn-row" role="group" aria-labelledby="rpFormatLabel"><button class="btn" id="rpXlsx">Excel</button>' +
+    '<div class="field" id="rpMonthField" hidden><label for="rpMonth">Месяц плана</label><input type="month" id="rpMonth" min="2000-01" max="2100-12" /></div></div>' +
+    '<p id="rpHelp" class="row__sub"></p><div class="field report-form__formats"><span id="rpFormatLabel">Формат файла</span><div class="btn-row management-actions" role="group" aria-labelledby="rpFormatLabel"><button class="btn" id="rpXlsx">Excel</button>' +
     '<button class="btn btn--ghost" id="rpPdf">PDF</button></div></div><div id="rpResult" aria-live="polite"></div></section>', gen);
   document.getElementById('reportBack').onclick = backFromReport;
   const field = id => document.getElementById(id);
@@ -262,8 +263,15 @@ async function renderReports(gen) {
       if ([document.body,buildButton,pdf].includes(document.activeElement)) {
         link.focus({preventScroll:true});
         const bounds = link.getBoundingClientRect();
-        if (bounds.bottom > field('tabs').getBoundingClientRect().top - 8 || bounds.top < document.querySelector('.topbar').getBoundingClientRect().bottom + 8)
+        const viewport = window.visualViewport, visibleTop = viewport?.offsetTop || 0;
+        const dock = field('tabs');
+        let visibleBottom = viewport ? visibleTop + viewport.height : window.innerHeight;
+        if (dock?.getClientRects().length && getComputedStyle(dock).getPropertyValue('--rail').trim() !== '1') {
+          visibleBottom = Math.min(visibleBottom, dock.getBoundingClientRect().top);
+        }
+        if (bounds.bottom > visibleBottom - 8 || bounds.top < Math.max(getViewportTopInset(), visibleTop) + 8) {
           link.scrollIntoView({block:'center', behavior:motionPreference.matches ? 'instant' : 'smooth'});
+        }
       }
     } catch (error) { if (current()) result.textContent = 'Не удалось подготовить файл. ' + error.message; }
     finally { busy = false; if (current()) availability(); }

@@ -15,10 +15,9 @@ import {
   toast
 } from "./ui/format.js";
 import {
-  MOTION, animateSurface, cabinetSections, displayedScreenKey, finishPageTransition,
+  cabinetSections, displayedScreenKey, finishPageTransition,
   loadScreenModule, motionPreference, on, pageTransition, pendingSectionAction, rememberSectionAction,
   requestNavigation, screenKey, screenScopeKey, setView, showPageLoading, startRender,
-  stopMotion,
   viewGen
 } from "./core/navigation.js";
 import {
@@ -135,7 +134,7 @@ function tabsConfig() {
 
 function availableCabinetSections() {
   if (state.cabinetMode === 'personal') {
-    // The profile has a permanent place in the header.
+    // The profile is a personal route and an account action in Sections.
     return [
       { id: 'home', label: 'Новости', badge: (state.me.counters || {}).news },
       { id: 'tasks', label: 'Задачи', badge: (state.me && state.me.counters || {}).new_tasks },
@@ -226,6 +225,7 @@ const TAB_ICON_PATHS = {
   search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/>',
   arrowLeft: '<path d="m10 5-7 7 7 7M3 12h18"/>',
   arrowRight: '<path d="m14 5 7 7-7 7M3 12h18"/>',
+  logout: '<path d="M11 4H5v16h6m4-12 4 4-4 4m-6-4h10"/>',
   key: '<circle cx="7.5" cy="7.5" r="4.5"/><path d="m10.7 10.7 9 9m-5.5-5.5 2-2m.7 4.7 2-2"/>',
   link: '<path d="M10 13a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1.5 1.5M14 11a4 4 0 0 0-5.7 0l-3 3a4 4 0 1 0 5.7 5.7l1.5-1.5"/>',
   repeat: '<path d="M20 6v5h-5m5 0a8 8 0 1 0-2 7"/>',
@@ -303,131 +303,20 @@ function navigationCapacity() {
   return innerWidth < 430 && parseFloat(getComputedStyle(document.documentElement).fontSize) >= 20 ? 3 : NAV_SLOTS;
 }
 
-const lensPhases = [0,.12,.18,.3,.44,.54,.66,.72,.84,.9,1];
-let travelingLens = null;
-let pulsingTabIcon = null;
-
-// Подложка живёт отдельно от кнопок, сохраняя физическую область касания.
-function moveTabMarker(tabs) {
-  if (!tabs || !tabs.isConnected) return;
+const dock = document.getElementById('tabs');
+function syncDockLayout() {
   const capacity = navigationCapacity();
   document.documentElement.classList.toggle('large-navigation', capacity === 3);
-  if (tabs.dataset.capacity && Number(tabs.dataset.capacity) !== capacity && state.me) {
+  if (dock.dataset.capacity && Number(dock.dataset.capacity) !== capacity && state.me) {
     renderTabs();
     return;
   }
-  document.documentElement.style.setProperty('--dock-height', tabs.getBoundingClientRect().height + 'px');
-  let marker = tabs.querySelector('.tabs__marker');
-  if (!marker) {
-    marker = document.createElement('span');
-    marker.className = 'tabs__marker';
-    tabs.appendChild(marker);
-  }
-  const active = tabs.querySelector('.tab--active');
-  if (!active || !tabs.getClientRects().length) {
-    stopMotion(marker);
-    stopMotion(pulsingTabIcon);
-    pulsingTabIcon = null;
-    marker.style.opacity = '0';
-    marker.dataset.target = '';
-    delete marker.dataset.traveling;
-    return;
-  }
-  const inset = 2;
-  const width = Math.max(0, active.offsetWidth - inset * 2);
-  const height = Math.max(0, active.offsetHeight - inset * 2);
-  const x = active.offsetLeft - marker.offsetLeft + inset;
-  const y = active.offsetTop - marker.offsetTop + inset;
-  marker.style.bottom = 'auto';
-  const target = [x, y, width, height].join(':');
-  const nextTab = active.dataset.tab || active.id;
-  const changesTab = marker.dataset.destination !== nextTab;
-  marker.dataset.destination = nextTab;
-  if (marker.dataset.target === target && marker.style.opacity === '1') {
-    if (changesTab) {
-      stopMotion(pulsingTabIcon);
-      pulsingTabIcon = null;
-    }
-    return;
-  }
-  const visible = marker.style.opacity === '1';
-  const previous = window.getComputedStyle(marker);
-  const previousTransform = previous.transform;
-  const previousWidth = parseFloat(previous.width);
-  const previousHeight = parseFloat(previous.height);
-  const previousOpacity = Number(previous.opacity);
-  stopMotion(marker);
-  marker.style.transition = 'none';
-  marker.style.opacity = '1';
-  marker.style.height = height + 'px';
-  marker.style.width = width + 'px';
-  marker.style.transform = 'translate(' + x + 'px,' + y + 'px)';
-  marker.dataset.target = target;
-  marker.setAttribute('aria-hidden', 'true');
-  if (!visible || motionPreference.matches || previousTransform === 'none' ||
-      typeof DOMMatrixReadOnly !== 'function' || !(width && height && previousWidth && previousHeight)) {
-    delete marker.dataset.traveling;
-    return;
-  }
-
-  // Keep the lens on its rendered center when a second tap interrupts it.
-  // Its dimensions stay fixed during motion, including the stretch.
-  const matrix = new DOMMatrixReadOnly(previousTransform);
-  const startX = matrix.m41 + (previousWidth - width) / 2;
-  const startY = matrix.m42 + (previousHeight - height) / 2;
-  const dx = x - startX;
-  const dy = y - startY;
-  const startScaleX = matrix.m11 * previousWidth / width;
-  const startScaleY = matrix.m22 * previousHeight / height;
-  const horizontal = Math.abs(dx) >= Math.abs(dy);
-  const stretchX = horizontal ? Math.min(.21, Math.abs(dx) * .32 / width, 18 / width) : 0;
-  const stretchY = horizontal ? -.07 : Math.min(.18, Math.abs(dy) * .32 / height);
-  const frames = lensPhases.map(offset => {
-    const time = Math.min(1, offset / .86);
-    // Match the reference's position at the start, middle and end of
-    // the rolling stretch, then leave time for the landing to settle.
-    const distance = 1 - (1 - time) ** 2 * (1 + 1.45 * time);
-    const wave = changesTab && offset < .9 ? Math.sin(Math.PI * offset / .9) : 0;
-    const arrival = changesTab && offset > .55 && offset < 1 ? .085 * Math.sin(Math.PI * (offset - .55) / .45) ** 2 : 0;
-    // Blend out the sampled shape before applying the full new stretch.
-    // This keeps quick reversals from adding one stretch to the next.
-    const shapeTime = Math.min(1, offset / .24);
-    const shape = shapeTime * shapeTime * (3 - 2 * shapeTime);
-    const scaleX = startScaleX * (1 - shape) + (1 + stretchX * wave + arrival) * shape;
-    const scaleY = startScaleY * (1 - shape) + (1 + stretchY * wave + arrival) * shape;
-    const opacity = 1 - Math.max((1 - previousOpacity) * (1 - distance), .24 * wave);
-    return {offset, opacity, transform:`translate(${startX + dx * distance}px,${startY + dy * distance}px) scale(${scaleX},${scaleY})`};
-  });
-  const animation = animateSurface(marker, frames, {duration:MOTION.lens, easing:'linear'});
-  if (animation) {
-    travelingLens = animation;
-    if (changesTab) marker.dataset.traveling = 'true';
-    const settle = () => {
-      if (travelingLens !== animation) return;
-      travelingLens = null;
-      delete marker.dataset.traveling;
-    };
-    animation.finished.then(settle, settle);
-  }
-  if (changesTab) {
-    stopMotion(pulsingTabIcon);
-    pulsingTabIcon = active.querySelector('.tab__icon');
-    animateSurface(pulsingTabIcon, [
-      {transform:'scale(1)', offset:0},
-      {transform:'scale(1.13)', offset:.55},
-      {transform:'scale(1.06)', offset:.76},
-      {transform:'scale(1)', offset:1},
-    ], {duration:MOTION.lens, easing:'linear'});
-  }
+  document.documentElement.style.setProperty('--dock-height', dock.getBoundingClientRect().height + 'px');
 }
 
-// Resize and font loading can change Russian labels and the selected pill.
-if (window.ResizeObserver) {
-  new ResizeObserver(() => moveTabMarker(document.getElementById('tabs')))
-    .observe(document.getElementById('tabs'));
-}
-if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => moveTabMarker(document.getElementById('tabs')));
-window.addEventListener('resize', () => moveTabMarker(document.getElementById('tabs')), {passive:true});
+if (window.ResizeObserver) new ResizeObserver(syncDockLayout).observe(dock);
+document.fonts?.ready.then(syncDockLayout);
+window.addEventListener('resize', syncDockLayout, {passive:true});
 
 function updateDockButton(button, next) {
   for (const name of ['class','aria-label','title','aria-current','aria-describedby']) {
@@ -444,9 +333,7 @@ function updateDockButton(button, next) {
   }
 }
 
-function renderTabs() {
-  syncMessengerIdentity();
-  const items = tabsConfig().filter(({id}) => id !== 'profile');
+function currentDockSection() {
   // В личном кабинете лента новостей — не отдельный пункт панели, а экран,
   // куда уходят с «Главной». Подсвечиваем её, чтобы панель не выглядела
   // так, будто человек нигде.
@@ -455,14 +342,17 @@ function renderTabs() {
   if (state.tab === 'shop' && state.cabinetMode === 'personal') activeId = 'profile';
   // Страница человека — не вкладка: подсвечиваем ту, с которой на неё ушли.
   if (state.tab === 'person') activeId = state.personBackTab || 'home';
-  const profile = document.getElementById('cabinetProfile');
-  if (!profile.hidden && activeId === 'profile') profile.setAttribute('aria-current', 'page');
-  else profile.removeAttribute('aria-current');
-  document.getElementById('browserLogout').hidden = !usesBrowserSession() || (!profile.hidden && state.tab !== 'profile');
-  // Панель всегда из пяти кнопок: не помещается — последняя становится «Ещё».
+  return activeId;
+}
+
+function renderTabs() {
+  syncMessengerIdentity();
+  const sections = tabsConfig();
+  const items = sections.filter(({id}) => id !== 'profile');
+  const activeId = currentDockSection();
   const capacity = navigationCapacity();
-  const visible = items.length > capacity ? items.slice(0, capacity - 1) : items;
-  const hidden = items.length > capacity ? items.slice(capacity - 1) : [];
+  const visible = items.slice(0, capacity - 1);
+  const hidden = items.slice(capacity - 1);
 
   let html = visible.map((item) => {
     const label = esc(item.label);
@@ -479,16 +369,14 @@ function renderTabs() {
       (capped ? '<span class="sr-only" id="' + badgeId + '">Всего новых: ' + count + '</span>' : '') + '</button>';
   }).join('');
 
-  if (hidden.length) {
-    const activeInside = hidden.find((item) => item.id === activeId);
-    const badgeInside = hidden.some((item) => item.badge);
-    const moreLabel = activeInside ? 'Разделы. Открыт раздел «' + esc(activeInside.label) + '»' : 'Разделы';
-    html += '<button type="button" class="tab' + (activeInside ? ' tab--active' : '') + '" id="tabMore" aria-haspopup="dialog"' +
-      ' aria-label="' + moreLabel + '" title="' + moreLabel + '"' + (activeInside ? ' aria-current="page"' : '') +
-      (badgeInside ? ' aria-describedby="tab-more-badge"' : '') + '>' + tabIcon('more') +
-      (badgeInside ? '<span class="tab__dot" aria-hidden="true"></span>' +
-        '<span class="sr-only" id="tab-more-badge">Есть новые уведомления</span>' : '') + '</button>';
-  }
+  const activeInside = !visible.some(item => item.id === activeId) && sections.find(item => item.id === activeId);
+  const badgeInside = hidden.some(item => item.badge) || otherCabinetAlerts(cabinetItems()) > 0;
+  const moreLabel = activeInside ? 'Разделы. Открыт раздел «' + esc(activeInside.label) + '»' : 'Разделы';
+  html += '<button type="button" class="tab' + (activeInside ? ' tab--active' : '') + '" id="tabMore" aria-haspopup="dialog"' +
+    ' aria-label="' + moreLabel + '" title="Разделы"' + (activeInside ? ' aria-current="page"' : '') +
+    (badgeInside ? ' aria-describedby="tab-more-badge"' : '') + '>' + tabIcon('more') +
+    (badgeInside ? '<span class="tab__dot" aria-hidden="true"></span>' +
+      '<span class="sr-only" id="tab-more-badge">Есть новые уведомления</span>' : '') + '</button>';
 
   const tabs = document.getElementById('tabs');
   const focusedControl = tabs.contains(document.activeElement) ? document.activeElement : null;
@@ -512,9 +400,9 @@ function renderTabs() {
     }, tabs);
   }
   tabs.dataset.capacity = capacity;
-  moveTabMarker(tabs);
+  syncDockLayout();
   const more = tabs.querySelector('#tabMore');
-  if (more) more.onclick = () => moreSheet(items, hidden);
+  more.onclick = () => moreSheet(items, hidden);
   // Overflow changes with text size. Keep focus in the dock when a button moves to «Разделы».
   if (!sameLayout && (focusedMore || focusedTab)) {
     const sameTab = focusedTab && tabs.querySelector('[data-tab="' + focusedTab + '"]');
@@ -550,6 +438,11 @@ function goSection(id, scrollOnReselect = false) {
 }
 function moreSheet(items, extraItems) {
   const additional = new Set(extraItems.map(item => item.id));
+  const activeId = currentDockSection();
+  const cabinets = cabinetItems();
+  const current = cabinets.find(item => item.active);
+  const canOpenProfile = state.cabinetMode === 'personal' && state.me?.has_personal_cabinet;
+  const canManageLogin = state.authOptions?.vk || state.authOptions?.vk_mini;
   const actions = [];
   const has = id => items.some(item => item.id === id);
   if (has('finance') && canEdit()) actions.push(
@@ -560,18 +453,35 @@ function moreSheet(items, extraItems) {
   const tail = (badge) => '<span class="more-list__tail">' +
     (badge ? '<span class="more-list__badge" aria-hidden="true">' + (Number(badge) > 99 ? '99+' : esc(badge)) + '</span>' +
       '<span class="sr-only">Новых: ' + esc(badge) + '</span>' : tabIcon('chevron')) + '</span>';
-  modal('Разделы', '<div class="field"><label for="sectionSearch">Найти раздел или действие</label>' +
+  const accountRow = (action, label, icon, suffix = tail(), attrs = '') =>
+    '<button type="button" class="more-list__item" data-account-action="' + action + '" ' + attrs + '>' +
+    icon + '<span class="more-list__label">' + esc(label) + '</span>' + suffix + '</button>';
+  const cabinetAction = current && cabinets.length > 1
+    ? accountRow('switch', current.short, cabinetIcon(current.kind), tail(otherCabinetAlerts(cabinets)),
+      'aria-haspopup="dialog" title="' + esc(current.label + '. Сменить кабинет') + '"')
+    : '';
+  const cabinetContext = current && !cabinetAction && state.cabinetMode !== 'personal'
+    ? '<p class="section-account__context">' + cabinetIcon(current.kind) + '<span>' + esc(current.label) + '</span></p>'
+    : '';
+  const profileAction = canOpenProfile
+    ? accountRow('profile', 'Профиль', tabIcon('profile'), tail(), activeId === 'profile' ? 'aria-current="page"' : '')
+    : '';
+  const sessionActions = (canManageLogin ? accountRow('login', 'Способы входа', tabIcon('key')) : '') +
+    (usesBrowserSession() ? accountRow('logout', 'Выйти из кабинета', tabIcon('logout'), '') : '');
+  const group = (rows) => rows ? '<div class="more-list more-list--sections section-account">' + rows + '</div>' : '';
+  modal('Разделы', cabinetContext + group(cabinetAction + profileAction) +
+    '<div class="field"><label for="sectionSearch">Найти раздел или действие</label>' +
     '<input id="sectionSearch" type="search" placeholder="Отчёт, состав, задачи…" /></div>' +
-    '<div class="more-list more-list--sections">' + actions.map(action =>
+    '<div class="more-list more-list--sections" role="group" aria-label="Разделы и действия">' + actions.map(action =>
       '<button type="button" class="more-list__item" hidden data-action="' + action.id + '" title="' + esc(action.label) +
       '" data-search="' + esc(action.label + ' ' + action.terms) + '">' + tabIcon('plus') +
       '<span class="more-list__label">' + esc(action.label) + '</span>' + tail() + '</button>').join('') + items.map(item =>
-      '<button type="button" class="more-list__item' + (item.id === state.tab ? ' more-list__item--active' : '') + '"' +
-      (item.id === state.tab ? ' aria-current="page"' : '') + (additional.has(item.id) ? '' : ' hidden') +
+      '<button type="button" class="more-list__item' + (item.id === activeId ? ' more-list__item--active' : '') + '"' +
+      (item.id === activeId ? ' aria-current="page"' : '') + (additional.has(item.id) ? '' : ' hidden') +
       ' data-more="' + item.id + '" title="' + esc(item.label) + '">' + tabIcon(item.id) +
       '<span class="more-list__label" data-search="' + esc(item.label + ' ' + (sectionHelp[item.id] || '')) + '">' +
       esc(item.label) + '</span>' + tail(item.badge) + '</button>').join('') +
-    '</div><p id="sectionSearchEmpty" hidden>Ничего не найдено. Попробуйте другое слово.</p>', (root) => {
+    '</div><p id="sectionSearchEmpty" hidden>Ничего не найдено. Попробуйте другое слово.</p>' + group(sessionActions), (root) => {
       document.getElementById('sectionSearch').oninput = event => {
         const words = event.target.value.toLocaleLowerCase('ru').replace(/ё/g, 'е').match(/[а-яa-z0-9]+/g) || []; let found = 0;
         root.querySelectorAll('[data-more],[data-action]').forEach(button => {
@@ -581,9 +491,13 @@ function moreSheet(items, extraItems) {
           button.hidden = words.length ? !matches : !additional.has(button.dataset.more);
           if (!button.hidden) found++;
         });
-        document.getElementById('sectionSearchEmpty').hidden = Boolean(found);
+        document.getElementById('sectionSearchEmpty').hidden = !words.length || Boolean(found);
       };
-      on('[data-more]', 'click', event => { const id = event.currentTarget.dataset.more; closeModal(); goSection(id); }, root);
+      on('[data-account-action="switch"]', 'click', cabinetSheet, root);
+      on('[data-account-action="login"]', 'click', loginSettings, root);
+      on('[data-account-action="logout"]', 'click', logoutBrowser, root);
+      on('[data-account-action="profile"]', 'click', () => { closeModal(true); goSection('profile', true); }, root);
+      on('[data-more]', 'click', event => { const id = event.currentTarget.dataset.more; closeModal(true); goSection(id); }, root);
       on('[data-action]', 'click', event => {
         const action = actions.find(item => item.id === event.currentTarget.dataset.action);
         if (!action) return;
@@ -600,9 +514,9 @@ function managementGuide() {
   const isHome = state.tab === home;
   if (state.tab === 'reports') return '';
   const shortcuts = isHome ? tabsConfig().filter(t => t.id === 'reports' || t.id === 'funding' || (t.id === 'applications' && t.badge > 0)) : [];
-  const parent = !own && state.tab === 'funding' ? 'finance' : home;
-  const parentLabel = parent === 'finance' ? 'К операциям' : own ? 'К аналитике' : 'К сводке';
-  const back = !isHome ? '<button class="btn btn--small btn--ghost guide-back" data-section-go="' + parent + '">' + tabIcon('arrowLeft') + parentLabel + '</button>' : '';
+  const back = !own && state.tab === 'funding'
+    ? '<button class="btn btn--small btn--ghost guide-back" data-section-go="finance">' + tabIcon('arrowLeft') + 'К операциям</button>'
+    : '';
   const regions = !own && hasOwnCabinet() ? '<button class="btn btn--small btn--ghost" id="backToManagement">' + tabIcon('arrowLeft') +
     (regionOrigin?.user === state.me.id && regionOrigin.tab === 'analytics' ? 'К аналитике' : 'Все регионы') + '</button>' : '';
   if (!back && !regions && !shortcuts.length) return '';
@@ -702,43 +616,10 @@ async function logoutBrowser() {
   catch (error) { fail(error); }
 }
 
-function renderCabinetSwitch() {
-  const button = document.getElementById('cabinetSwitch');
-  const items = cabinetItems();
-  const current = items.find((item) => item.active) || items[0] || {kind:'personal',short:'Кабинет'};
-  button.hidden = items.length <= 1;
-  const context = document.getElementById('cabinetContext');
-  context.hidden = !button.hidden || state.cabinetMode === 'personal';
-  context.textContent = context.hidden ? '' : current.label;
-  const profile = document.getElementById('cabinetProfile');
-  profile.hidden = state.cabinetMode !== 'personal' || !state.me.has_personal_cabinet;
-  profile.firstElementChild.textContent = profile.hidden ? '' : (state.me.full_name || '').trim().charAt(0).toUpperCase() || '?';
-  profile.onclick = () => goSection('profile', true);
-  const logout = document.getElementById('browserLogout');
-  logout.onclick = logoutBrowser;
-  const row = button.closest('.topbar__row');
-  row.hidden = button.hidden && context.hidden && profile.hidden && !usesBrowserSession();
-  row.closest('.topbar').classList.toggle('topbar--empty', row.hidden && !state.me.impersonated_by);
-  if (button.hidden) return;
-  // На кнопке — то, что ждёт в ДРУГИХ кабинетах: про текущий человек и так
-  // всё видит по значкам на вкладках.
+function otherCabinetAlerts(items) {
   const others = items.filter(item => !item.active);
-  const elsewhere = others.reduce((sum, item) => sum + item.badge - (item.sharedNews || 0), 0) +
+  return others.reduce((sum, item) => sum + item.badge - (item.sharedNews || 0), 0) +
     Math.max(0, ...others.map(item => item.sharedNews || 0));
-  button.setAttribute('aria-haspopup', 'dialog');
-  button.setAttribute('aria-labelledby', elsewhere ? 'cabinetCurrentName cabinetAlertCount' : 'cabinetCurrentName');
-  button.setAttribute('aria-describedby', 'cabinetSwitchHelp');
-
-  button.innerHTML =
-    cabinetIcon(current.kind) +
-    '<span class="cabinet__label" id="cabinetCurrentName">' + esc(current.short || current.label) + '</span>' +
-    (elsewhere ? ' <span class="cabinet__badge" id="cabinetAlertCount" title="' + esc(String(elsewhere)) + '">' + (elsewhere > 99 ? '99+' : esc(String(elsewhere))) + '</span>' : '') +
-    '<span hidden id="cabinetSwitchHelp">Сменить кабинет. ' + esc(current.label || current.short) +
-    (elsewhere ? '. Новых уведомлений в других кабинетах — ' + esc(String(elsewhere)) : '') + '</span>' +
-    '<svg class="cabinet__chev" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
-    'stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10l5 5 5-5"></path></svg>';
-
-  button.onclick = cabinetSheet;
 }
 
 function cabinetSheet() {
@@ -758,12 +639,10 @@ function cabinetSheet() {
         ? '<svg class="cabinet-row__check" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
           'stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg>'
         : '') +
-      '</span></button>').join('') + '</div>' + (state.authOptions && (state.authOptions.vk || state.authOptions.vk_mini) ? '<button type="button" class="btn btn--ghost btn--block" id="accountLoginSettings">Способы входа</button>' : ''),
+      '</span></button>').join('') + '</div>',
     () => {
-      const settings = document.getElementById('accountLoginSettings');
-      if (settings) settings.onclick = () => loginSettings().catch(fail);
       on('[data-cabinet]', 'click', (event) => {
-        closeModal();
+        closeModal(true);
         switchCabinet(event.currentTarget.dataset.cabinet);
       });
     });
@@ -933,7 +812,6 @@ function switchCabinet(value, ownTab = 'analytics', explicitTab = false) {
   }
   const remembered = cabinetSections.get(screenScopeKey());
   if (!drilldown && !explicitTab && remembered && tabsConfig().some(item => item.id === remembered) && !(value === 'own' && ownTab !== 'analytics')) state.tab = remembered;
-  renderCabinetSwitch();
   renderTabs();
   renderTab();
   });
@@ -1003,8 +881,8 @@ function forgetMessengerAccount() {
   try { sessionStorage.removeItem(messengerDraftKey); } catch (_) {}
 }
 
-function disposeMessengerScreen() {
-  messengerScreen?.dispose();
+function disposeMessengerScreen(options) {
+  messengerScreen?.dispose(options);
   messengerScreen = null;
 }
 
@@ -1185,9 +1063,10 @@ if (tg && typeof tg.onEvent === 'function') tg.onEvent('activated', renewVisible
 
 function renderImpersonationBanner() {
   const banner = document.getElementById('impersonationBanner');
+  const name = document.getElementById('impersonationName');
   if (state.me && state.me.impersonated_by) {
     banner.hidden = false;
-    document.getElementById('impersonationName').textContent = state.me.full_name;
+    name.textContent = state.me.full_name;
     document.getElementById('impersonationExit').onclick = async () => {
       try {
         await api('/me/stop-impersonation', { method: 'POST' });
@@ -1197,6 +1076,7 @@ function renderImpersonationBanner() {
     };
   } else {
     banner.hidden = true;
+    name.textContent = '';
   }
 }
 
@@ -1209,7 +1089,6 @@ function scheduleCountersRefresh() {
 async function refreshMe() {
   state.me = await api('/me');
   renderImpersonationBanner();
-  renderCabinetSwitch();
   renderTabs();
   return state.me;
 }
@@ -1233,7 +1112,6 @@ async function boot() {
   } else state.authOptions = await authOptionsRequest;
   if (vkMini) {
     if (introEl) introEl.classList.add('intro--hidden');
-    document.querySelector('.topbar').hidden = true;
     document.getElementById('tabs').hidden = true;
     if (vkMini.linkToken) {
       let target;
@@ -1278,12 +1156,10 @@ async function boot() {
     const clean = new URL(location.href); clean.searchParams.delete('login_error'); history.replaceState(null,'',clean.pathname + clean.search);
   }
   if ((params.get('view') === 'register' || initialSession?.registration) && !vkMini) {
-    // Незнакомый telegram_id — своя, самодостаточная форма без топбара/
-    // вкладок (см. handlers/start.py, api/routers/register.py). Имени тут
+    // У регистрации отдельная форма без навигации кабинета. Имени тут
     // ещё нет, приветствовать некого — прячем заставку сразу.
     if (introEl) introEl.classList.add('intro--hidden');
-    const topbar = document.querySelector('.topbar');
-    if (topbar) topbar.hidden = true;
+    document.getElementById('tabs').hidden = true;
     const regionParam = params.get('region_id');
     startRender((gen) => renderRegisterView(gen, regionParam ? Number(regionParam) : null));
     return;
@@ -1325,7 +1201,6 @@ async function boot() {
     const stored = JSON.parse(sessionStorage.getItem(profileDraftKey));
     if (stored && (stored.owner !== state.me.id || stored.until <= Date.now())) rememberProfileDraft(null);
   } catch (_) {}
-  document.querySelector('.topbar').hidden = false;
   document.getElementById('tabs').hidden = false;
   const requestedArticle = Number(params.get('article'));
   const requestedPost = Number(params.get('post'));
@@ -1387,7 +1262,6 @@ async function boot() {
     messengerLink = {id:roomId, message_id:Number.isSafeInteger(messageId) && messageId > 0 ? messageId : null};
   }
   renderImpersonationBanner();
-  renderCabinetSwitch();
   renderTabs();
   renderTab();
   if (requestedArticle > 0 && Number.isSafeInteger(requestedArticle)) articleUI.open(requestedArticle).catch(fail);
@@ -1429,7 +1303,7 @@ export {
   beginVkLogin, boot, disposeMessengerScreen, enterMessenger, finishStartup,
   forgetMessengerAccount, goSection, hasOwnCabinet, loginSettings, managementGuide,
   messengerOwner, needRegion, refreshMe, regionQueries, renderBrowserLogin,
-  renderCabinetSwitch, renderTab, renderTabs, returnFromRegion, scheduleCountersRefresh, state,
+  renderTab, renderTabs, returnFromRegion, scheduleCountersRefresh, state,
   switchCabinet, tabIcon, tabsConfig, view, wireMiniPairEntry, wireWorkQueue,
   workQueueHtml
 };

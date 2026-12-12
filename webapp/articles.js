@@ -72,7 +72,7 @@ window.CabinetArticles = function (deps) {
       root.style.height = viewport.height + 'px'; root.style.top = viewport.offsetTop + 'px'; root.style.bottom = 'auto';
     }
     if (viewport) { viewport.addEventListener('resize', resizeViewport); viewport.addEventListener('scroll', resizeViewport); resizeViewport(); }
-    const bg = [document.querySelector('.topbar'),document.getElementById('tabs'),document.getElementById('view')].filter(Boolean);
+    const bg = [document.getElementById('impersonationBanner'),document.getElementById('tabs'),document.getElementById('view')].filter(Boolean);
     const oldInert = bg.map((el) => el.inert);
     bg.forEach((el) => { el.inert = true; });
     const tg = window.Telegram && window.Telegram.WebApp;

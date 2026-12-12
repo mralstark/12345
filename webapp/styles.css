@@ -319,7 +319,7 @@ body {
 
 /* Local neutral stone texture. Gold belongs to actions and selection;
    the background stays graphite and panels supply the optical blur. */
-html { background: var(--bg); scroll-padding-top: 120px; }
+html { background: var(--bg); scroll-padding-top: var(--top-inset); }
 body::before {
   content: "";
   position: fixed;
@@ -338,16 +338,9 @@ body::before {
   filter: none;
 }
 .screen-heading { padding: 4px 0 8px; }
-.skip-link { position: fixed; top: 12px; left: 16px; z-index: 110; padding: 12px 20px; border-radius: 12px; background: var(--button); color: var(--button-text); transform: translateY(-180%); }
+.skip-link { position: fixed; top: calc(var(--top-inset) + 12px); left: 16px; z-index: 110; padding: 12px 20px; border-radius: 12px; background: var(--button); color: var(--button-text); transform: translateY(-180%); }
 .skip-link:focus { transform: none; }
 .screen-heading h1 { margin: 0; font: 400 clamp(2.25rem, 5vw, 3rem)/1.08 "Forum", Georgia, serif; letter-spacing: -.025em; text-wrap: balance; }
-.topbar__identity { display: flex; gap: 12px; align-items: center; min-width: 0; }
-.topbar__person { min-width: 0; }
-.topbar__mark { flex: none; width: 36px; height: 42px; object-fit: contain; opacity: .85; }
-.topbar__actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; flex: 0 1 auto; min-width: 0; }
-.topbar__actions:empty { display: none; }
-.topbar__actions .cabinet { max-width: 100%; }
-#browserLogout { min-height: 44px; min-width: 48px; flex-shrink: 0; padding: 6px 12px; background: transparent; font-size: 0.75rem; white-space: nowrap; }
 
 .card__title,
 .modal__title {
@@ -483,41 +476,6 @@ body::before {
   color: var(--hint);
 }
 
-/* --- Шапка --------------------------------------------------------------- */
-.topbar {
-  position: sticky;
-  top: 0;
-  z-index: 10;
-  background: var(--nav-bg);
-  border-bottom: 1px solid var(--border);
-  /* Сверху добавляем занятое телефоном и Telegram: иначе первое, что стоит в
-     шапке, уезжает под чёлку — заметнее всего с баннером «Вы смотрите как». */
-  padding: calc(var(--space-16) + var(--top-inset)) var(--space-20) var(--space-16);
-}
-
-.topbar__row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-16);
-}
-
-.topbar__title { font-weight: 500;
-  font-family: var(--font-reading);
-  font-size: 1rem;
-  line-height: 1.35;
-  letter-spacing: -.025em;
-  overflow-wrap: break-word;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-.topbar__subtitle { font-size: 0.75rem; color: var(--hint);
-  margin-top: var(--space-4);
-  line-height: 1.4;
-}
-
 /* --- Переключатель кабинетов ---------------------------------------------- */
 /* Был системный <select>: на телефоне открывает окно операционной системы и
    выпадает из вида кабинета. Теперь своя кнопка со своей шторкой — заодно на
@@ -574,35 +532,6 @@ body::before {
   line-height: 1;
   cursor: pointer;
 }
-
-/* Superuser в режиме «войти как» (см. utils.users.resolve_user) — всегда
-   видно, чей это на самом деле кабинет, и как из него выйти.
-   [hidden] обязателен явно: атрибут hidden в браузере реализован как
-   низкоприоритетное правило [hidden]{display:none}, и наш же display:flex
-   ниже иначе его всегда перебивает — баннер был бы виден даже пустым. */
-.impersonation-banner[hidden] { display: none; }
-.impersonation-banner {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-12);
-  /* Скруглением и отбивкой снизу — чтобы читалось как плашка состояния над
-     шапкой, а не как обрезанная полоса, приклеенная к имени под ней. */
-  margin-bottom: var(--space-12);
-  padding: var(--space-8) var(--space-12);
-  border-radius: var(--radius);
-  background: var(--accent-soft);
-  color: var(--text);
-  font-size: 0.8125rem;
-  border: 1px solid var(--rule-strong);
-  flex-wrap: wrap;
-}
-.impersonation-banner .btn--ghost {
-  background: transparent;
-  border: 1px solid var(--rule-strong);
-  color: var(--text);
-}
-
 
 .tabs::-webkit-scrollbar { display: none; }
 
@@ -742,7 +671,6 @@ body::before {
    Та же вёрстка в один столбец, просто на широком экране мобильная колонка
    растягивалась бы во всю ширину монитора — ограничиваем и центрируем,
    без сетки: строки и карточки остаются друг под другом, только шире. */
-.layout-desktop .topbar__row,
 .layout-desktop .tabs,
 .layout-desktop .view {
   max-width: 1080px;
@@ -2326,46 +2254,6 @@ textarea {
    экрана правки ради единственного поля. */
 .link-acts { display: flex; align-items: center; gap: var(--space-8); flex: none; }
 
-/* Смена раздела: короткое проявление со сдвигом на 6 точек. Ровно столько,
-   чтобы глаз понял, что экран сменился, и не столько, чтобы этого ждать.
-   prefers-reduced-motion уважаем: кому движение мешает, тот его не увидит. */
-@keyframes viewEnter {
-  from { opacity: 0; transform: translateY(6px); }
-  to { opacity: 1; transform: none; }
-}
-/* Экран приезжает с той стороны, где стоит его вкладка. Сдвиг небольшой (14
-   точек): это подсказка о направлении, а не проезд через весь экран. */
-@keyframes viewFromRight {
-  from { opacity: 0; transform: translateX(14px); }
-  to { opacity: 1; transform: none; }
-}
-@keyframes viewFromLeft {
-  from { opacity: 0; transform: translateX(-14px); }
-  to { opacity: 1; transform: none; }
-}
-.view--enter { animation: viewEnter var(--motion-reveal) var(--system-ease); }
-.view--from-right { animation-name: viewFromRight; }
-.view--from-left { animation-name: viewFromLeft; }
-
-/* Полоска под активной вкладкой. Лежит поверх сетки кнопок, поэтому и
-   переезжает: сама сетка при смене раздела перерисовывается целиком. */
-.tabs__marker {
-  position: absolute;
-  top: 4px;
-  bottom: 4px;
-  left: 0;
-  z-index: 0;
-  border-radius: 23px;
-  background: var(--accent-soft);
-  transition: transform var(--motion-lens) var(--system-ease), opacity var(--motion-control) var(--system-ease);
-  pointer-events: none;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .view--enter { animation: none; }
-  .tabs__marker { transition: none; }
-}
-
 /* --- Регистрация и узкие экраны ----------------------------------------- */
 html, body { max-width: 100%; overflow-x: hidden; }
 .view, .card, .row, .row__side { min-width: 0; max-width: 100%; }
@@ -2392,16 +2280,16 @@ html, body { max-width: 100%; overflow-x: hidden; }
 @media (max-width: 520px) {
   body { font-size: 1rem; }
   .view { padding: var(--space-20) var(--space-16); gap: var(--space-16); }
-  .topbar { padding-left: var(--space-16); padding-right: var(--space-16); }
-  .topbar__row { gap: var(--space-8); }
-  .topbar__row > div:first-child { min-width: 0; }
-  .topbar__title { font-size: 0.875rem; }
-  .topbar__title, .topbar__subtitle { overflow-wrap: break-word; }
+
+
+
+
+
   .cabinet { max-width: 46%; padding-inline: var(--space-12); }
-  .topbar__mark { width: 28px; height: 34px; }
-  .topbar__identity { gap: 8px; }
-  .topbar__actions { max-width: 42%; }
-  .topbar__actions .cabinet { padding-inline: 10px; }
+
+
+
+
   .card { padding: var(--space-20); }
   .card--rows { padding-block: 0; }
   .pcard { padding: 0; }
@@ -2488,7 +2376,7 @@ textarea:focus-visible, summary:focus-visible, [tabindex]:focus-visible {
 input:focus, select:focus, textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 input::placeholder, textarea::placeholder { color: var(--hint); opacity: .85; }
 ::selection { background: var(--accent); color: var(--button-text); }
-.topbar__row > div:first-child { min-width: 0; flex: 1 1 auto; }
+
 .card, .post, .stat, .hero-card, .ozon-card, .academy-member { min-width: 0; }
 .layout-desktop .bottom-nav { max-width: 720px; margin-inline: auto; bottom: 20px; border-bottom: 1px solid var(--rule-strong); border-radius: 24px; }
 .layout-desktop .view { padding-top: var(--space-32); }
@@ -2513,8 +2401,8 @@ body[data-cabinet-mode="own"] .row, body[data-cabinet-mode="region"] .row { padd
 }
 @media (max-width: 380px) {
   .view { padding-inline: var(--space-12); }
-  .topbar { padding-inline: var(--space-12); }
-  .topbar__title { font-size: 1.0625rem; }
+
+
   .cabinet { max-width: 46%; font-size: 0.75rem; gap: var(--space-4); }
   .ozon-grid { gap: var(--space-8); }
   .ozon-card { padding: var(--space-8); }
@@ -2657,7 +2545,7 @@ body[data-cabinet-mode="own"] .row, body[data-cabinet-mode="region"] .row { padd
     backdrop-filter: blur(22px);
   }
   .card .card, .modal .card { -webkit-backdrop-filter: none; backdrop-filter: none; background: var(--field-bg); box-shadow: none; }
-  .topbar, .bottom-nav, .modal {
+  .bottom-nav, .modal {
     background: var(--glass-chrome);
     border-color: var(--glass-edge);
     -webkit-backdrop-filter: blur(26px);
@@ -2703,7 +2591,7 @@ body[data-cabinet-mode="own"] .row, body[data-cabinet-mode="region"] .row { padd
 }
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   body::before { display: none; }
-  .card, .post, .stat, .hero-card, .compose, .topbar, .bottom-nav, .modal, .modal__header {
+  .card, .post, .stat, .hero-card, .compose, .bottom-nav, .modal, .modal__header {
     -webkit-backdrop-filter: none; backdrop-filter: none;
     background: var(--surface);
   }
@@ -2761,7 +2649,7 @@ body[data-cabinet-mode="own"] .row, body[data-cabinet-mode="region"] .row { padd
 }
 @media (forced-colors: active) {
   body::before { display: none; }
-  .card, .post, .stat, .hero-card, .compose, .topbar, .bottom-nav, .modal { backdrop-filter: none; -webkit-backdrop-filter: none; border: 1px solid CanvasText; }
+  .card, .post, .stat, .hero-card, .compose, .bottom-nav, .modal { backdrop-filter: none; -webkit-backdrop-filter: none; border: 1px solid CanvasText; }
 }
 
 /* Shared monthly allocations: neutral glass, fixed money columns and readable

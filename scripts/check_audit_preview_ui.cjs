@@ -13,7 +13,8 @@ function articleResult(page) {
 }
 
 async function openCabinet(page, name) {
-  await page.locator('#cabinetSwitch').click();
+  const { openAccountAction } = require('./ui_test_runtime.cjs');
+  await openAccountAction(page, 'switch');
   await page.getByRole('dialog').getByRole('button', { name }).click();
   await page.getByRole('dialog').waitFor({ state: 'hidden' });
 }
@@ -57,6 +58,34 @@ const scenarios = [
         .getByRole('button', { name: 'Москва', exact: true }).waitFor();
       const tab = page.getByRole('button', { name: 'Аналитика', exact: true });
       assert.equal(await tab.getAttribute('aria-current'), 'page');
+    },
+    async afterScreenshot(page) {
+      await page.setViewportSize({ width: 320, height: 720 });
+      await page.evaluate(() => { document.documentElement.style.fontSize = '125%'; });
+      assert.equal(await page.getByText('Как считаются новые участники', { exact: true }).count(), 0);
+      const previous = page.getByRole('button', { name: 'Предыдущий период', exact: true });
+      const next = page.getByRole('button', { name: 'Следующий период', exact: true });
+      const period = page.locator('#anPeriodLabel');
+      const initialPeriod = (await period.textContent()).trim();
+      for (const arrow of [previous, next]) {
+        assert.equal((await arrow.textContent()).trim(), '');
+        const bounds = await arrow.boundingBox();
+        assert(bounds && bounds.width >= 44 && bounds.height >= 44 && bounds.x >= 0 && bounds.x + bounds.width <= 320);
+      }
+      const checkPeriod = async (control, offset) => {
+        const request = page.waitForResponse(response => {
+          const url = new URL(response.url());
+          return url.pathname === '/api/analytics/regions' && url.searchParams.get('offset') === String(offset) && response.ok();
+        });
+        await control.focus();
+        await page.keyboard.press('Enter');
+        const expected = (await (await request).json()).period_label;
+        await page.waitForFunction(label => document.querySelector('#anPeriodLabel')?.textContent === label, expected);
+        assert(await control.evaluate(button => button === document.activeElement));
+        return expected;
+      };
+      assert.notEqual(await checkPeriod(previous, -1), initialPeriod);
+      assert.equal(await checkPeriod(next, 0), initialPeriod);
     },
   },
 ];

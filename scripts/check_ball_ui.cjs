@@ -2,7 +2,7 @@
 const fs = require('fs');
 const path = require('path');
 const assert = require('node:assert/strict');
-const { launchBrowser } = require('./ui_test_runtime.cjs');
+const { launchBrowser, openAccountAction } = require('./ui_test_runtime.cjs');
 
 const root = path.resolve(__dirname, '..', 'webapp');
 const output = path.resolve(process.argv[2] || path.join(__dirname, '..', 'test-artifacts', 'private-ball'));
@@ -185,7 +185,7 @@ async function scenario(browser, role, invited, width, browserEntry = false) {
       if (role === 'participant') await page.screenshot({ path: path.join(output, `hidden-${width}.png`), fullPage: true });
     }
     if (manager) {
-      await page.locator('#cabinetSwitch').click();
+      await openAccountAction(page, 'switch');
       await page.locator('[data-cabinet="' + (own ? 'own' : 'region:1') + '"]').click();
       await page.locator('#tabMore').click();
       await page.getByRole('button', { name: 'Участники бала', exact: true }).click();

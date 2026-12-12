@@ -1,5 +1,5 @@
 import {
-  goSection, renderCabinetSwitch, renderTab, renderTabs, state, tabIcon,
+  goSection, renderTab, renderTabs, state, tabIcon,
   view
 } from "../app.js";
 import {
@@ -29,7 +29,7 @@ async function getBallUI() {
   await ensureWorkspace('ball', () => Boolean(window.BratstvoBall));
   if (!loadedBallUI) loadedBallUI = window.BratstvoBall.create({
     api, esc, setView, on, modal, toast, fail, confirmAction,
-    refreshMe: async () => { state.me = await api('/me'); renderTabs(); renderCabinetSwitch(); },
+    refreshMe: async () => { state.me = await api('/me'); renderTabs(); },
   });
   return loadedBallUI;
 }
@@ -78,7 +78,7 @@ async function renderAcademy(gen) {
   const me = await meRequest;
   if (gen !== viewGen || screenScopeKey() !== openingScope) throw STALE_RENDER;
   state.me = me;
-  renderTabs(); renderCabinetSwitch();
+  renderTabs();
   const scope = screenScopeKey();
   const isCurrent = () => gen === viewGen && scope === screenScopeKey();
   if (section === 'ball' && !(state.me.ball && state.me.ball.invited)) {
