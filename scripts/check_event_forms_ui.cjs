@@ -17,7 +17,9 @@ const loadingMode = process.env.EVENTS_LOADING_CHECK;
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 async function scenario(browser, host, width, loadingCheck = loadingMode) {
-  const page = await browser.newPage({viewport: {width, height: 740}, hasTouch: true, isMobile: true, reducedMotion: 'reduce'});
+  const scheduleZone = loadingCheck === 'time-zone' ? 'Europe/Moscow' : undefined;
+  const page = await browser.newPage({viewport: {width, height: 740}, hasTouch: true, isMobile: true,
+    reducedMotion: 'reduce', timezoneId: scheduleZone ? 'Asia/Tokyo' : undefined});
   page.setDefaultTimeout(5000);
   const errors = [];
   page.on('pageerror', err => errors.push(err.message));
@@ -38,7 +40,11 @@ async function scenario(browser, host, width, loadingCheck = loadingMode) {
   let handleDeadlines = null;
   let eventDelay = 0;
   let deadlineDelay = 0;
-  if (loadingCheck) first.date = deadline;
+  if (scheduleZone) {
+    await page.clock.setFixedTime(new Date('2034-01-11T13:30:00Z'));
+    first.time = '18:00';
+    personalEvents.push({...first,id:4,time:'16:00',title:'Сегодняшняя прошедшая встреча'});
+  } else if (loadingCheck) first.date = deadline;
   if (host === 'telegram') await page.addInitScript(() => {
     window.Telegram = {WebApp: {initData:'synthetic', ready() {}, expand() {}, onEvent() {}, isVersionAtLeast() { return true; },
       BackButton: {onClick(fn) { window.fixtureBack = fn; }, show() { this.isVisible = true; }, hide() { this.isVisible = false; }}}};
@@ -74,7 +80,7 @@ async function scenario(browser, host, width, loadingCheck = loadingMode) {
           readsForConfirmation.push(Number(eventId));
           return json({items:personalEvents.filter(event => event.id === Number(eventId)), seen_cursor:0});
         }
-        return json({items:personalEvents, seen_cursor:personalEvents.at(-1).id});
+        return json({items:personalEvents, time_zone:scheduleZone, seen_cursor:scheduleZone ? first.id : personalEvents.at(-1).id});
       }
       if (p === '/api/me/seen' && req.postDataJSON().section === 'events') {
         seenEvent = req.postDataJSON().cursor;
@@ -314,6 +320,17 @@ async function scenario(browser, host, width, loadingCheck = loadingMode) {
   }
   try {
     await page.goto(origin);
+    if (scheduleZone) {
+      await page.locator('[data-work-queue="myEvents"]').tap();
+      const eventRows = () => page.locator('#myEventList [data-my-event]').evaluateAll(nodes => nodes.map(node => node.dataset.myEvent));
+      await page.locator('#myEventList [data-my-event]').first().waitFor();
+      assert.deepEqual(await eventRows(), ['7']);
+      await click('[data-my-scope="past"]');
+      assert.deepEqual(await eventRows(), ['4','3']);
+      check('Граница предстоящих событий использует расписание, когда телефон в другом часовом поясе', {scheduleZone, phoneZone:'Asia/Tokyo'});
+      assert.deepEqual(errors, []);
+      return;
+    }
     if (loadingCheck === 'manager-scopes') {
       await openManagedEvents();
       await checkManagerScopes();
@@ -514,7 +531,7 @@ async function scenario(browser, host, width, loadingCheck = loadingMode) {
   fs.mkdirSync(output,{recursive:true});
   const browser = await launchBrowser(process.env.PRODUCT_BROWSER || 'chromium');
   try {
-    const hosts = ['manager-scopes','agenda-refresh'].includes(loadingMode) ? [['telegram',390]] : [['browser',320],['telegram',390]];
+    const hosts = ['manager-scopes','agenda-refresh','time-zone'].includes(loadingMode) ? [['telegram',390]] : [['browser',320],['telegram',390]];
     for (const [host,width] of hosts) {
       await scenario(browser,host,width);
       if (!loadingMode) await scenario(browser,host,width,'verify');
@@ -522,6 +539,7 @@ async function scenario(browser, host, width, loadingCheck = loadingMode) {
     if (!loadingMode) {
       await scenario(browser,'telegram',390,'agenda-refresh');
       await scenario(browser,'telegram',390,'manager-scopes');
+      await scenario(browser,'telegram',390,'time-zone');
     }
     fs.writeFileSync(path.join(output,'checks.json'),JSON.stringify(result,null,2));
     console.log(JSON.stringify(result,null,2));

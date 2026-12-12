@@ -47,6 +47,7 @@ async function loadScreenModule(load) {
 }
 
 const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)');
+const opaquePagePreference = window.matchMedia('(prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active)');
 const MOTION = Object.freeze({
   easing: 'cubic-bezier(.24,.64,.31,1)',
   section: 360,
@@ -402,7 +403,8 @@ function setView(html, gen, {skeleton = false} = {}) {
   const returnViewFocus = screenChanged && node.contains(document.activeElement);
   clearPageLoading();
   const canSlide = changed && displayedScreenKey && displayedScopeKey === nextScopeKey && node.children.length &&
-    !motionPreference.matches && !pageSuspended && document.visibilityState !== 'hidden' && typeof node.animate === 'function';
+    (from || !opaquePagePreference.matches) && !motionPreference.matches && !pageSuspended &&
+    document.visibilityState !== 'hidden' && typeof node.animate === 'function';
   const ghost = canSlide && node.dataset.screen !== 'messenger' && !node.querySelector('.ball-course') ? makePageGhost(node) : null;
   scrollTrackingPaused = true;
   displayedScreenKey = nextScreenKey;

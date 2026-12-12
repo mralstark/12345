@@ -6,7 +6,10 @@
 from datetime import timedelta
 
 import pytest
+from httpx import ASGITransport, AsyncClient
 
+from api.main import app
+from config import APP_TIMEZONE
 from database.models import EVENT_STATUS_CANCELLED, ROLE_PARTICIPANT, Member, User
 from tests.conftest import login
 from utils.tz import today
@@ -46,6 +49,7 @@ async def test_participant_sees_only_own_region_without_budget(client, world, pa
     login(participant)
     resp = await client.get("/api/events/mine?scope=all")
     assert resp.status_code == 200, resp.text
+    assert resp.json()["time_zone"] == APP_TIMEZONE
     items = resp.json()["items"]
 
     assert [i["title"] for i in items] == ["Московское собрание"]
@@ -85,6 +89,32 @@ async def test_participant_rsvp_reflected_for_organizer(client, world, participa
     assert cleared.status_code == 200
     mine_after = (await client.get("/api/events/mine?scope=all")).json()["items"]
     assert mine_after[0]["going"] is None
+
+
+async def test_rsvp_confirms_before_telegram_notification(client, world, participant, monkeypatch):
+    login(world["leader_moscow"])
+    event = await _make_event(client, world["moscow"].id)
+    login(participant)
+    order = []
+
+    async def notify(telegram_id, message):
+        order.append("telegram")
+        assert telegram_id == participant.telegram_id
+        assert event["title"] in message
+
+    async def observe_response(scope, receive, send):
+        async def send_and_record(message):
+            if message["type"] == "http.response.body" and not message.get("more_body"):
+                order.append("response")
+            await send(message)
+
+        await app(scope, receive, send_and_record)
+
+    monkeypatch.setattr("api.routers.events.notify_telegram", notify)
+    async with AsyncClient(transport=ASGITransport(app=observe_response), base_url="http://test") as observed:
+        response = await observed.put(f"/api/events/{event['id']}/rsvp", json={"going": True})
+    assert response.json() == {"ok": True, "going": True}
+    assert order == ["response", "telegram"]
 
 
 async def test_participant_cannot_rsvp_other_region(client, world, participant):

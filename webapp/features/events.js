@@ -351,10 +351,22 @@ function compareParticipantSchedule(left, right) {
   return left.date.localeCompare(right.date) || (left.time || '24:00').localeCompare(right.time || '24:00') || left.id - right.id;
 }
 
-function participantEventScopes(items) {
+function participantEventScopes(items, timeZone) {
   const now = new Date();
-  const today = isoFromYMD(now.getFullYear(), now.getMonth(), now.getDate());
-  const time = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
+  let today = isoFromYMD(now.getFullYear(), now.getMonth(), now.getDate());
+  let time = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
+  if (timeZone) {
+    try {
+      const clock = new Intl.DateTimeFormat('en-GB', {
+        timeZone, year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', hourCycle:'h23',
+      });
+      const parts = Object.fromEntries(clock.formatToParts(now).map(({type, value}) => [type, value]));
+      today = parts.year + '-' + parts.month + '-' + parts.day;
+      time = parts.hour + ':' + parts.minute;
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error;
+    }
+  }
   const upcoming = [], past = [], changes = [];
   for (const event of items) {
     if (event.date < today ||
@@ -406,7 +418,7 @@ async function renderParticipantEvents(gen) {
   const deadlinesRequest = taskDeadlines();
   const data = await eventsRequest;
   let items = data.items;
-  let byScope = participantEventScopes(items);
+  let byScope = participantEventScopes(items, data.time_zone);
   const limits = participantEventLimits.get(scope) || {};
   participantEventLimits.set(scope, limits);
   const visibleCount = () => limits[state.myEventsScope] ?? PARTICIPANT_EVENT_FIRST_PAGE;
@@ -463,7 +475,7 @@ async function renderParticipantEvents(gen) {
       const moreHadFocus = document.activeElement === more;
       const redrawCalendar = removed || current.date !== previousDate;
       const focusedDay = redrawCalendar ? focusedControlSelector(calendar, ['data-cal-day','data-cal-nav']) : null;
-      byScope = participantEventScopes(items);
+      byScope = participantEventScopes(items, data.time_zone);
       showEvents();
       if (redrawCalendar) drawCalendar?.();
       if (focusedRow || (moreHadFocus && more.hidden)) {
