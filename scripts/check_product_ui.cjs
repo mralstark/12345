@@ -582,6 +582,14 @@ async function scenario(browser, role, membership, width, variant = 'content', o
     evidence.narrow = await choosePeriod('all');
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
       'An analytics lens crossing a wrapped row must not create horizontal overflow');
+
+    await page.setViewportSize({width:1440, height:940});
+    await page.evaluate(() => {document.documentElement.style.removeProperty('font-size');});
+    await settleMotion();
+    evidence.desktopPeriod = await selectionGeometry(group, currentPeriod, '.segment-selection');
+    evidence.desktopDock = await selectionGeometry(page.locator('#tabs'), '[aria-current="page"]', '.tabs__marker');
+    assertSelectionGeometry(evidence.desktopPeriod, 'Analytics period after resizing to desktop');
+    assertSelectionGeometry(evidence.desktopDock, 'Vertical dock after resizing to desktop');
     return evidence;
   }
 
