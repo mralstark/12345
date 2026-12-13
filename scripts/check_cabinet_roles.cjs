@@ -84,6 +84,16 @@ async function checkProfileControls(page, picture) {
   await page.locator('#pCancel').click();
   await page.locator('[data-section-go="shop"]').click();
   await page.locator('#view[data-screen="shop"] .ozon-grid').waitFor();
+  const shopReads = () => performance.getEntriesByType('resource').filter(
+    entry => new URL(entry.name).pathname === '/api/shop').length;
+  const reads = await page.evaluate(shopReads);
+  const previews = page.locator('#view .ozon-grid img[src$="-catalog-v1.webp"]');
+  await previews.first().waitFor();
+  assert.equal(await previews.count(), 3);
+  await previews.evaluateAll(images => Promise.all(images.map(image => image.decode())));
+  await page.locator('[data-shop-filter="physical"]').click();
+  await page.locator('[data-token-photos]').first().waitFor();
+  assert.equal(await page.evaluate(shopReads), reads, 'Filtering an open catalogue reuses its existing result');
   const cover = page.locator('[data-token-photos]').first();
   if (await cover.isVisible()) {
     await cover.click();

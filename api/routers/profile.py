@@ -407,10 +407,7 @@ async def avatar(
     path = (STORAGE_DIR / member.avatar_path).resolve()
     if not path.is_file() or STORAGE_DIR.resolve() not in path.parents:
         raise HTTPException(404, "Файл не найден")
-    return await private_file_response(
-        path,
-        headers={"Cache-Control": "private, max-age=120", "X-Content-Type-Options": "nosniff"},
-    )
+    return await private_file_response(path)
 
 
 @router.get("/{user_id}")

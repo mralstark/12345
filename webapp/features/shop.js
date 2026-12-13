@@ -76,9 +76,9 @@ function tokenCard(item, purchasesOpen) {
     '<div class="ozon-card">' +
     (photos.length ? '<button type="button" class="ozon-card__img" data-token-photos="' + esc(item.id) + '" aria-label="Посмотреть фотографии: ' + esc(item.label) + '">' : '<div class="ozon-card__img">') +
     (photos.length
-      ? '<img src="' + esc(photos[0]) + '" alt="' + esc(item.label) + '" class="ozon-card__photo">'
+      ? '<img src="' + esc(photos[0]) + '" alt="' + esc(item.label) + '" class="ozon-card__photo" loading="lazy" decoding="async">'
       : item.image
-      ? '<img src="' + esc(item.image) + '" alt="" style="width:100%;height:100%;object-fit:contain' + (item.owned ? '' : ';filter:grayscale(.3)') + '">'
+      ? '<img src="' + esc(item.preview || item.image) + '" alt="" loading="lazy" decoding="async" style="width:100%;height:100%;object-fit:contain' + (item.owned ? '' : ';filter:grayscale(.3)') + '">'
       : '🎁') +
     (photos.length ? '</button>' : '</div>') +
     '<div class="ozon-card__title">' + esc(item.label) + '</div>' +
@@ -89,31 +89,34 @@ function tokenCard(item, purchasesOpen) {
 }
 
 async function shopTokensBody() {
-  const data = await api('/shop');
   if (!state.shopFilter) state.shopFilter = TOKEN_FILTERS[0][0];
+  const data = await api('/shop');
   const filterTabs = '<div class="chips" data-glass-segments="shop-token-filter" role="group" aria-label="Категория товаров за звёзды">' +
     TOKEN_FILTERS.map((f) => '<button type="button" class="chip' + (state.shopFilter === f[0] ? ' chip--active' : '') +
       '" aria-pressed="' + (state.shopFilter === f[0]) + '" data-shop-filter="' + f[0] + '">' + f[1] + '</button>').join('') + '</div>';
-  const filtered = data.items.filter((item) => item.kind === state.shopFilter);
+  const cards = filter => data.items.filter(item => item.kind === filter)
+    .map(item => tokenCard(item, data.purchases_open)).join('') || '<p class="empty">В этой категории пока нет товаров</p>';
   return {
     html: filterTabs + '<div class="shop-balance">' +
       '<strong>' + tabIcon('star') + '<span class="sr-only">Баланс в звёздах </span>' + esc(data.stars) + '</strong>' +
       (data.purchases_open ? '' : '<span>' + esc(data.closed_hint || 'Покупка за звёзды пока недоступна') + '</span>') +
-      '</div><div class="ozon-grid">' +
-      (filtered.map(item => tokenCard(item, data.purchases_open)).join('') || '<p class="empty">В этой категории пока нет товаров</p>') + '</div>',
-    wire: () => {
+      '</div><div class="ozon-grid">' + cards(state.shopFilter) + '</div>',
+    cards: data.purchases_open ? null : cards,
+    wire: grid => {
       on('[data-token-photos]', 'click', (event) => {
         const found = data.items.find((i) => String(i.id) === event.currentTarget.dataset.tokenPhotos);
         if (found) photoViewer(found.photos.map((url) => ({url,description:found.label})), 0, event.currentTarget);
-      });
+      }, grid);
       on('[data-buy-item]', 'click', async (event) => {
         const itemId = event.currentTarget.dataset.buyItem;
         try {
           await api('/shop/' + itemId + '/buy', { method: 'POST' });
-          toast('Покупка совершена');
-          startRender(renderShop);
-        } catch (error) { fail(error); }
-      });
+          if (grid.closest('#view')) {
+            toast('Покупка совершена');
+            startRender(renderShop);
+          }
+        } catch (error) { if (grid.closest('#view')) fail(error); }
+      }, grid);
     },
   };
 }
@@ -136,7 +139,7 @@ function rubleMerchCard(item) {
     '<' + tag + ' class="ozon-card"' + attrs + '>' +
     '<span class="ozon-card__img">' +
     (photos.length
-      ? '<img src="' + esc(photos[0]) + '" alt="" class="ozon-card__photo">'
+      ? '<img src="' + esc(photos[0]) + '" alt="" class="ozon-card__photo" loading="lazy" decoding="async">'
       : '<span aria-hidden="true">' + item.icon + '</span>') +
     (item.sample ? '<span class="ozon-card__discount ozon-card__discount--sample">образец</span>'
       : discountPct ? '<span class="ozon-card__discount">-' + discountPct + '%</span>' : '') + '</span>' +
@@ -157,7 +160,7 @@ function merchModal(item) {
   modal(item.title,
     '<div class="merch-shots">' +
     (item.photos || []).map((src, i) =>
-      '<img src="' + esc(src) + '" alt="' + esc(item.title) + ' — снимок ' + (i + 1) + '" class="merch-shots__img">').join('') +
+      '<img src="' + esc(src) + '" alt="' + esc(item.title) + ' — снимок ' + (i + 1) + '" class="merch-shots__img" loading="lazy" decoding="async">').join('') +
     '</div>' +
     '<div class="card">' +
     '<div class="row"><div class="row__main">Цена</div><div class="row__side">' + money(item.price * 100) + '</div></div>' +
@@ -216,7 +219,9 @@ async function renderShop(gen) {
   }
   // These are local selections, not submissions. Temporarily disabling the
   // clicked button would drop keyboard focus before the next render starts.
-  document.querySelector('#view .shop-catalogue').addEventListener('click', event => {
+  const catalogue = document.querySelector('#view .shop-catalogue');
+  const grid = catalogue.querySelector('.ozon-grid');
+  catalogue.addEventListener('click', event => {
     const button = event.target.closest('button[data-shop-tab], button[data-shop-filter], button[data-merch]');
     if (!button || button.closest('.page-ghost')) return;
     const {shopTab, shopFilter, merch} = button.dataset;
@@ -232,10 +237,22 @@ async function renderShop(gen) {
     } else {
       if (state.shopFilter === shopFilter) return;
       state.shopFilter = shopFilter;
+      // The response contains both categories. Reuse it only inside the
+      // currently mounted catalogue, never across navigation or purchases.
+      if (body.cards) {
+        for (const option of catalogue.querySelectorAll('[data-shop-filter]')) {
+          const selected = option === button;
+          option.classList.toggle('chip--active', selected);
+          option.setAttribute('aria-pressed', String(selected));
+        }
+        grid.innerHTML = body.cards(shopFilter);
+        body.wire(grid);
+        return;
+      }
     }
     startRender(renderShop);
   });
-  body.wire();
+  body.wire(grid);
 }
 
 export {

@@ -313,14 +313,30 @@
       signal.addEventListener('abort', () => resize.disconnect(), {once: true});
     }
     function visibleAnchor() {
+      const rows = lines.children;
+      if (!rows.length) return null;
       const top = stream.getBoundingClientRect().top;
-      return [...lines.children].find((n) => n.getBoundingClientRect().bottom >= top + 10);
+      // Rows are in normal flow. Find the first one crossing the same 10px
+      // threshold without measuring every older row or copying the list.
+      let lo = 0, hi = rows.length, offset;
+      while (lo < hi) {
+        const mid = Math.floor((lo + hi) / 2);
+        const rect = rows[mid].getBoundingClientRect();
+        if (rect.bottom < top + 10) lo = mid + 1;
+        else {
+          hi = mid;
+          offset = rect.top - top;
+        }
+      }
+      return lo < rows.length ? {id: rows[lo].dataset.id, offset} : null;
     }
     function restoreAnchor(id, offset) {
       const n = lines.querySelector('[data-id="' + Number(id) + '"]');
       if (n) stream.scrollTop += n.getBoundingClientRect().top - stream.getBoundingClientRect().top - offset;
     }
     function observeVisible() {
+      // A fully seen page or a non-adjacent window cannot advance the cursor.
+      if (!messages.length || messages.at(-1).seq <= visibleThrough || messages[0].seq > visibleThrough + 1) return;
       if (!valid() || !initialized || !reading || document.hidden ||
           document.body.classList.contains('has-modal') || stream.clientHeight <= 0 ||
           !stream.getClientRects().length) return;
@@ -381,7 +397,10 @@
     }
     stream.onscroll = () => {
       observeVisible();
-      if (!historyMode && !freshCount) newer.hidden = nearBottom();
+      if (!historyMode && !freshCount) {
+        const hide = nearBottom();
+        if (newer.hidden !== hide) newer.hidden = hide;
+      }
       clearTimeout(readTimer);
       readTimer = setTimeout(acknowledge, 180);
     };
@@ -393,7 +412,7 @@
       const labels = room.kind === 'direct' ? delivery : groupDelivery;
       return labels[message.delivery] || labels.sent;
     }
-    function renderLines({stick = false, focusId = null} = {}) {
+    function renderLines({stick = false, focusId = null, rememberAnchor = false} = {}) {
       if (!valid()) return;
       if (menuMessage && !messages.some(m =>
         m.id === menuMessage.id && !m.deleted && m.version === menuMessage.version))
@@ -406,13 +425,14 @@
         paintComposer();
       }
       const sig = unreadStart + ':' + historySignature(messages);
-      const first = visibleAnchor(),
-        old = first?.dataset.id,
-        offset = first ? first.getBoundingClientRect().top - stream.getBoundingClientRect().top : 0;
-      const focused = document.activeElement?.closest('[data-id]')?.dataset.id;
+      const changed = sig !== historyKey;
+      const movesRows = changed || olderBtn.hidden !== !older || laterBtn.hidden !== !later;
+      const anchor = !focusId && !stick && (movesRows || rememberAnchor) ? visibleAnchor() : null;
+      if (rememberAnchor) anchorId = anchor?.id;
       olderBtn.hidden = !older;
       laterBtn.hidden = !later;
-      if (sig !== historyKey) {
+      if (changed) {
+        const focused = document.activeElement?.closest('[data-id]')?.dataset.id;
         historyKey = sig;
         lines.replaceChildren();
         let day = '';
@@ -532,7 +552,7 @@
           target.classList.add('chat-anchor');
         }
       } else if (stick) stream.scrollTop = stream.scrollHeight;
-      else if (old) restoreAnchor(old, offset);
+      else if (anchor?.id) restoreAnchor(anchor.id, anchor.offset);
       newer.hidden = !historyMode && !freshCount && nearBottom();
       newer.lastChild.textContent = freshCount ? 'Новые сообщения · ' + freshCount : 'К новым сообщениям';
       void acknowledge();
@@ -602,9 +622,8 @@
           if (clipped) older = messages[0].seq;
         }
         historyMode = backwards || Boolean(later);
-        anchorId = visibleAnchor()?.dataset.id;
         const focusedButton = document.activeElement;
-        renderLines();
+        renderLines({rememberAnchor: true});
         if ((focusedButton === olderBtn || focusedButton === laterBtn) && focusedButton.hidden) {
           stream.focus({preventScroll: true});
         }

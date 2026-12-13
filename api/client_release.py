@@ -1,11 +1,14 @@
 """A content-based release shared by the entry HTML and every executable asset."""
-from utils.client_assets import asset_names, release_id
+import gzip
 from pathlib import Path
 import re
 from urllib.parse import parse_qs
 
-from starlette.responses import Response
+from starlette.responses import HTMLResponse, Response
 from starlette.staticfiles import StaticFiles
+
+from api.static_compression import MIN_SIZE, accepts_gzip
+from utils.client_assets import asset_names, release_id
 
 
 class ClientRelease(StaticFiles):
@@ -31,6 +34,30 @@ class ClientRelease(StaticFiles):
                            lambda match: self.url(match[1]), template)
         self.html = self.html.replace('data-cabinet-release=""',
                                       f'data-cabinet-release="{self.version}"')
+        # Only package-owned bytes. No request URLs, headers, sessions or API
+        # responses are kept. Rebuilding the release replaces both variants.
+        self.entry = self.html.encode("utf-8")
+        self.compressed = {
+            name: gzip.compress(content, compresslevel=6, mtime=0)
+            for name, content in self.sources.items()
+            if name.endswith((".js", ".css", ".mjs")) and len(content) >= MIN_SIZE
+        }
+        if len(self.entry) >= MIN_SIZE:
+            self.compressed["index.html"] = gzip.compress(self.entry, compresslevel=6, mtime=0)
+
+    def _variant(self, name, content, scope, headers):
+        if name in self.compressed:
+            headers["Vary"] = "Accept-Encoding"
+            if accepts_gzip(scope):
+                headers["Content-Encoding"] = "gzip"
+                content = self.compressed[name]
+        headers["Content-Length"] = str(len(content))
+        return content if scope["method"] == "GET" else b""
+
+    def entry_response(self, scope):
+        headers = {"Cache-Control": "no-store"}
+        body = self._variant("index.html", self.entry, scope, headers)
+        return HTMLResponse(body, headers=headers)
 
     def url(self, name):
         if name not in self.sources:
@@ -52,8 +79,6 @@ class ClientRelease(StaticFiles):
         version = parse_qs(scope.get("query_string", b"").decode("latin-1")).get("v")
         if version and version != [self.version]:
             return Response(status_code=409, headers={"Cache-Control": "no-store"})
-        content = self.sources[name]
-        return Response(content if scope["method"] == "GET" else b"",
-                        media_type="text/css" if name.endswith(".css") else "text/javascript",
-                        headers={"Cache-Control": "public, max-age=31536000, immutable" if (version or graph_version) else "no-cache",
-                                 "Content-Length": str(len(content))})
+        headers = {"Cache-Control": "public, max-age=31536000, immutable" if (version or graph_version) else "no-cache"}
+        body = self._variant(name, self.sources[name], scope, headers)
+        return Response(body, media_type="text/css" if name.endswith(".css") else "text/javascript", headers=headers)

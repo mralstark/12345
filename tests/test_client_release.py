@@ -5,6 +5,35 @@ from starlette.applications import Starlette
 from starlette.routing import Mount
 
 from api.client_release import ClientRelease
+from api.static_compression import PublicAssetCompression
+
+
+async def test_release_compresses_once_and_keeps_plain_responses_separate(tmp_path, monkeypatch):
+    source = b"const title = 'Academy';\n" * 250
+    (tmp_path / 'index.html').write_bytes(b'<html data-cabinet-release=""></html>')
+    (tmp_path / 'app.js').write_bytes(source)
+    release = ClientRelease(tmp_path)
+    app = PublicAssetCompression(Starlette(routes=[Mount('/static', app=release)]))
+    path = release.url('app.js')
+
+    def reject_recompression(*args, **kwargs):
+        raise AssertionError('The request must use the already compressed release')
+
+    monkeypatch.setattr('api.client_release.gzip.compress', reject_recompression)
+    monkeypatch.setattr('api.client_release.gzip.GzipFile', reject_recompression)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as client:
+        for encoding, expected in [('gzip', True), ('identity', False), ('br, GZip;q=0.5', True),
+                                   ('gzip;q=0, *;q=1', False), ('gzip', True)]:
+            headers = {'Accept-Encoding': encoding}
+            response = await client.get(path, headers=headers)
+            assert response.content == source
+            assert 'Accept-Encoding' in response.headers['vary']
+            assert (response.headers.get('content-encoding') == 'gzip') is expected
+            size = int(response.headers['content-length'])
+            assert (size < len(source)) is expected
+            head = await client.head(path, headers=headers)
+            assert not head.content and int(head.headers['content-length']) == size
+        assert (await client.get('/static/app.js?v=stale')).status_code == 409
 
 
 async def test_workspace_styles_share_one_versioned_request(tmp_path: Path):

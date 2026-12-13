@@ -94,17 +94,37 @@ async function renderTasks(gen) {
   const searchTerm = () => normalize(preferences.query.trim());
   let browseCount = data.items.length;
   const browsePageSize = Math.max(200, browseCount);
-  const visibleSource = () => searchTerm() ? data.items : data.items.slice(0, browseCount);
-  const shownItems = (status = preferences.status) => {
-    const words = searchTerm().split(/\s+/).filter(Boolean);
-    return visibleSource().filter(task => {
-      if (status !== 'all' && !isActive(task)) return false;
-      if (!words.length) return true;
-      const content = normalize([task.title, task.text, task.from_name, task.to_name,
-        task.review_note, taskStatusLabel(task), task.deadline && dateNum(task.deadline)].filter(Boolean).join(' '));
-      return words.every(word => content.includes(word));
-    });
-  };
+  // Keep the index local to this mounted inbox. No task text or results
+  // survive a change of account, section, queue or sort order.
+  const rowsById = new Map(data.items.map(task => [String(task.id), task]));
+  const textIndex = new WeakMap();
+  let matches;
+  function matchingTasks() {
+    const query = searchTerm();
+    const limit = query ? data.items.length : browseCount;
+    if (matches?.query === query && matches.limit === limit) return matches;
+    const words = query.split(/\s+/).filter(Boolean);
+    const all = [], active = [];
+    for (let i = 0; i < limit; i++) {
+      const task = data.items[i];
+      if (words.length) {
+        if (!textIndex.has(task)) {
+          textIndex.set(task, normalize([task.title, task.text, task.from_name, task.to_name,
+            task.review_note, taskStatusLabel(task), task.deadline && dateNum(task.deadline)].filter(Boolean).join(' ')));
+        }
+        const content = textIndex.get(task);
+        if (!words.every(word => content.includes(word))) continue;
+      }
+      all.push(task);
+      if (isActive(task)) active.push(task);
+    }
+    matches = {query, limit, all, active};
+    return matches;
+  }
+  function shownItems() {
+    const result = matchingTasks();
+    return preferences.status === 'all' ? result.all : result.active;
+  }
   async function acknowledgeList(items = data.items, older = data.older_arrivals || []) {
     if (state.me.impersonated_by) return;
     const unseen = items.filter(task => task.is_new_arrival)
@@ -161,8 +181,12 @@ async function renderTasks(gen) {
       pageRequest = api('/tasks?box=' + box + '&' + scope + arrivalFilter + '&' + new URLSearchParams(data.next_page))
         .then(page => {
           if (gen !== viewGen) throw STALE_RENDER;
-          const known = new Set(data.items.map(item => String(item.id)));
-          data.items.push(...page.items.filter(item => !known.has(String(item.id))));
+          for (const task of page.items) {
+            const id = String(task.id);
+            if (rowsById.has(id)) continue;
+            rowsById.set(id, task);
+            data.items.push(task);
+          }
           data.next_page = page.next_page;
           if (queue) rememberQueuePage();
           if (queue || ordered) acknowledgeList(page.items, []);
@@ -220,9 +244,8 @@ async function renderTasks(gen) {
 
   function paintList() {
     if (gen !== viewGen) return;
-    const query = searchTerm();
-    const items = shownItems();
-    const source = visibleSource();
+    const {query, all, active} = matchingTasks();
+    const items = preferences.status === 'all' ? all : active;
     const more = Boolean(data.next_page) || (!query && browseCount < data.items.length);
     const loading = pageState === 'loading';
     const failed = pageState === 'error';
@@ -236,8 +259,8 @@ async function renderTasks(gen) {
     if (feedback.textContent !== feedbackText) feedback.textContent = feedbackText;
     const counts = view().querySelectorAll('.tasks-segment-count');
     if (!queue) {
-      counts[0].textContent = query ? shownItems('active').length + (more ? '+' : '') : more ? '' : source.filter(isActive).length;
-      counts[1].textContent = (query ? shownItems('all').length : source.length) + (more ? '+' : '');
+      counts[0].textContent = query ? active.length + (more ? '+' : '') : more ? '' : active.length;
+      counts[1].textContent = all.length + (more ? '+' : '');
     }
     list.hidden = !items.length && (loading || failed);
     // Keep an open task's original row mounted when more matches arrive.
@@ -259,15 +282,15 @@ async function renderTasks(gen) {
     } else {
       let markup = '';
       if (!list.hidden) {
-        const otherStatusHasMatches = query && preferences.status === 'active' && shownItems('all').length > 0;
+        const otherStatusHasMatches = query && preferences.status === 'active' && all.length > 0;
         const emptyTitle = query ? (more ? 'В просмотренных задачах совпадений нет' :
           otherStatusHasMatches ? 'Среди активных задач совпадений нет' : 'Ничего не найдено') :
           more ? 'На этой странице нет активных задач' : queue ? (box === 'inbox' ? 'Новых задач нет' : 'Новых сдач на проверку нет') :
-          source.length && preferences.status === 'active' ? 'Нет активных задач' : 'Задач пока нет';
+          all.length && preferences.status === 'active' ? 'Нет активных задач' : 'Задач пока нет';
         const emptyAction = otherStatusHasMatches ? '<button class="btn btn--ghost btn--small" id="taskShowAll" title="Искать во всех задачах">' +
           compactAction('Искать во всех задачах', tabIcon('search'), 'Во всех задачах') + '</button>' :
           query && !more ? '<button class="btn btn--ghost btn--small" id="taskResetSearch">Сбросить поиск</button>' :
-          !query && source.length && preferences.status === 'active' ? '<button class="btn btn--ghost btn--small" id="taskShowAll">Показать все</button>' : '';
+          !query && all.length && preferences.status === 'active' ? '<button class="btn btn--ghost btn--small" id="taskShowAll">Показать все</button>' : '';
         markup = '<div class="empty task-empty"><h2>' + emptyTitle + '</h2>' + emptyAction + '</div>';
       }
       if (emptyMarkup !== markup) {
@@ -280,7 +303,7 @@ async function renderTasks(gen) {
   list.onclick = async (event) => {
     const row = event.target.closest('[data-task]');
     if (row) {
-      const task = data.items.find(item => String(item.id) === row.dataset.task);
+      const task = rowsById.get(row.dataset.task);
       if (!task) return;
       row.focus({preventScroll:true});
       taskCard(task, closeModal, updateListedTask);
@@ -301,7 +324,7 @@ async function renderTasks(gen) {
     }
   };
   bindCardActions(list, '[data-task]', row => {
-    const task = data.items.find(item => String(item.id) === row.dataset.task);
+    const task = rowsById.get(row.dataset.task);
     if (!task) return;
     const actions = [];
     if (task.kind !== 'event' && messengerOwner && (task.to_user_id === state.me.id || task.from_user_id === state.me.id)) {
@@ -312,9 +335,11 @@ async function renderTasks(gen) {
   });
 
   function updateListedTask(updatedTask) {
-    const listedTask = data.items.find(item => String(item.id) === String(updatedTask.id));
+    const listedTask = rowsById.get(String(updatedTask.id));
     if (!listedTask) return;
     Object.assign(listedTask, updatedTask);
+    textIndex.delete(listedTask);
+    matches = null;
     const badge = list.querySelector('[data-task="' + listedTask.id + '"] .badge');
     if (badge) updateTaskStatusBadge(badge, listedTask);
     if (searchTerm()) paintList();

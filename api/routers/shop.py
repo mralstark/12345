@@ -87,12 +87,9 @@ async def owned_outfit_ids(session: AsyncSession, member_id: int) -> set[str]:
 
 
 async def _shop_payload(session: AsyncSession, member: Member) -> dict:
-    owned = {
-        row.item_id: row
-        for row in (
-            await session.execute(select(ShopPurchase).where(ShopPurchase.member_id == member.id))
-        ).scalars().all()
-    }
+    owned = set((await session.scalars(
+        select(ShopPurchase.item_id).where(ShopPurchase.member_id == member.id)
+    )).all())
     items = [
         {
             "id": i["id"],
@@ -101,6 +98,7 @@ async def _shop_payload(session: AsyncSession, member: Member) -> dict:
             "price": i["price"],
             "description": i["description"],
             "image": f"/static/avatars/{i['file']}" if i["kind"] == "outfit" else None,
+            "preview": f"/static/avatars/{i['id']}-catalog-v1.webp" if i["id"] in {"stolypin", "nicholas2", "alexander"} else None,
             "photos": [f"/static/merch/{name}" for name in i.get("photos", [])],
             "owned": i["id"] in owned,
             "affordable": member.stars >= i["price"],

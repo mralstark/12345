@@ -803,7 +803,10 @@ async def avatar_url_for_user(session: AsyncSession, user: User | None) -> str |
     """Свой загруженный аватар, иначе образ из Академии, иначе ничего."""
     if user is None or user.member_id is None:
         return None
-    member = await session.get(Member, user.member_id)
+    return avatar_url_for_member(await session.get(Member, user.member_id))
+
+
+def avatar_url_for_member(member: Member | None) -> str | None:
     if member is None:
         return None
     if member.avatar_path:

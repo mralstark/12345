@@ -605,7 +605,10 @@ async def test_news_photo_needs_signed_link(client, world, session):
     login(reader)
     photo_url = (await client.get("/api/news")).json()["items"][0]["photos"][0]["url"]
     assert "?t=" in photo_url
-    assert (await client.get(photo_url)).status_code == 200
+    photo = await client.get(photo_url)
+    assert photo.status_code == 200
+    assert "no-store" in photo.headers["cache-control"]
+    assert "content-encoding" not in photo.headers
 
     bare = photo_url.split("?")[0]
     assert (await client.get(bare)).status_code == 403
@@ -613,9 +616,7 @@ async def test_news_photo_needs_signed_link(client, world, session):
 
 
 async def test_photo_link_is_stable_between_renders(client, world, session):
-    """Адрес фотографии не должен меняться от отрисовки к отрисовке: браузер
-    хранит кэш по адресу, и «свежая» ссылка каждый раз означала, что все
-    фотографии качаются заново при каждом открытии ленты."""
+    """Стабильный адрес позволяет не заменять уже показанные изображения при обновлении ленты."""
     login(world["leader_moscow"])
     await client.post(
         "/api/news",
@@ -1050,7 +1051,10 @@ async def test_own_avatar_is_signed_and_shows_in_profile(client, world, session)
     assert "/api/profile/avatar/" in url
 
     # Файл отдаётся по подписи и не отдаётся без неё.
-    assert (await client.get(url)).status_code == 200
+    avatar = await client.get(url)
+    assert avatar.status_code == 200
+    assert "no-store" in avatar.headers["cache-control"]
+    assert "content-encoding" not in avatar.headers
     assert (await client.get(url.split("?")[0])).status_code == 403
 
 
@@ -1261,6 +1265,12 @@ async def test_star_purchases_are_closed(client, session, world):
     login(user)
     shop = (await client.get("/api/shop")).json()
     assert shop["purchases_open"] is False
+    previews = [item["preview"] for item in shop["items"] if item.get("preview")]
+    assert len(previews) == 3
+    for path in previews:
+        image = await client.get(path)
+        assert image.status_code == 200 and image.content[8:12] == b"WEBP"
+        assert len(image.content) < 100_000
     # Каталог при этом на виду — человеку важно знать, к чему он копит.
     assert any(item["id"] == "chevron" for item in shop["items"])
     assert (await client.post("/api/shop/chevron/buy")).status_code == 403
