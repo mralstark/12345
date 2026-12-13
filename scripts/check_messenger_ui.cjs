@@ -42,6 +42,12 @@ async function main() {
     await ctx.route(url => url.origin !== origin && url.protocol !== 'blob:', route => route.abort('blockedbyclient'));
     const page = await ctx.newPage();
     page.setDefaultTimeout(15000);
+    // The local preview enforces the same rolling read limit as a live cabinet.
+    // Leave room for the rapid full-page reloads in the identity-switch test.
+    const reads = [];
+    page.on('request', request => {
+      if (request.method() === 'GET' && request.url().startsWith(origin + '/api/')) reads.push(Date.now());
+    });
     page.on('pageerror', (err) => warnings.push(role + ': ' + err.message));
     const me = await (await ctx.request.get(origin + '/api/me')).json();
     const release = (await (await ctx.request.get(origin + '/webapp-version')).json()).version;
@@ -54,7 +60,7 @@ async function main() {
     await page.locator('[data-tab=messenger]').click();
     await page.getByRole('heading', {name: 'Чаты', exact: true}).waitFor();
     timings[role + '_first_open_ms'] = Math.round(performance.now() - start);
-    return {ctx, page, origin, me, room: page.locator('.chat-room')};
+    return {ctx, page, origin, me, reads, room: page.locator('.chat-room')};
   }
   try {
     const p = await runRole(firstPort, 'participant'),
@@ -652,6 +658,10 @@ async function main() {
     await check('M09/M10 · Офлайн-черновик, перезагрузка, смена учебной личности', async () => {
       // A newer message can bring a hidden DM back to the inbox. Hide its current sequence.
       await p.page.goto('about:blank');
+      // Wait off-screen so no background polling consumes the next window.
+      const recentRead = p.reads.at(-100);
+      const waitMs = recentRead ? recentRead + 60_000 - Date.now() : 0;
+      if (waitMs > 0) await new Promise(resolve => setTimeout(resolve, waitMs));
       const directory = p.origin + '/api/messenger/conversations';
       const hidden = await p.ctx.request.patch(directory + '/' + cid + '/preferences', {data: {hidden: true}});
       assert(hidden.ok(), 'Скрытие разговора, HTTP ' + hidden.status());
