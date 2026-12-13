@@ -353,8 +353,17 @@ async function main() {
       await send(p, markedMessage);
       await findItem(l, markedMessage).waitFor();
       await findItem(p, markedMessage).waitFor();
+      // Exercise the idle, fully delivered transcript. Do not race a send or
+      // the composer shrinking after acknowledgement.
+      await p.page.waitForFunction(() => {
+        const box = document.querySelector('.chat-room textarea');
+        return box && !box.value && !box.readOnly && !box.disabled;
+      });
       const transcript = p.room.locator('.chat-transcript');
-      await transcript.evaluate(node => { node.scrollTop = 0; });
+      await transcript.evaluate(node => new Promise(resolve => requestAnimationFrame(() => {
+        node.scrollTop = 0;
+        requestAnimationFrame(() => resolve());
+      })));
       const jump = p.room.locator('.chat-new');
       await jump.click();
       await jump.waitFor({state:'hidden'});

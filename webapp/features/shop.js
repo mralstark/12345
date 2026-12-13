@@ -102,11 +102,6 @@ async function shopTokensBody() {
       '</div><div class="ozon-grid">' +
       (filtered.map(item => tokenCard(item, data.purchases_open)).join('') || '<p class="empty">В этой категории пока нет товаров</p>') + '</div>',
     wire: () => {
-      on('[data-shop-filter]', 'click', (event) => {
-        if (state.shopFilter === event.currentTarget.dataset.shopFilter) return;
-        state.shopFilter = event.currentTarget.dataset.shopFilter;
-        startRender(renderShop);
-      });
       on('[data-token-photos]', 'click', (event) => {
         const found = data.items.find((i) => String(i.id) === event.currentTarget.dataset.tokenPhotos);
         if (found) photoViewer(found.photos.map((url) => ({url,description:found.label})), 0, event.currentTarget);
@@ -195,11 +190,6 @@ function shopRublesBody() {
       : '') +
       filterTabs + '<div class="ozon-grid">' + filtered.map(rubleMerchCard).join('') + '</div>',
     wire: () => {
-      on('[data-shop-filter]', 'click', (event) => {
-        if (state.shopFilter === event.currentTarget.dataset.shopFilter) return;
-        state.shopFilter = event.currentTarget.dataset.shopFilter;
-        startRender(renderShop);
-      });
       // Внутри Телеграма обычная ссылка в новой вкладке открывается не
       // всегда — у мини-приложения для этого свой вызов.
       on('[data-ext]', 'click', (event) => {
@@ -207,31 +197,42 @@ function shopRublesBody() {
         event.preventDefault();
         tg.openLink(event.currentTarget.dataset.ext);
       });
-      on('[data-merch]', 'click', (event) => {
-        const found = RUBLE_MERCH.find((i) => i.id === event.currentTarget.dataset.merch);
-        if (found) merchModal(found);
-      });
     },
   };
 }
 
 async function renderShop(gen) {
   if (!state.shopTab) state.shopTab = 'tokens';
-  const focus = document.activeElement?.closest('[data-shop-tab],[data-shop-filter]');
-  const focusGroup = focus?.hasAttribute('data-shop-tab') ? 'data-shop-tab' : 'data-shop-filter';
   const tabsHtml = '<div class="chips" data-glass-segments="shop-currency" role="group" aria-label="Оплата в магазине">' +
     '<button type="button" class="chip' + (state.shopTab === 'tokens' ? ' chip--active' : '') + '" aria-pressed="' + (state.shopTab === 'tokens') + '" data-shop-tab="tokens">За звёзды</button>' +
     '<button type="button" class="chip' + (state.shopTab === 'rubles' ? ' chip--active' : '') + '" aria-pressed="' + (state.shopTab === 'rubles') + '" data-shop-tab="rubles">Рубли</button>' +
     '</div>';
   const body = state.shopTab === 'tokens' ? await shopTokensBody() : shopRublesBody();
+  const focus = document.activeElement?.closest('[data-shop-tab],[data-shop-filter]');
+  const focusGroup = focus?.hasAttribute('data-shop-tab') ? 'data-shop-tab' : 'data-shop-filter';
   setView((state.cabinetMode === 'personal' ? '<header class="shop-header"><button class="btn-icon" data-section-go="profile" aria-label="Вернуться в профиль" title="В профиль">' + tabIcon('arrowLeft') + '</button><h1>Магазин</h1></header>' : '') + '<div class="shop-catalogue">' + tabsHtml + body.html + '</div>', gen);
   if (focus && !focus.isConnected && document.activeElement === document.body) {
     document.querySelector('#view [' + focusGroup + '][aria-pressed="true"]')?.focus({preventScroll:true});
   }
-  on('[data-shop-tab]', 'click', (event) => {
-    if (state.shopTab === event.currentTarget.dataset.shopTab) return;
-    state.shopTab = event.currentTarget.dataset.shopTab;
-    state.shopFilter = null;
+  // These are local selections, not submissions. Temporarily disabling the
+  // clicked button would drop keyboard focus before the next render starts.
+  document.querySelector('#view .shop-catalogue').addEventListener('click', event => {
+    const button = event.target.closest('button[data-shop-tab], button[data-shop-filter], button[data-merch]');
+    if (!button || button.closest('.page-ghost')) return;
+    const {shopTab, shopFilter, merch} = button.dataset;
+    if (merch) {
+      const item = RUBLE_MERCH.find(candidate => candidate.id === merch);
+      if (item) merchModal(item);
+      return;
+    }
+    if (shopTab) {
+      if (state.shopTab === shopTab) return;
+      state.shopTab = shopTab;
+      state.shopFilter = null;
+    } else {
+      if (state.shopFilter === shopFilter) return;
+      state.shopFilter = shopFilter;
+    }
     startRender(renderShop);
   });
   body.wire();

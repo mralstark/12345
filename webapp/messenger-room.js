@@ -104,7 +104,7 @@
       lines = el('ol', 'chat-lines'),
       olderBtn = button('Раньше', () => pageHistory('before'), {className: 'chat-page'}),
       laterBtn = button('Позже', () => pageHistory('after'), {className: 'chat-page'});
-    const newer = button('К новым сообщениям', () => latest(), {className: 'chat-new', icon: 'down'});
+    const newer = button('К новым сообщениям', jumpToLatest, {className: 'chat-new', icon: 'down'});
     const composer = el('form', 'chat-composer'),
       invitation = el('div', 'chat-invitation'),
       contextBar = el('div', 'chat-context');
@@ -570,7 +570,8 @@
         if (!historyMode) freshCount = 0;
         const firstNew = resume && unreadStart && messages.find(m => m.seq === unreadStart);
         renderLines({
-          stick: !around && (stick || !quiet),
+          // A reader may have scrolled up while the background request was in flight.
+          stick: !around && (!quiet || (stick && nearBottom())),
           focusId: firstNew?.id || (quiet ? null : around)
         });
       } catch (e) {
@@ -613,13 +614,16 @@
         manualLoads--;
       }
     }
-    async function latest() {
+    function jumpToLatest() {
       // Scrolling up within the current page needs no request or history reset.
       if (!historyMode && !freshCount && !later) {
         stream.scrollTop = stream.scrollHeight;
         if (document.activeElement === newer) stream.focus({preventScroll: true});
         return;
       }
+      return latest();
+    }
+    async function latest() {
       historyMode = false;
       await load();
     }
