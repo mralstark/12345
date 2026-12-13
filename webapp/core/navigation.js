@@ -1,5 +1,5 @@
 import {
-  disposeMessengerScreen, finishStartup, goSection, managementGuide, renderTab,
+  currentDockSection, disposeMessengerScreen, finishStartup, goSection, managementGuide, renderTab,
   returnFromRegion, state, tabsConfig,
   view, wireWorkQueue, workQueueHtml
 } from "../app.js";
@@ -11,6 +11,7 @@ import {
   modalBackgroundState,
   syncTelegramBack
 } from "../ui/dialogs.js";
+import { reportDestination } from "./report-navigation.js";
 import "../ui/glass-segments.js";
 import { takeBackOffset } from "../ui/gestures.js";
 import { profileAvatar } from "../features/profile.js";
@@ -79,6 +80,18 @@ function animateSurface(node, keyframes, options) {
   const release = () => { liveMotions.delete(animation); if (elementMotions.get(node) === animation) elementMotions.delete(node); };
   animation.finished.then(release, release);
   return animation;
+}
+// An inner page moves beneath its stationary controls. Filters only shift
+// the results a short distance, so repeated switches keep their context.
+function slideContent(node, direction, {detail = false} = {}) {
+  if (!direction || !node?.isConnected || motionPreference.matches || pageTransition ||
+      pageSuspended || document.visibilityState === 'hidden' || !node.offsetWidth) return;
+  const distance = detail ? node.offsetWidth : Math.min(64, node.offsetWidth * .16);
+  const start = direction === 'left' ? -distance : distance;
+  return animateSurface(node, [
+    {transform:'translate3d(' + start + 'px,0,0)', opacity:detail ? 1 : .5},
+    {transform:'translate3d(0,0,0)', opacity:1},
+  ], {duration:detail ? MOTION.page : MOTION.section, easing:sectionEasing});
 }
 const reduceMotion = () => {
   if (!motionPreference.matches) return;
@@ -171,26 +184,31 @@ function requestNavigation(action, fromDock = false) {
   if (pageSuspended || document.visibilityState === 'hidden') { queuedNavigation = action; queuedRender = null; return; }
   // Keep the outgoing cover and incoming page in sync on rapid tab taps.
   // Only finish the interrupted tail faster. A single tap keeps the full slide.
-  if (fromDock && pageTransition?.animations.length && !motionPreference.matches &&
-      pageTransition.animations.every(a => typeof a.updatePlaybackRate === 'function')) {
+  if (fromDock && pageTransition && !motionPreference.matches) {
     queuedNavigation = action;
     queuedRender = null;
-    const transition = pageTransition;
-    if (!transition.finishing) {
-      transition.finishing = true;
-      const remaining = transition.duration - (transition.animations[0].currentTime || 0);
-      for (const animation of transition.animations) animation.updatePlaybackRate(Math.max(1, remaining / 80));
-      clearTimeout(transition.timer);
-      transition.timer = setTimeout(() => {
-        if (pageTransition === transition) finishPageTransition();
-      }, 135);
-    }
+    hurryPageTransition(pageTransition);
     return;
   }
   if (pageTransition) finishPageTransition();
   queuedNavigation = null; queuedRender = null;
   navigationDepth++;
   try { action(); } finally { navigationDepth--; }
+}
+function hurryPageTransition(transition) {
+  // The next tap can arrive during scroll restoration, before the first frame.
+  if (transition.finishing || !transition.animations.length) return;
+  if (transition.animations.some(a => typeof a.updatePlaybackRate !== 'function')) {
+    finishPageTransition();
+    return;
+  }
+  transition.finishing = true;
+  const remaining = transition.duration - (transition.animations[0].currentTime || 0);
+  for (const animation of transition.animations) animation.updatePlaybackRate(Math.max(1, remaining / 80));
+  clearTimeout(transition.timer);
+  transition.timer = setTimeout(() => {
+    if (pageTransition === transition) finishPageTransition();
+  }, 135);
 }
 function flushNavigation() {
   if (pageTransition || pageSuspended || document.visibilityState === 'hidden') return;
@@ -312,12 +330,12 @@ function finishPageTransition() {
   // their turn before executing the next requested navigation.
   Promise.resolve().then(flushNavigation);
 }
-function beginPageTransition(node, ghost, direction) {
+function beginPageTransition(node, ghost, direction, detail) {
   const sign = direction === 'left' ? -1 : 1;
   const width = document.documentElement.clientWidth;
   const start = 'translate3d(' + (ghost.backOffset ? ghost.backOffset - width : sign * width) + 'px,0,0)';
   const duration = ghost.backOffset ? Math.max(120, MOTION.dismiss * (1 - ghost.backOffset / width))
-    : direction ? MOTION.page : MOTION.section;
+    : detail ? MOTION.page : MOTION.section;
   const transition = {node,ghost,animations:[],timer:0,duration};
   pageTransition = transition;
   node.dataset.pageTransition = 'incoming';
@@ -330,6 +348,7 @@ function beginPageTransition(node, ghost, direction) {
     transition.animations = [ghost.cover, node].map(surface => animateSurface(surface, frames,
       {duration, easing:sectionEasing, fill:'forwards'})).filter(Boolean);
     if (!transition.animations.length) { finishPageTransition(); return; }
+    if (queuedNavigation) hurryPageTransition(transition);
     Promise.all(transition.animations.map(animation => animation.finished.catch(() => {}))).then(() => { if (pageTransition === transition) finishPageTransition(); });
   };
 }
@@ -421,8 +440,7 @@ function startRender(renderer, navigation = false) {
 // рендерера — например, фатальная ошибка при запуске) пишем всегда.
 // Only navigation moves pages. Local updates (like a task checkbox) stay in
 // place; both pages share one timeline and one last-intent queue.
-let lastRenderedTab = null;
-let lastRenderedCabinet = null;
+let displayedPage = null;
 let fieldLabelSequence = 0;
 
 function associateFieldLabels(root) {
@@ -437,15 +455,19 @@ function associateFieldLabels(root) {
   });
 }
 
-function setView(html, gen, {skeleton = false, failed = false} = {}) {
+function setView(html, gen, {skeleton = false, failed = false, direction = '', detail = false} = {}) {
   if (sessionRenderingInvalidated || (gen !== undefined && gen !== viewGen)) throw STALE_RENDER;
   if (disconnectFeed) { disconnectFeed(); disconnectFeed = null; }
   finishStartup();
   const node = view();
   const backOffset = takeBackOffset(node);
-  const cabinet = (state.cabinetMode || 'personal') + ':' + (state.regionId || '');
-  const changed = lastRenderedTab !== state.tab || lastRenderedCabinet !== cabinet;
-  const from = tabDirection(lastRenderedTab, state.tab);
+  const sections = state.me && gen !== undefined ? tabsConfig() : [];
+  const page = currentPage();
+  // A local direction only applies within the same page. A late request or
+  // skipped tap never becomes the starting point for the next slide.
+  if (displayedPage && displayedPage.tab !== page.tab) {
+    ({direction, detail} = pageMotion(displayedPage, page, sections));
+  }
   const nextScreenKey = screenKey();
   const nextScopeKey = screenScopeKey();
   if (!scrollTrackingPaused) rememberScreenPosition();
@@ -455,17 +477,16 @@ function setView(html, gen, {skeleton = false, failed = false} = {}) {
   else if (screenChanged || node.dataset.skeleton === 'true') restoreTop = screenPositions.get(nextScreenKey) || 0;
   const returnViewFocus = screenChanged && (node.contains(document.activeElement) || pendingViewInert?.hadFocus);
   clearPageLoading();
-  const canSlide = changed && displayedScreenKey && displayedScopeKey === nextScopeKey && node.children.length &&
+  const canSlide = direction && !skeleton && displayedScreenKey && displayedScopeKey === nextScopeKey && node.children.length &&
     !node.dataset.skeleton && !motionPreference.matches && !pageSuspended &&
     document.visibilityState !== 'hidden' && typeof node.animate === 'function';
-  const ghost = canSlide ? makePageGhost(node, backOffset) : null;
+  const ghost = canSlide ? makePageGhost(node, direction === 'left' ? backOffset : 0) : null;
   disposeMessengerScreen({preserveView:Boolean(ghost)});
   scrollTrackingPaused = true;
   displayedScreenKey = nextScreenKey;
   displayedScopeKey = nextScopeKey;
   if (!skeleton) pendingScreenKey = null;
-  lastRenderedTab = state.tab;
-  lastRenderedCabinet = cabinet;
+  displayedPage = page;
   if (skeleton) {
     node.dataset.skeleton = 'true';
     node.setAttribute('aria-busy', 'true');
@@ -475,7 +496,7 @@ function setView(html, gen, {skeleton = false, failed = false} = {}) {
   }
   node.dataset.screen = state.tab || '';
   syncTelegramBack();
-  const section = state.me && gen !== undefined && tabsConfig().find((item) => item.id === state.tab);
+  const section = sections.find(item => item.id === state.tab);
   const hasOwnHeading = ['profile', 'person', 'academyManage', 'reports', 'messenger'].includes(state.tab);
   const sectionTitle = section?.label || (state.tab === 'funding' ? 'Финансирование' : '');
   const region = state.cabinetMode === 'region' && state.me?.regions?.find(r => r.id === state.regionId);
@@ -515,7 +536,7 @@ function setView(html, gen, {skeleton = false, failed = false} = {}) {
       }
     });
   }
-  const startMotion = ghost ? beginPageTransition(node, ghost, from) : null;
+  const startMotion = ghost ? beginPageTransition(node, ghost, direction, detail) : null;
   restoreScreenPosition(nextScreenKey, gen, restoreTop, () => {
     if (returnViewFocus && document.activeElement === document.body && !document.body.classList.contains('has-modal')) {
       if (!node.hasAttribute('tabindex')) node.tabIndex = -1;
@@ -525,13 +546,22 @@ function setView(html, gen, {skeleton = false, failed = false} = {}) {
   });
 }
 
-// Only a move into or out of a detail page has spatial direction.
-function tabDirection(before, after) {
-  if (!before || before === after) return '';
-  const parents = {shop:'profile', funding:'finance', person:state.personBackTab || 'home'};
-  if (parents[after] === before) return 'right';
-  if (parents[before] === after) return 'left';
-  return '';
+function currentPage() {
+  const tab = state.tab === 'profile' && state.profileEdit ? 'profileEdit' : state.tab;
+  const section = currentDockSection();
+  // The report's Back action consumes its origin before the return renders.
+  const parent = tab === 'reports' && state.me ? reportDestination().tab : tab !== section ? section : null;
+  return {tab, section, parent};
+}
+
+function pageMotion(before, after, sections) {
+  if (after.parent === before.tab) return {direction:'right', detail:true};
+  if (before.parent === after.tab) return {direction:'left', detail:true};
+  // Compare the full cabinet order, including destinations behind «Разделы».
+  // A detail page keeps the position of its highlighted dock section.
+  const from = sections.findIndex(item => item.id === before.section);
+  const to = sections.findIndex(item => item.id === after.section);
+  return {direction:to >= 0 && to < from ? 'left' : 'right', detail:false};
 }
 function on(selector, event, handler, root) {
   (root || document).querySelectorAll(selector).forEach((node) => {
@@ -564,6 +594,6 @@ export {
   displayedScreenKey, finishPageTransition, getViewportTopInset, invalidateSessionRendering, loadScreenModule, motionPreference, on, pageTransition,
   pendingSectionAction, pendingViewInert, registerFeedCleanup, rememberSectionAction,
   requestNavigation, screenKey, screenScopeKey, setView, showPageLoading,
-  startRender, stopMotion,
+  slideContent, startRender, stopMotion,
   viewGen
 };

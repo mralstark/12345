@@ -5,7 +5,7 @@ import {
   vkMini
 } from "./platform/host.js";
 import {
-  greetingTimer,
+  finishStartup,
   showIntroGreeting
 } from "./platform/bridge.js";
 import {
@@ -1145,7 +1145,6 @@ async function boot() {
     authOptionsRequest.then(options => { state.authOptions = options; });
   } else state.authOptions = await authOptionsRequest;
   if (vkMini) {
-    if (introEl) introEl.classList.add('intro--hidden');
     document.getElementById('tabs').hidden = true;
     if (vkMini.linkToken) {
       let target;
@@ -1246,8 +1245,10 @@ async function boot() {
     try { linkedTask = await api('/tasks/entry/' + taskReference); }
     catch (error) { linkedTaskError = error; }
   }
-  if (requestedArticle > 0 || requestedPost > 0 || taskReference || eventReference) { if (introEl) introEl.classList.add('intro--hidden'); }
-  else showIntroGreeting(state.me.full_name);
+  if (!requestedArticle && !requestedPost && !taskReference && !eventReference &&
+      !params.get('conversation') && !state.me.impersonated_by) {
+    showIntroGreeting(state.me.full_name);
+  }
 
   state.regionId = state.me.regions.length ? state.me.regions[0].id : null;
   // Участнику без управленческих регионов переключаться не на что — сразу
@@ -1324,19 +1325,6 @@ async function boot() {
   }
 }
 
-function finishStartup() {
-  clearTimeout(greetingTimer);
-  const intro = document.getElementById('intro');
-  if (intro && !intro.inert) {
-    intro.inert = true;
-    intro.setAttribute('aria-hidden', 'true');
-    if (!intro.querySelector('.intro__bg--visible') || motionPreference.matches) intro.hidden = true;
-    intro.classList.add('intro--hidden');
-  }
-  const progress = document.getElementById('startupStatus');
-  if (progress) progress.hidden = true;
-}
-
 if (!window.CabinetStartup?.cancelled) boot().catch(() => {
   const intro = document.getElementById('intro');
   if (intro) intro.classList.add('intro--hidden');
@@ -1346,7 +1334,7 @@ if (!window.CabinetStartup?.cancelled) boot().catch(() => {
 
 export {
   beginVkLogin, boot, disposeMessengerScreen, enterMessenger, finishStartup,
-  forgetMessengerAccount, goSection, hasOwnCabinet, loginSettings, managementGuide,
+  currentDockSection, forgetMessengerAccount, goSection, hasOwnCabinet, loginSettings, managementGuide,
   messengerOwner, needRegion, refreshMe, regionQueries, renderBrowserLogin,
   renderTab, renderTabs, returnFromRegion, scheduleCountersRefresh, state,
   switchCabinet, tabIcon, tabsConfig, view, wireMiniPairEntry, wireWorkQueue,

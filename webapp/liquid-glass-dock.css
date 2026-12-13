@@ -1,13 +1,19 @@
 /* One glass surface carries the dock. Its moving lens identifies the active destination. */
 body[data-liquid-glass] {
-  --lens-held: rgb(244 116 34 / 22%);
-  --lens-drag: rgb(255 146 55 / 15%);
+  --lens-held: rgb(244 136 57 / 14%);
+  --lens-travel: rgb(255 158 78 / 8%);
+  --lens-drag: rgb(255 188 123 / 5%);
+  --lens-sheen: rgb(255 245 225 / 32%);
+  --lens-reflection: rgb(255 198 139 / 20%);
   --glass-edge-left: max(12px, env(safe-area-inset-left, 0px), var(--tg-safe-area-inset-left, 0px));
   --glass-edge-right: max(12px, env(safe-area-inset-right, 0px), var(--tg-safe-area-inset-right, 0px));
 }
 [data-theme="light"] body[data-liquid-glass] {
-  --lens-held: rgb(175 70 0 / 14%);
-  --lens-drag: rgb(175 70 0 / 10%);
+  --lens-held: rgb(175 70 0 / 10%);
+  --lens-travel: rgb(175 70 0 / 6%);
+  --lens-drag: rgb(175 70 0 / 4%);
+  --lens-sheen: rgb(255 255 255 / 62%);
+  --lens-reflection: rgb(255 255 255 / 45%);
 }
 
 body[data-liquid-glass] #tabs.bottom-nav {
@@ -17,7 +23,7 @@ body[data-liquid-glass] #tabs.bottom-nav {
   gap: 4px;
   padding: .375rem 6px;
   border: 0;
-  border-radius: 30px;
+  border-radius: var(--rail-radius);
   overflow: visible;
   background: transparent;
   -webkit-backdrop-filter: none;
@@ -51,7 +57,7 @@ body[data-liquid-glass] #tabs .tab {
   align-items: center;
   justify-content: center;
   padding: 0;
-  border-radius: 24px;
+  border-radius: var(--rail-radius);
   color: var(--liquid-glass-ink, var(--text));
   background: transparent;
   touch-action: pan-y pinch-zoom;
@@ -89,7 +95,7 @@ body[data-liquid-glass] .segment-selection {
   z-index: 0;
   pointer-events: none;
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--rail-radius);
 }
 
 /* The inner face grows around its own centre without scaling the offset
@@ -114,24 +120,31 @@ body[data-liquid-glass] .glass-lens {
 body[data-liquid-glass] :is(.tabs__marker,.segment-selection)::before {
   content: "";
   opacity: 0;
-  -webkit-backdrop-filter: saturate(1.34) contrast(1.08) var(--glass-press, blur(1px));
-  backdrop-filter: saturate(1.34) contrast(1.08) var(--glass-press, blur(1px));
+  -webkit-backdrop-filter: saturate(1.2) contrast(1.06) var(--glass-press, blur(.7px));
+  backdrop-filter: saturate(1.2) contrast(1.06) var(--glass-press, blur(.7px));
 }
 body[data-liquid-glass] [data-lift] > .glass-lens,
 body[data-liquid-glass] :is(.tabs__marker,.segment-selection)[data-lift]::before {
-  transform: scale(var(--lift-x), 1.24);
+  transform: scale(var(--lift-x), 1.22);
   transition-duration: 240ms;
   transition-timing-function: cubic-bezier(.2,.74,.28,1);
 }
 body[data-liquid-glass] [data-lift="drag"] > .glass-lens,
 body[data-liquid-glass] :is(.tabs__marker,.segment-selection)[data-lift="drag"]::before {
-  transform: scale(var(--drag-x), 1.31);
+  transform: scale(var(--drag-x), 1.32);
 }
+/* The glass moves under the labels. Two short, soft reflections leave the
+   middle clear and avoid drawing an outline around the moving lens. */
+body[data-liquid-glass] :is(.tabs__marker,.segment-selection)[data-traveling]::before { opacity: .8; }
 body[data-liquid-glass] :is(.tabs__marker,.segment-selection)[data-lift]::before { opacity: .78; }
 body[data-liquid-glass] :is(.tabs__marker,.segment-selection)[data-lift="drag"]::before { opacity: 1; }
+body[data-liquid-glass] :is([data-traveling],[data-lift]) > .glass-lens {
+  background-color: var(--lens-travel);
+  box-shadow: inset 0 4px 5px -5px var(--lens-sheen), 0 5px 13px rgb(0 0 0 / 13%);
+  transition-duration: 215ms;
+}
 body[data-liquid-glass] [data-lift] > .glass-lens {
   background-color: var(--lens-held);
-  box-shadow: 0 6px 16px rgb(0 0 0 / 16%);
 }
 body[data-liquid-glass] [data-lift="drag"] > .glass-lens { background-color: var(--lens-drag); }
 body[data-liquid-glass] .glass-lens::before {
@@ -139,16 +152,18 @@ body[data-liquid-glass] .glass-lens::before {
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  background: radial-gradient(ellipse at 35% 0%, var(--liquid-lens-glint), transparent 58%);
+  background:
+    radial-gradient(ellipse 42% 19% at 32% 4%, var(--lens-sheen), transparent 83%),
+    radial-gradient(ellipse 37% 18% at 71% 97%, var(--lens-reflection), transparent 88%);
   opacity: 0;
-  transition: opacity var(--motion-control) var(--system-ease);
+  transition: opacity 270ms var(--system-ease);
 }
 
-body[data-liquid-glass] [data-traveling] > .glass-lens::before { opacity: 1; }
+body[data-liquid-glass] :is([data-traveling],[data-lift]) > .glass-lens::before { opacity: 1; }
 
 .product-ui[data-liquid-glass] .more-list--sections {
   gap: 0;
-  border-radius: 18px;
+  border-radius: var(--radius);
   background: var(--control-fill);
 }
 .product-ui[data-liquid-glass] .more-list--sections:not(:has(> button:not([hidden]))) { display: none; }
@@ -282,7 +297,7 @@ body[data-liquid-glass] .more-list--cabinets .cabinet-row__check { inline-size: 
   body[data-liquid-glass][data-cabinet-mode] #tabs.bottom-nav:not([hidden]) {
     left: max(16px, env(safe-area-inset-left, 0px));
     right: auto;
-    border-radius: 28px;
+    border-radius: 35px;
   }
 }
 

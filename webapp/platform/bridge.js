@@ -4,6 +4,7 @@ import {
 import {
   getViewportTopInset, motionPreference
 } from "../core/navigation.js";
+import { pushBackLayer } from "../ui/dialogs.js";
 
 
 // The shared release bootstrap offers the update after a live session resumes.
@@ -61,15 +62,16 @@ document.addEventListener('keydown', event => {
   if (event.key === 'Tab' || event.key === 'F6') document.documentElement.removeAttribute('data-touch-input');
 }, true);
 
-// Show the greeting only during a real wait for the first screen.
-// Fast launches should not even request a full-screen photograph.
+// The first screen renders behind the greeting, even when it is ready instantly.
+const INTRO_HOLD_MS = 2600;
+const INTRO_REPEAT_MS = 60000;
+const INTRO_LAST_SHOWN = 'academist.intro.shownAt';
 const INTRO_BACKGROUNDS = [
   { src: '/static/intro-bg-ball.jpg', quote: '«Кругом блеск, шум, говор, И прекрасные черты...»', author: 'Весенний Бал Академистов' },
   { src: '/static/intro-bg-hangout.jpg', quote: '«Дружба да братство дороже всякого богатства»', author: 'Имперские салоны' },
   { src: '/static/intro-bg-brat.jpg', quote: '«Единство духа в союзе мира»', author: 'Братский день' },
   { src: '/static/intro-bg-sjezd.jpg', quote: '«Сердце разумного ищет знания»', author: 'Съезд Академистов Сибири' },
 ];
-let greetingTimer = 0;
 
 function greetingWord() {
   const hour = new Date().getHours();
@@ -86,17 +88,29 @@ function firstName(fullName) {
   return parts.length >= 2 ? parts[1] : (parts[0] || '');
 }
 
-function showIntroGreeting(fullName) {
+function finishStartup() {
+  const progress = document.getElementById('startupStatus');
+  if (progress && !progress.hidden) progress.hidden = true;
   const intro = document.getElementById('intro');
-  if (!intro || intro.classList.contains('intro--hidden') || motionPreference.matches) return;
-  clearTimeout(greetingTimer);
-  greetingTimer = setTimeout(() => {
-    if (intro.classList.contains('intro--hidden')) return;
-    paintIntroGreeting(fullName);
-  }, 350);
+  if (!intro || (intro.hidden && intro.classList.contains('intro--hidden'))) return;
+  // setView also runs for a skeleton or a feed update. Only close an active
+  // greeting here if boot has explicitly cancelled it (e.g. a startup error).
+  if (intro.open && !intro.classList.contains('intro--hidden')) return;
+  if (intro.open) intro.close();
+  intro.hidden = true;
+  intro.classList.add('intro--hidden');
 }
 
-function paintIntroGreeting(fullName) {
+function showIntroGreeting(fullName) {
+  const intro = document.getElementById('intro');
+  if (!intro?.showModal || intro.open || intro.classList.contains('intro--hidden') ||
+      motionPreference.matches || document.hidden) return;
+  const now = Date.now();
+  try {
+    const last = sessionStorage.getItem(INTRO_LAST_SHOWN);
+    if (last && now >= Number(last) && now - Number(last) < INTRO_REPEAT_MS) return;
+  } catch (_) { /* A WebView without storage can still show the greeting. */ }
+
   const bg = document.getElementById('introBg');
   const greeting = document.getElementById('introGreetingWrap');
   const text = document.getElementById('introGreeting');
@@ -107,14 +121,52 @@ function paintIntroGreeting(fullName) {
 
   const pic = INTRO_BACKGROUNDS[Math.floor(Math.random() * INTRO_BACKGROUNDS.length)];
   bg.style.backgroundImage = "url('" + pic.src + "')";
-  text.textContent = greetingWord() + ', ' + firstName(fullName);
+  const name = firstName(fullName);
+  text.textContent = greetingWord() + (name ? ', ' + name : '');
   quote.textContent = pic.quote;
   // Подпись под цитатой не у всех кадров есть (см. INTRO_BACKGROUNDS) —
   // просто прячем строку, если для этого кадра её не задали.
   author.textContent = pic.author || '';
   author.style.display = pic.author ? '' : 'none';
 
+  intro.hidden = false;
+  try { intro.showModal(); }
+  catch (_) {
+    // A WebView in the process of suspending can no longer present a dialog.
+    intro.hidden = true;
+    text.textContent = '';
+    return;
+  }
+  if (document.activeElement !== greeting) greeting.focus({preventScroll: true});
+  finishStartup();
+  try { sessionStorage.setItem(INTRO_LAST_SHOWN, String(now)); } catch (_) {}
+
+  function dismiss() {
+    if (intro.open) intro.close();
+  }
+  // A transient welcome should not add an entry to browser history.
+  const releaseBack = tg?.initData ? pushBackLayer(dismiss) : null;
+  const timer = setTimeout(() => {
+    const fade = intro.animate?.([{opacity: 1}, {opacity: 0}], {duration: 300, fill: 'forwards'});
+    if (fade?.finished) fade.finished.then(dismiss, dismiss);
+    else dismiss();
+  }, INTRO_HOLD_MS);
+  intro.addEventListener('click', dismiss);
+  document.addEventListener('visibilitychange', dismiss);
+  motionPreference.addEventListener?.('change', dismiss);
+  intro.addEventListener('close', () => {
+    clearTimeout(timer);
+    intro.removeEventListener('click', dismiss);
+    document.removeEventListener('visibilitychange', dismiss);
+    motionPreference.removeEventListener?.('change', dismiss);
+    releaseBack?.();
+    text.textContent = '';
+    bg.style.backgroundImage = '';
+    finishStartup();
+  }, {once: true});
+
   requestAnimationFrame(() => {
+    if (!intro.open) return;
     bg.classList.add('intro__bg--visible');
     greeting.classList.add('intro__greeting--visible');
     caption.classList.add('intro__caption--visible');
@@ -211,6 +263,6 @@ if (window.visualViewport) {
 window.addEventListener('resize', () => revealFocusedField(false));
 
 export {
-  THEME_KEY, applyTheme, greetingTimer, setThemeChoice, showIntroGreeting,
+  THEME_KEY, applyTheme, finishStartup, setThemeChoice, showIntroGreeting,
   themeChoice
 };

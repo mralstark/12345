@@ -43,10 +43,13 @@ function prepareGlass() {
       const v = 2 * y / (size - 1) - 1;
       for (let x = 0; x < size; x++) {
         const u = 2 * x / (size - 1) - 1;
-        const weight = (1 - u ** 4) * (1 - v ** 4);
+        // A domed centre with curved shoulders. Smoothly flatten the
+        // displacement at the rim to avoid pulling in rectangular corners.
+        const depth = (1 - u * u) * (1 - v * v);
+        const weight = depth * (2 - depth);
         const index = (y * size + x) * 4;
-        normals.data[index] = 127.5 - 148 * u * weight;
-        normals.data[index + 1] = 127.5 - 84 * v * weight;
+        normals.data[index] = 127.5 - 166 * u * weight;
+        normals.data[index + 1] = 127.5 - 139 * v * weight;
       }
     }
     context.putImageData(normals, 0, 0);

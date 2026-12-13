@@ -842,6 +842,10 @@
   }
 }
 @media (max-width: 849px) {
+  .chat-workspace {
+    overflow: hidden;
+    overflow: clip;
+  }
   body.product-ui:has(> #view[data-screen="messenger"] > .chat-workspace.chat-open) {
     padding-block: 0;
   }

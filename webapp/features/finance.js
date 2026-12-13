@@ -42,7 +42,7 @@ function periodControls(period, prefix, label = '') {
   const all = period.kind === 'all';
   const caption = '<span class="' + (all ? 'sr-only' : 'period-selector__label') + '" id="' + labelId + '" role="status">' +
     esc(label || (all ? 'Всё время' : 'Загрузка периода…')) + '</span>';
-  return '<div class="period-selector"><div class="chips period-selector__kinds" data-glass-segments="' + prefix + '-period" role="group" aria-label="Период">' +
+  return '<div class="period-selector"><div class="chips period-selector__kinds" data-glass-segments="' + prefix + '-period" data-period-offset="' + Number(period.offset || 0) + '" role="group" aria-label="Период">' +
     kinds.map(([kind, title]) => '<button type="button" class="chip' + (period.kind === kind ? ' chip--active' : '') +
       '" data-' + prefix + '-kind="' + kind + '" aria-pressed="' + (period.kind === kind) +
       '" aria-describedby="' + labelId + '">' + title + '</button>').join('') +
@@ -220,7 +220,17 @@ async function renderFinance(gen) {
       transactionForm(tx.type,tx).catch(fail);
     };
   }
-  await Promise.all([loadOverview(), loadRows()]);
+  // Keep the period transition pending until the figures and the journal
+  // replace both loading messages, even when the requests finish separately.
+  const journal = rows.closest('section');
+  summary.setAttribute('aria-busy', 'true');
+  journal.setAttribute('aria-busy', 'true');
+  try {
+    await Promise.all([loadOverview(), loadRows()]);
+  } finally {
+    summary.removeAttribute('aria-busy');
+    journal.removeAttribute('aria-busy');
+  }
   if (restoreJournal && current()) {
     while (skip < restoreJournal.count && current() && more.querySelector('#financeNext')) await loadRows();
     if (current()) window.scrollTo({top:restoreJournal.top, behavior:'instant'});

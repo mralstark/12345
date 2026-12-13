@@ -174,6 +174,14 @@ async function geometry(page, scene, modal = false) {
       }
       const surface = marker.querySelector(':scope > .glass-lens').getBoundingClientRect();
       const target = button.getBoundingClientRect();
+      const rail = group.getBoundingClientRect();
+      const radius = parseFloat(getComputedStyle(group).borderTopLeftRadius);
+      const lensRadius = parseFloat(getComputedStyle(marker).borderTopLeftRadius);
+      // Wrapped groups have rounded row ends, a vertical dock has rounded column ends.
+      if (radius < Math.min(rail.width, rail.height, target.height) / 2 - 1 ||
+          lensRadius < Math.min(surface.width, surface.height) / 2 - 1) {
+        problems.push('Скругление панели не совпадает с формой ползунка в группе «' + label + '»');
+      }
       if (!close(centerX(surface), centerX(target), 2) || !close(centerY(surface), centerY(target), 2) ||
           surface.width > target.width + 1 || surface.height > target.height + 1) {
         problems.push('Подложка смещена от выбранного раздела: ' + label);

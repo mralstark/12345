@@ -131,7 +131,7 @@
       sessionStorage.removeItem('academist.registration.tab');
     } catch (_) { /* A storage-disabled browser can still sign in. */ }
     const view = document.getElementById('view');
-    document.getElementById('intro').hidden = true;
+    document.getElementById('startupStatus').hidden = true;
     document.getElementById('impersonationBanner').hidden = true;
     document.getElementById('tabs').hidden = true;
     view.innerHTML = '<section class="card browser-login"><header class="browser-login__brand"><img src="/static/entry-mark.webp" width="50" height="53" alt="Братство Академистов"><h1>Личный кабинет</h1></header>'+
@@ -343,6 +343,6 @@
     for (const key of [...url.searchParams.keys()]) if (key.startsWith('vk_') || key === 'sign') url.searchParams.delete(key);
     web.href = url.href; web.textContent = 'Открыть веб-вход';
     card.append(text,retry,web); view.appendChild(card);
-    const intro = document.getElementById('intro'); if (intro) intro.classList.add('intro--hidden');
+    document.getElementById('startupStatus').hidden = true;
   }).finally(() => clearTimeout(deadline));
 })();

@@ -1,5 +1,6 @@
 import { tabIcon } from '../app.js';
 import { api } from '../core/http.js';
+import { slideContent } from '../core/navigation.js';
 import { esc } from '../ui/format.js';
 import { closeModal, syncTelegramBack } from '../ui/dialogs.js';
 import { bindMedia, player, still } from './ball-course-media.js';
@@ -141,9 +142,9 @@ export function openCourse(root, course, isCurrent, leaveCourse) {
     const value = opener?.dataset.value;
     const selector = action && '[data-course-action="' + action + '"]';
     const index = selector ? [...root.querySelectorAll(selector)].indexOf(opener) : -1;
-    return () => {
+    return (direction = '') => {
       screen = 'catalog';
-      render(false);
+      render(direction, false);
       window.scrollTo({top:scrollTop, left:0, behavior:'instant'});
       if (selector) {
         const entries = [...root.querySelectorAll(selector)];
@@ -168,14 +169,15 @@ export function openCourse(root, course, isCurrent, leaveCourse) {
       openChapter(saved.id);
       return;
     }
-    chapter = null; screen = 'dance'; render();
+    const direction = screen === 'chapter' ? 'left' : 'right';
+    chapter = null; screen = 'dance'; render(direction);
     if (!saved) remember(dance.id,null);
   }
-  function openChapter(id, position = null) {
+  function openChapter(id, position = null, direction = 'right') {
     chapter = dance.chapters.find(item => item.id === id);
     if (!chapter) return;
     chapterPosition = position;
-    screen = 'chapter'; render();
+    screen = 'chapter'; render(direction);
     remember(dance.id,chapter.id);
   }
   function chapterVideoPosition() {
@@ -187,33 +189,34 @@ export function openCourse(root, course, isCurrent, leaveCourse) {
     return video.currentTime > start && video.currentTime < end ? video.currentTime : null;
   }
   function openQuestion(id, fromChapter = false) {
+    const retry = screen === 'quiz' && question?.id === id;
     question = dance.questions.find(item => item.id === id);
     if (!question) return;
     if (screen !== 'quiz') previousQuiz = fromChapter ? {id:chapter.id, position:chapterVideoPosition()} : null;
-    chosen = null; screen = 'quiz'; render();
+    chosen = null; screen = 'quiz'; render(retry ? '' : 'right');
   }
   function returnUp() {
     if (screen === 'mini-stage') {
       if (rehearsalIndex === 0) screen = 'mini';
       else rehearsalIndex = 0;
-      render(); return;
+      render('left'); return;
     }
-    if (screen === 'mini-done') { screen = 'mini-stage'; render(); return; }
+    if (screen === 'mini-done') { screen = 'mini-stage'; render('left'); return; }
     if (screen === 'quiz' && previousQuiz) {
       const {id, position} = previousQuiz;
       previousQuiz = null;
-      openChapter(id, position);
+      openChapter(id, position, 'left');
       return;
     }
     if (screen === 'chapter' && chapterReturn) {
       const restore = chapterReturn;
       chapterReturn = null;
-      restore();
+      restore('left');
       return;
     }
     chapterReturn = null;
-    if (['chapter','quiz','finish'].includes(screen)) { screen = 'dance'; render(); }
-    else { screen = 'catalog'; render(); }
+    screen = ['chapter','quiz','finish'].includes(screen) ? 'dance' : 'catalog';
+    render('left');
   }
 
   function catalog() {
@@ -394,7 +397,7 @@ export function openCourse(root, course, isCurrent, leaveCourse) {
         remaining.map(item => row('question',item.id,item.prompt,'')).join('') + '</div>' : '<p>Теперь попробуйте пройти танец по памяти вместе с партнёром.</p>') +
       '<div class="course-next">' + button('back','К танцу','','btn') + '</div>';
   }
-  function render(focus = true) {
+  function render(direction = 'right', focus = true) {
     generation++;
     clearMedia();
     const body = screen.startsWith('mini') ? rehearsal() : screen === 'catalog' ? catalog() : screen === 'dance' ? danceOverview() :
@@ -406,6 +409,8 @@ export function openCourse(root, course, isCurrent, leaveCourse) {
       root.querySelector('h2').focus({preventScroll:true});
       root.scrollIntoView({block:'start'});
     }
+    // Academy already slides in the catalog. Progress updates stay in place.
+    if (direction) slideContent(root, direction, {detail:true});
   }
   root.onchange = event => {
     if (screen !== 'mini' || !event.target.matches('[data-mini-first],[data-mini-second]')) return;
@@ -420,7 +425,7 @@ export function openCourse(root, course, isCurrent, leaveCourse) {
     const action = control.dataset.courseAction, id = control.dataset.value;
     switch (action) {
       case 'back': returnUp(); break;
-      case 'catalog': screen = 'catalog'; render(); break;
+      case 'catalog': screen = 'catalog'; render('left'); break;
       case 'mini': screen = 'mini'; render(); break;
       case 'mini-start': if (pair[0] !== pair[1]) { screen = 'mini-stage'; rehearsalIndex = 0; render(); } break;
       case 'mini-next': rehearsalIndex = 1; render(); break;
@@ -450,5 +455,5 @@ export function openCourse(root, course, isCurrent, leaveCourse) {
         break;
     }
   };
-  render(false);
+  render('', false);
 }

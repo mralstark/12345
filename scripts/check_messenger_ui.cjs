@@ -596,6 +596,7 @@ async function main() {
       await l.page.getByRole('dialog').getByRole('button', {name: 'Исключить', exact: true}).click();
       await p.room.waitFor({state: 'hidden', timeout: 22000});
       assert.equal(await p.page.getByText('Участие подтверждаю.', {exact: true}).count(), 0);
+      assert.equal(await p.page.locator('.chat-row[data-room="' + group.id + '"]').count(), 0);
     });
     await check('Фильтр по названию предлагает открыть соседний список чатов', async () => {
       await p.page.goto('about:blank');
@@ -612,9 +613,38 @@ async function main() {
       const query = p.page.getByRole('searchbox', {name:'Фильтр по названию чата'});
       await query.fill(title);
       await p.page.getByRole('button',{name:'Показать в архиве',exact:true}).click();
-      await p.page.locator('.chat-row[data-room="' + taskRoomId + '"]').waitFor();
+      const row = p.page.locator('.chat-row[data-room="' + taskRoomId + '"]');
+      await row.waitFor();
       assert.equal(await query.inputValue(), title);
-      assert.equal(await p.page.getByRole('button',{name:'Архив',exact:true}).getAttribute('aria-pressed'),'true');
+      const archive = p.page.getByRole('button', {name:'Архив', exact:true});
+      const inbox = p.page.getByRole('button', {name:'Входящие', exact:true});
+      assert.equal(await archive.getAttribute('aria-pressed'), 'true');
+      // Sample both endpoints in the click task, independent of the test machine's frame rate.
+      function entrySide(button, selector) {
+        return button.evaluate((control, target) => {
+          control.click();
+          const pane = document.querySelector(target);
+          const motion = pane.getAnimations().find(a => a.effect.getKeyframes().some(k => k.transform));
+          if (!motion) return 0;
+          motion.currentTime = 0;
+          const start = pane.getBoundingClientRect().left;
+          motion.finish();
+          return Math.sign(start - pane.getBoundingClientRect().left);
+        }, selector);
+      }
+      assert.equal(await entrySide(inbox, '.chat-rows'), 0, 'reduced motion');
+      await p.page.emulateMedia({reducedMotion:'no-preference'});
+      assert.equal(await entrySide(archive, '.chat-rows'), 1);
+      assert.equal(await entrySide(archive, '.chat-rows'), 0, 'already selected');
+      assert.equal(await entrySide(inbox, '.chat-rows'), -1);
+      assert.equal(await entrySide(archive, '.chat-rows'), 1);
+      assert.equal(await entrySide(row, '.chat-details'), 1);
+      const back = p.room.getByRole('button', {name:'К списку чатов', exact:true});
+      assert.equal(await entrySide(back, '.chat-list'), -1);
+      assert.equal(await p.room.count(), 0);
+      assert.equal(await query.inputValue(), title);
+      assert.equal(await row.evaluate(node => node === document.activeElement), true);
+      await p.page.emulateMedia({reducedMotion:'reduce'});
       await query.fill('несуществующее слово ' + stamp);
       await p.page.getByText('Совпадений по названию нет',{exact:true}).waitFor();
       assert((await p.ctx.request.patch(preferences, {data:{archived:false}})).ok());

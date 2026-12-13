@@ -1,7 +1,7 @@
 // Uses the synthetic Telegram account and local routes from check_product_ui.
 const assert = require('node:assert/strict');
 
-module.exports = async function checkNavigationGestures({page, context, settleMotion, goTab}) {
+module.exports = async function checkNavigationGestures({page, context, settleMotion, goTab, observeSurfaceMotion, assertPageSlides}) {
   const cdp = await context.newCDPSession(page);
   const touch = (type, point) => cdp.send('Input.dispatchTouchEvent', {
     type, touchPoints:point ? [point] : [],
@@ -46,7 +46,15 @@ module.exports = async function checkNavigationGestures({page, context, settleMo
     await idle('#modal');
     await drag('.modal__header', '#modal', 0, 144);
     await page.locator('#modal').waitFor({state:'detached'});
+    await observeSurfaceMotion(page);
     await goTab('profile');
+    await page.locator('#pEdit').waitFor();
+    await settleMotion();
+    await page.locator('#pEdit').tap();
+    await page.locator('#pCancel').waitFor();
+    await settleMotion();
+    assert(await page.evaluate(() => window.Telegram.WebApp.BackButton.isVisible));
+    await page.evaluate(() => window.Telegram.WebApp.BackButton.callback());
     await page.locator('#pEdit').waitFor();
     await settleMotion();
     await page.locator('[data-section-go="shop"]').tap();
@@ -74,6 +82,15 @@ module.exports = async function checkNavigationGestures({page, context, settleMo
     await page.locator('.shop-header').waitFor();
     await drag('.shop-header h1', '#view', 175, 0, 'touchEnd', false);
     await page.locator('#pEdit').waitFor();
+    const slides = assertPageSlides(await page.evaluate(() => window.fixtureSurfaceMotions), [
+      ['tasks','profile','right'], ['profile','profile','right'], ['profile','profile','left'],
+      ['profile','shop','right'], ['shop','profile','left'],
+      ['profile','home','left'], ['home','character','right'], ['character','profile','right'],
+    ]);
+    assert(slides[1].duration > slides[0].duration && slides[1].duration === slides[2].duration,
+      'Preserve the longer detail timing on entry and Back');
+    assert(Math.abs(slides[3].initialX + slides[4].initialX - 180) <= 2,
+      'A completed swipe must continue from the finger position');
     return {mode:'navigation-gestures', article:true, sheet:true, shop:true, reducedMotion:true};
   } finally { await cdp.detach(); }
 };

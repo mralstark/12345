@@ -14,7 +14,7 @@ import {
   toast
 } from "../ui/format.js";
 import {
-  on, screenScopeKey, setView, startRender,
+  on, screenScopeKey, setView, slideContent, startRender,
   viewGen
 } from "../core/navigation.js";
 import {
@@ -251,9 +251,15 @@ function mountCalendar(container, gen, {manager = false, today, onOpen, onCreate
     state[monthKey] = month;
     const source = sources = {month, today, dates:calendarDates(month), updated:new Set(),
       events:{rows:new Map()}, tasks:{rows:new Map()}};
+    // Keep the month controls in place while the new dates are loading.
+    if (direction) container.style.minHeight = container.offsetHeight + 'px';
     container.innerHTML = '<div class="screen-loading" role="status">Загружаем календарь…</div>';
     await retry();
-    if (current(source) && direction && document.activeElement === document.body) {
+    if (!current(source)) return;
+    container.style.removeProperty('min-height');
+    if (!direction) return;
+    slideContent(container.querySelector('.calendar__grid'), direction < 0 ? 'left' : 'right');
+    if (document.activeElement === document.body) {
       container.querySelector('[data-cal-nav="' + direction + '"]')?.focus({preventScroll:true});
     }
   }

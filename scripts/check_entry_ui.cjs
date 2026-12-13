@@ -9,7 +9,12 @@ const output = path.resolve(process.argv[2] || path.join(__dirname, '..', 'test-
 fs.mkdirSync(output, { recursive: true });
 
 async function scenario(browser, name, options = {}) {
-  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' });
+  const context = await browser.newContext({
+    viewport: options.viewport || { width: 390, height: 844 },
+    reducedMotion: options.welcome || options.conversation ? 'no-preference' : 'reduce',
+  });
+  const photos = [];
+  const profileReady = options.welcome && new Promise(resolve => { options.releaseProfile = resolve; });
   const initData = 'auth_date=1&user=' + encodeURIComponent(JSON.stringify({ id: 123, first_name: 'Test' })) + '&hash=synthetic';
   let bridgeRequests = 0, externalRequests = 0, authenticatedRequests = 0;
   let hang = Boolean(options.hang);
@@ -53,8 +58,9 @@ async function scenario(browser, name, options = {}) {
       if (options.browserEntry && !signedIn) return route.fulfill({ status: 401, json: { detail: 'Войдите' } });
       if (!options.browserEntry) assert.equal(route.request().headers().authorization, 'tma ' + initData);
       authenticatedRequests++;
+      if (profileReady) await profileReady;
       return route.fulfill({ json: {
-        id: 1, full_name: 'Тестовый суперюзер', role: 'superuser', roles: ['superuser'], role_label: 'Суперюзер',
+        id: 1, full_name: options.fullName || 'Тестовый Алексей', role: 'superuser', roles: ['superuser'], role_label: 'Суперюзер',
         has_personal_cabinet: true, regions: [{ id: 1, name: 'Тестовый регион' }], editable_region_ids: [1], counters: {},
         ball: { invited: false, can_manage: true },
       } });
@@ -62,6 +68,10 @@ async function scenario(browser, name, options = {}) {
     if (url.pathname === '/api/news') return route.fulfill({ json: { items: [], can_post: true, reaction_set: [] } });
     if (url.pathname.startsWith('/api/')) return route.fulfill({ json: {} });
     if (url.pathname === '/webapp-version') return route.fulfill({ json: { version: publishedVersion } });
+    if (url.pathname.startsWith('/static/intro-bg-')) {
+      photos.push(url.pathname);
+      if (options.photoError) return route.abort();
+    }
     if (options.noBootstrap && url.pathname === '/static/bootstrap.js') return route.abort();
     if (options.slowStyles && url.pathname === '/static/product-ui.css') {
       await new Promise(resolve => { options.releaseStyle = resolve; });
@@ -90,7 +100,7 @@ async function scenario(browser, name, options = {}) {
       // Simulate release delivery including relative imports, as on FastAPI.
       body = Buffer.from(body.toString().replace('data-cabinet-release=""', 'data-cabinet-release="1"'));
     }
-    const types = { '.html': 'text/html', '.js': 'application/javascript', '.css': 'text/css', '.png': 'image/png', '.jpg': 'image/jpeg', '.woff2': 'font/woff2' };
+    const types = { '.html': 'text/html', '.js': 'application/javascript', '.css': 'text/css', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.woff2': 'font/woff2' };
     return route.fulfill({ contentType: types[path.extname(file)] || 'application/octet-stream', body });
   });
   const page = await context.newPage();
@@ -98,8 +108,69 @@ async function scenario(browser, name, options = {}) {
   page.on('pageerror', error => errors.push(error.message));
   try {
     const hash = new URLSearchParams({ tgWebAppData: initData, tgWebAppVersion: '7.10', tgWebAppPlatform: options.platform || 'android' });
-    await page.goto(origin + (options.browserEntry ? '/?web=1' : '/#' + hash), {waitUntil:'domcontentloaded'});
-    if (options.noBootstrap) {
+    const profileRequest = options.welcome && page.waitForRequest('**/api/me');
+    const entry = options.conversation ? '/?conversation=18' : '/';
+    await page.goto(origin + (options.browserEntry ? '/?web=1' : entry + '#' + hash), {waitUntil:'domcontentloaded'});
+    if (options.welcome) {
+      await profileRequest;
+      const intro = page.locator('#intro');
+      assert.equal(await intro.isVisible(), false);
+      assert.equal(await page.locator('#introGreeting').textContent(), '');
+      assert.deepEqual(photos, [], 'Wait for the authenticated profile before showing a photo');
+      if (options.fullName) await page.addStyleTag({ content: ':root { font-size: 130%; --top-inset: 88px; }' });
+      options.releaseProfile();
+      await intro.waitFor({ timeout: 5000 });
+      await page.locator('.feed-empty').waitFor();
+      assert.equal(await page.locator('#startupStatus').isVisible(), false);
+      const welcome = await page.locator('#introGreeting').innerText();
+      assert(await page.locator('#introGreeting').evaluate(async node => {
+        const style = getComputedStyle(node);
+        const fonts = await document.fonts.load('400 24px "Trajan Pro 3"', 'Добрый вечер, Алёна');
+        return style.fontFamily.startsWith('"Trajan Pro 3"') && fonts.some(font => font.status === 'loaded');
+      }), 'The welcome must load the Cyrillic Trajan face');
+      assert.match(welcome, /^(Доброй ночи|Доброе утро|Добрый день|Добрый вечер), /);
+      assert(welcome.endsWith(options.fullName?.split(' ')[1] || 'Алексей'));
+      const skip = page.getByRole('dialog', { name: welcome }).getByRole('button', { name: 'Пропустить' });
+      await skip.waitFor({ timeout: 1500 });
+      assert(await page.locator('#introGreetingWrap').evaluate(group =>
+        group === document.activeElement && getComputedStyle(group).outlineStyle === 'none'));
+      await page.waitForFunction(() => Number(getComputedStyle(document.getElementById('introBg')).opacity) > .98);
+      assert.equal(photos.length, 1);
+      const captions = {
+        '/static/intro-bg-ball.jpg': 'Весенний Бал Академистов',
+        '/static/intro-bg-hangout.jpg': 'Имперские салоны',
+        '/static/intro-bg-brat.jpg': 'Братский день',
+        '/static/intro-bg-sjezd.jpg': 'Съезд Академистов Сибири',
+      };
+      assert.equal(await page.locator('#introAuthor').innerText(), captions[photos[0]]);
+      assert.match(await page.locator('#introQuote').innerText(), /^«.+»$/);
+      assert(await intro.evaluate(dialog => {
+        const content = dialog.querySelector('.intro__content');
+        const greeting = dialog.querySelector('#introGreetingWrap').getBoundingClientRect();
+        const caption = dialog.querySelector('#introCaptionWrap').getBoundingClientRect();
+        return content.scrollWidth <= content.clientWidth && greeting.bottom <= caption.top &&
+          greeting.top >= parseFloat(getComputedStyle(content).paddingTop) - 1;
+      }));
+      await page.screenshot({path: path.join(output, name + '-intro.png')});
+      if (options.welcome === 'skip') {
+        await page.keyboard.press('Tab');
+        assert(await skip.evaluate(button =>
+          button === document.activeElement && getComputedStyle(button).outlineStyle !== 'none'));
+        await skip.click();
+      }
+      if (options.welcome === 'escape') await page.keyboard.press('Escape');
+      await intro.waitFor({state:'hidden', timeout: options.welcome === 'auto' ? 5000 : 1000});
+      await page.waitForFunction(() => !document.getElementById('introGreeting').textContent);
+      assert.equal(await page.locator('#startupStatus').isVisible(), false);
+      assert.equal(await page.evaluate(() => window.Telegram.WebApp.BackButton.isVisible), false);
+      if (options.welcome === 'auto') {
+        await page.reload({waitUntil:'domcontentloaded'});
+        await page.locator('.feed-empty').waitFor();
+        assert.equal(await intro.isVisible(), false);
+        assert.equal(photos.length, 1, 'A rapid return must skip the photo');
+      }
+      assert.deepEqual(errors, []);
+    } else if (options.noBootstrap) {
       await page.getByRole('link', {name:'Вернуться к боту'}).waitFor({timeout:22000});
       assert.equal(authenticatedRequests, 0);
     } else if (options.slowStyles) {
@@ -190,19 +261,25 @@ async function scenario(browser, name, options = {}) {
       assert.equal(await page.locator('#startupStatus').isVisible(), false);
       assert.equal(modulesRequested.size, 0);
     }
+    if (!options.welcome) assert.deepEqual(photos, [], 'Skip photos on direct links and reduced-motion launches');
     assert.equal(externalRequests, 0, 'No external origin may be necessary for entry');
     await page.screenshot({ path: path.join(output, name + '.png'), fullPage: true });
     return { name, passed: true, externalRequests, bridgeRequests };
   } catch (error) {
     const text = await page.locator('body').innerText().catch(() => '');
     throw new Error(name + ': ' + error.message + ' | ' + text.slice(0,250) + ' | ' + errors.join(', '));
-  } finally { options.releaseHung?.(); options.releaseStyle?.(); await context.close(); }
+  } finally { options.releaseProfile?.(); options.releaseHung?.(); options.releaseStyle?.(); await context.close(); }
 }
 
 (async () => {
   const browser = await launchBrowser(process.env.PRODUCT_BROWSER);
   try {
     const result = [];
+    result.push(await scenario(browser, 'welcome', {welcome:'auto'}));
+    result.push(await scenario(browser, 'welcome-narrow', {welcome:'skip', viewport:{width:320,height:640},
+      fullName:'Проверочная Александрина-Екатерина Тестовна'}));
+    result.push(await scenario(browser, 'welcome-offline-photo', {welcome:'escape', denyStorage:true, photoError:true}));
+    result.push(await scenario(browser, 'conversation-entry', {conversation:true}));
     for (const platform of ['android', 'ios', 'tdesktop']) result.push(await scenario(browser, platform, { platform }));
     result.push(await scenario(browser, 'storage-blocked', { denyStorage: true }));
     result.push(await scenario(browser, 'timeout-retry', { hang: true }));
