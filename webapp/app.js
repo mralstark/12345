@@ -14,7 +14,8 @@ import {
   bindSearchClear, canEdit, compactAction, esc, fail, meHasRole,
   toast
 } from "./ui/format.js";
-import { moveGlassSlider } from "./ui/glass-slider.js";
+import { createGlassSlider, moveGlassSlider } from "./ui/glass-slider.js";
+import { checkGlassPress } from "./ui/glass-press.js";
 import "./ui/glass-optics.js";
 import {
   cabinetSections, displayedScreenKey, finishPageTransition,
@@ -307,9 +308,7 @@ function navigationCapacity() {
 }
 
 const dock = document.getElementById('tabs');
-const dockMarker = document.createElement('span');
-dockMarker.className = 'tabs__marker';
-dockMarker.setAttribute('aria-hidden', 'true');
+const dockMarker = createGlassSlider('tabs__marker');
 dock.appendChild(dockMarker);
 
 function syncDockLayout() {
@@ -321,6 +320,7 @@ function syncDockLayout() {
   }
   document.documentElement.style.setProperty('--dock-height', dock.getBoundingClientRect().height + 'px');
   const active = dock.querySelector('.tab--active');
+  if (checkGlassPress(dockMarker)) return;
   moveGlassSlider(dockMarker, active, active?.dataset.tab || active?.id, active?.querySelector('.tab__icon'));
 }
 

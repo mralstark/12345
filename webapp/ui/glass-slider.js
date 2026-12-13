@@ -3,11 +3,22 @@ import { MOTION, animateSurface, motionPreference, stopMotion } from '../core/na
 const lensPhases = [0, .12, .18, .3, .44, .54, .66, .72, .84, .9, 1];
 const effects = new WeakMap();
 
+// Keep travel on the marker and pressure on its face. A scale on the marker
+// itself would also scale the translation on the last tab and the desktop rail.
+export function createGlassSlider(className) {
+  const marker = document.createElement('span');
+  marker.className = className;
+  marker.setAttribute('aria-hidden', 'true');
+  const face = document.createElement('span');
+  face.className = 'glass-lens';
+  marker.append(face);
+  return marker;
+}
+
 // Measure against the shared offset parent so page transforms leave the lens aligned.
 export function moveGlassSlider(marker, active, destination, pulse = null) {
   const effect = effects.get(marker) || {travel: null, pulse: null};
   effects.set(marker, effect);
-  marker.setAttribute('aria-hidden', 'true');
 
   if (!active || !marker.parentElement?.getClientRects().length) {
     stopMotion(marker);
@@ -48,6 +59,9 @@ export function moveGlassSlider(marker, active, destination, pulse = null) {
   marker.style.opacity = '1';
   marker.style.height = height + 'px';
   marker.style.width = width + 'px';
+  // Wide filters gain at most six pixels on each side.
+  marker.style.setProperty('--lift-x', String(1 + Math.min(.13, 10 / width)));
+  marker.style.setProperty('--drag-x', String(1 + Math.min(.18, 12 / width)));
   marker.style.transform = 'translate(' + x + 'px,' + y + 'px)';
   marker.dataset.target = target;
   if (!visible || motionPreference.matches || previousTransform === 'none' ||

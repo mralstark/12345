@@ -83,7 +83,7 @@ async function geometry(page, scene, modal = false) {
 
     if (document.documentElement.scrollWidth > viewport + 1) problems.push('Экран шире окна');
     if (document.querySelector('.topbar')) problems.push('Верхняя панель осталась в приложении');
-    const surfaces = ['.bottom-nav', '.tabs__marker', '.glass-segments', '.segment-selection',
+    const surfaces = ['.bottom-nav', '.tabs__marker', '.glass-segments', '.segment-selection', '.glass-lens',
       '.period-selector__stepper', '.card', '.modal', '.post', '.chat-list', '.chat-details', '.chat-bubble',
       '.chat-composer', '.chat-send', '.btn', '.btn-icon', '.management-shortcut', '.work-queue__item'];
     function checkSurface(node, pseudo) {
@@ -100,7 +100,7 @@ async function geometry(page, scene, modal = false) {
       for (const node of document.querySelectorAll(surfaces.join(','))) {
         if (!visible(node) || node.closest('[inert]')) continue;
         checkSurface(node, null);
-        if (node.matches('.tabs__marker, .segment-selection')) checkSurface(node, '::before');
+        if (node.matches('#tabs, .glass-segments--ready, .tabs__marker, .segment-selection, .glass-lens')) checkSurface(node, '::before');
       }
     }
     const actions = ':is(#view, #modalRoot) :is(button.btn, button.chip, a.btn, a.chip, button.management-shortcut, button.duty__act)';
@@ -172,7 +172,7 @@ async function geometry(page, scene, modal = false) {
         problems.push('Нет единственной декоративной подложки: ' + label);
         return;
       }
-      const surface = marker.getBoundingClientRect();
+      const surface = marker.querySelector(':scope > .glass-lens').getBoundingClientRect();
       const target = button.getBoundingClientRect();
       if (!close(centerX(surface), centerX(target), 2) || !close(centerY(surface), centerY(target), 2) ||
           surface.width > target.width + 1 || surface.height > target.height + 1) {
@@ -232,7 +232,7 @@ async function surface(page, selector, foregroundSelector = selector) {
     if (!element || !foreground) throw new Error('Нет поверхности: ' + selector);
     // Flush style before collecting transitions from the theme change.
     const paint = () => {
-      const style = getComputedStyle(element);
+      const style = getComputedStyle(element, element.matches('#tabs,.glass-segments--ready') ? '::before' : null);
       return {
         color: getComputedStyle(foreground).color,
         background: style.backgroundColor,
@@ -478,13 +478,13 @@ async function participantScreens(page, output, result, ball) {
     await page.screenshot({ path: path.join(output, 'participant-news-' + width + '.png'), animations: 'disabled' });
   }
   result.push({ ...await geometry(page, 'participant-news'), fallbacks: await opaque(page,
-    ['#tabs', '#tabs .tabs__marker', '.post', '.feed-filters', '.feed-filters .segment-selection']) });
+    ['#tabs', '#tabs .tabs__marker > .glass-lens', '.post', '.feed-filters', '.feed-filters .segment-selection > .glass-lens']) });
   await goTo(page, 'tasks', '.tasks-search');
   result.push(await geometry(page, 'participant-tasks'));
   await goTo(page, 'character', '.academy-layout');
   result.push({
     ...await geometry(page, 'participant-academy'),
-    colors: await actionColors(page, '.academy-sections .chip--active', '.academy-sections .segment-selection'),
+    colors: await actionColors(page, '.academy-sections .chip--active', '.academy-sections .segment-selection > .glass-lens'),
   });
   assert(result.at(-1).actionCount > 0, 'Есть действия разделов Академии');
   await goTo(page, 'profile', '#pEdit');

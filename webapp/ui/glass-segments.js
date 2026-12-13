@@ -1,5 +1,6 @@
-import { motionPreference, stopMotion } from '../core/navigation.js';
-import { moveGlassSlider } from './glass-slider.js';
+import { stopMotion } from '../core/navigation.js';
+import { createGlassSlider, moveGlassSlider } from './glass-slider.js';
+import { checkGlassPress } from './glass-press.js';
 
 const selector = '[data-glass-segments]';
 const view = document.getElementById('view');
@@ -21,9 +22,7 @@ function observeSize(panel, group, buttons) {
 }
 
 function newPanel() {
-  const marker = document.createElement('span');
-  marker.className = 'segment-selection';
-  marker.setAttribute('aria-hidden', 'true');
+  const marker = createGlassSlider('segment-selection');
   return {marker, group: null, pulse: null, targets: new Set()};
 }
 
@@ -42,6 +41,7 @@ function releasePanel(panel) {
 
 function syncPanels() {
   frame = 0;
+  checkGlassPress();
   const current = new Map();
   const mounted = new Map([...panels.values()].map(panel => [panel.group, panel]));
   for (const root of [view, modalRoot.querySelector('#modal')]) {
@@ -62,6 +62,7 @@ function syncPanels() {
       const visible = Boolean(active?.offsetWidth && active.offsetHeight);
       group.classList.toggle('glass-segments--ready', visible);
       panel.pulse = active?.querySelector('.academy-section-icon, .tab__icon');
+      if (checkGlassPress(panel.marker)) continue;
       moveGlassSlider(panel.marker, visible ? active : null, buttons.indexOf(active), panel.pulse);
     }
   }
@@ -92,62 +93,3 @@ for (const root of [view, modalRoot]) {
 }
 window.addEventListener('resize', schedule, {passive: true});
 schedule();
-
-// Drag the selected pill to preview a destination. Only the release activates
-// a button, so crossing intermediate tabs cannot load screens or change a filter.
-document.addEventListener('touchstart', event => {
-  const active = event.target.closest?.('#tabs > .tab--active, .glass-segments--ready > button[aria-pressed="true"]');
-  if (!active || active.disabled || event.touches.length !== 1) return;
-  const group = active.parentElement;
-  const marker = group.querySelector(':scope > :is(.tabs__marker,.segment-selection)');
-  if (!marker || !marker.dataset.target || marker.hasAttribute('data-traveling')) return;
-  const origin = event.touches[0];
-  const bounds = group.getBoundingClientRect();
-  const buttons = [...group.querySelectorAll(':scope > button')];
-  const vertical = group.id === 'tabs' && bounds.height > bounds.width;
-  const start = active.getBoundingClientRect();
-  const controller = new AbortController();
-  const {signal} = controller;
-  const initialTarget = marker.dataset.target;
-  let dragging = false;
-  const scale = motionPreference.matches ? 1 : 1.04;
-  function finish(end) {
-    controller.abort();
-    if (!dragging) return;
-    if (end.cancelable) end.preventDefault();
-    if (marker.parentElement !== group || marker.dataset.target !== initialTarget) return;
-    if (!active.isConnected || group.closest('[inert]')) return;
-    const point = end.type === 'touchend' && end.changedTouches[0];
-    const hit = point && document.elementFromPoint(point.clientX, point.clientY)?.closest('button');
-    const target = hit && buttons.includes(hit) && !hit.disabled ? hit : active;
-    const selected = target.id === 'tabMore' ? active : target;
-    const key = group.id === 'tabs' ? selected.dataset.tab || selected.id : buttons.indexOf(selected);
-    // Sample the dragged position for the landing instead of restarting at the old tab.
-    marker.dataset.target = '';
-    moveGlassSlider(marker, selected, key, selected.querySelector('.academy-section-icon, .tab__icon'));
-    if (target !== active) target.click();
-  }
-  function move(change) {
-    if (change.touches.length !== 1 || !active.isConnected || group.closest('[inert]') ||
-        marker.parentElement !== group || marker.dataset.target !== initialTarget) return finish(change);
-    const finger = change.touches[0];
-    const dx = finger.clientX - origin.clientX, dy = finger.clientY - origin.clientY;
-    if (!dragging) {
-      if (Math.max(Math.abs(dx), Math.abs(dy)) < 8) return;
-      if (vertical ? Math.abs(dx) >= Math.abs(dy) : Math.abs(dy) >= Math.abs(dx)) return finish(change);
-      dragging = true;
-      stopMotion(marker);
-    }
-    if (change.cancelable) change.preventDefault();
-    const across = Math.max(bounds.left - start.left, Math.min(dx, bounds.right - start.right));
-    const down = Math.max(bounds.top - start.top, Math.min(dy, bounds.bottom - start.bottom));
-    const x = active.offsetLeft - marker.offsetLeft + 2 + (vertical ? 0 : across);
-    const y = active.offsetTop - marker.offsetTop + 2 + (bounds.height > start.height * 1.5 ? down : 0);
-    marker.style.transform = `translate(${x}px,${y}px) scale(${scale})`;
-  }
-  group.addEventListener('touchmove', move, {passive:false, signal});
-  group.addEventListener('touchend', finish, {passive:false, signal});
-  group.addEventListener('touchcancel', finish, {signal});
-  window.addEventListener('resize', finish, {signal});
-  window.addEventListener('blur', finish, {signal});
-}, {passive:true});

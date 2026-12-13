@@ -1,5 +1,5 @@
-// Share one static displacement map across panels, controls and sliding lenses.
-// Only the backdrop is refracted. Text and icons stay sharp.
+// Generate two static normal maps at startup. No canvas reads or filter
+// updates are needed while a finger moves the lens.
 function prepareGlass() {
   const filter = document.getElementById('glass-bend');
   if (!filter || !window.SVGFEDisplacementMapElement ||
@@ -35,6 +35,28 @@ function prepareGlass() {
   map.setAttribute('result', 'normal');
   filter.prepend(map);
   document.documentElement.style.setProperty('--glass-bend', 'url("#glass-bend")');
+  // Magnify the middle of the pressed lens and taper the displacement to
+  // zero around the rim. Use the actual lens bounds, not the SVG viewport.
+  const press = document.getElementById('glass-press');
+  if (press) {
+    for (let y = 0; y < size; y++) {
+      const v = 2 * y / (size - 1) - 1;
+      for (let x = 0; x < size; x++) {
+        const u = 2 * x / (size - 1) - 1;
+        const weight = (1 - u ** 4) * (1 - v ** 4);
+        const index = (y * size + x) * 4;
+        normals.data[index] = 127.5 - 148 * u * weight;
+        normals.data[index + 1] = 127.5 - 84 * v * weight;
+      }
+    }
+    context.putImageData(normals, 0, 0);
+    const refraction = map.cloneNode();
+    refraction.setAttribute('href', canvas.toDataURL());
+    refraction.setAttribute('width', '1');
+    refraction.setAttribute('height', '1');
+    press.prepend(refraction);
+    document.documentElement.style.setProperty('--glass-press', 'url("#glass-press")');
+  }
   // Preserve the texture in shadows but compress highlights under floating text.
   document.documentElement.style.setProperty('--glass-tone', 'url("#glass-tone")');
 }

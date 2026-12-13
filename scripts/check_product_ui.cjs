@@ -72,16 +72,17 @@ async function selectionGeometry(group, selectedSelector, markerSelector) {
     if (!button || markers.length !== 1) return { count: markers.length, selected: Boolean(button) };
     const marker = markers[0];
     const buttonRect = button.getBoundingClientRect();
-    const markerRect = marker.getBoundingClientRect();
+    const face = marker.querySelector(':scope > .glass-lens');
+    const markerRect = face.getBoundingClientRect();
     const groupRect = node.getBoundingClientRect();
-    const style = getComputedStyle(marker);
+    const style = getComputedStyle(face);
     const canvas = document.createElement('canvas').getContext('2d');
     canvas.fillStyle = style.backgroundColor;
     canvas.fillRect(0, 0, 1, 1);
     return {
       count: markers.length,
       hidden: marker.getAttribute('aria-hidden') === 'true',
-      interactive: style.pointerEvents !== 'none',
+      interactive: style.pointerEvents !== 'none' || getComputedStyle(marker).pointerEvents !== 'none',
       focused: button === document.activeElement,
       centered: Math.abs(buttonRect.x + buttonRect.width / 2 - markerRect.x - markerRect.width / 2) <= 2 &&
         Math.abs(buttonRect.y + buttonRect.height / 2 - markerRect.y - markerRect.height / 2) <= 2,
@@ -91,7 +92,7 @@ async function selectionGeometry(group, selectedSelector, markerSelector) {
         markerRect.top >= groupRect.top - 1 && markerRect.bottom <= groupRect.bottom + 1,
       image: style.backgroundImage,
       face: [...canvas.getImageData(0, 0, 1, 1).data],
-      opacity: Number(style.opacity),
+      opacity: Number(style.opacity) * Number(getComputedStyle(marker).opacity),
       buttonHeight: buttonRect.height,
       buttonWidth: buttonRect.width,
     };
@@ -392,11 +393,12 @@ async function scenario(browser, role, membership, width, variant = 'content', o
         const parts = color.match(/[\d.]+/g) || [];
         return color === 'transparent' ? 0 : parts.length === 4 ? Number(parts[3]) : 1;
       };
+      const glassStyle = node => getComputedStyle(node, node.matches('#tabs,.glass-segments--ready') ? '::before' : null);
       const material = node => {
-        const style = getComputedStyle(node);
+        const style = glassStyle(node);
         let glassParent = false;
         for (let parent = node.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
-          if (blur(getComputedStyle(parent))) { glassParent = true; break; }
+          if (blur(glassStyle(parent))) { glassParent = true; break; }
         }
         const imageColors = style.backgroundImage.match(/rgba?\([^)]*\)/g) || [];
         const opaque = alpha(style.backgroundColor) >= .999 || imageColors.some(color => alpha(color) >= .999);
@@ -414,7 +416,7 @@ async function scenario(browser, role, membership, width, variant = 'content', o
       };
       const controls = Array.from(document.querySelectorAll('button,[role="button"],a[href],summary,input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]),select,textarea')).filter(visible)
         .filter(node => !node.matches('.skip-link:not(:focus),.album__cell'));
-      const chrome = getComputedStyle(document.getElementById('tabs'));
+      const chrome = glassStyle(document.getElementById('tabs'));
       return {
         overflow: document.documentElement.scrollWidth > innerWidth + 1,
         hasAppHeader: Boolean(document.querySelector('.topbar')),
@@ -487,6 +489,52 @@ async function scenario(browser, role, membership, width, variant = 'content', o
     assert.match(selectedButton.color, /^(transparent|rgba\(0,\s*0,\s*0,\s*0\))$/,
       'The selected filter uses only its sliding marker as the background');
     return {dock: dockState, filter: filterState};
+  }
+
+  async function checkPressedGlass(selector) {
+    const group = page.locator(selector);
+    const active = group.locator('button:is([aria-current="page"],[aria-pressed="true"])');
+    const marker = group.locator(':scope > :is(.tabs__marker,.segment-selection)');
+    const snapshot = () => marker.evaluate(node => {
+      const face = node.querySelector('.glass-lens');
+      const bounds = face.getBoundingClientRect();
+      const style = getComputedStyle(face), optical = getComputedStyle(node, '::before');
+      const pixel = document.createElement('canvas').getContext('2d');
+      pixel.fillStyle = style.backgroundColor;
+      pixel.fillRect(0,0,1,1);
+      return { lift:node.dataset.lift, width:bounds.width, height:bounds.height,
+        x:bounds.x + bounds.width/2, y:bounds.y + bounds.height/2,
+        alpha:pixel.getImageData(0,0,1,1).data[3], bend:Number(optical.opacity) };
+    });
+    await marker.waitFor();
+    await settleMotion();
+    const rest = await snapshot();
+    const target = await active.elementHandle();
+    await page.mouse.move(rest.x, rest.y);
+    await page.mouse.down();
+    try {
+      await settleMotion();
+      const held = await snapshot();
+      assert.equal(held.lift, 'held');
+      assert(held.width > rest.width + 3 && held.height > rest.height + 5);
+      assert(Math.abs(held.x - rest.x) <= 1 && Math.abs(held.y - rest.y) <= 1);
+      assert(held.alpha < rest.alpha && held.bend > rest.bend);
+      await page.mouse.move(rest.x + 32, rest.y);
+      await settleMotion();
+      const drag = await snapshot();
+      assert.equal(drag.lift, 'drag');
+      assert(drag.height > held.height && drag.alpha < held.alpha && drag.bend > held.bend);
+      assert(Math.abs(drag.x - rest.x - 32) < 2);
+      assert(await target.evaluate(node => node.matches('[aria-current="page"],[aria-pressed="true"]')));
+      // Releasing off the control must return to the original selection.
+      await page.mouse.move(rest.x + 32, rest.y - 80);
+    } finally { await page.mouse.up(); }
+    await settleMotion();
+    const returned = await snapshot();
+    assert.equal(returned.lift, undefined);
+    assert.equal(returned.alpha, rest.alpha);
+    assert(Math.abs(returned.x - rest.x) < 1 && Math.abs(returned.width - rest.width) < 1);
+    await target.dispose();
   }
 
   async function checkSliderDrags() {
@@ -733,7 +781,8 @@ async function scenario(browser, role, membership, width, variant = 'content', o
     if (options.themeSync) {
       const readGlass = () => page.evaluate(() => {
         const material = selector => {
-          const css = getComputedStyle(document.querySelector(selector));
+          const element = document.querySelector(selector);
+          const css = getComputedStyle(element, element.matches('#tabs,.glass-segments--ready') ? '::before' : null);
           return { color: css.backgroundColor, filter: css.backdropFilter || css.webkitBackdropFilter || 'none' };
         };
         return {
@@ -1095,7 +1144,7 @@ async function scenario(browser, role, membership, width, variant = 'content', o
     assert(motion.newsAnchor, 'The fixture needs a visible publication before leaving the feed');
     motion.newsFirstImage = await page.locator('.album img').first().evaluate(node => ({complete:node.complete,naturalWidth:node.naturalWidth,naturalHeight:node.naturalHeight,height:node.getBoundingClientRect().height}));
     assert(motion.newsScroll > 400, 'Long fixture must make news scrollable');
-    motion.chrome = await page.locator('#tabs').evaluate(node => { const style = getComputedStyle(node); return { backdrop: style.backdropFilter || style.webkitBackdropFilter, background: style.backgroundColor, image: style.backgroundImage }; });
+    motion.chrome = await page.locator('#tabs').evaluate(node => { const style = getComputedStyle(node, '::before'); return { backdrop: style.backdropFilter || style.webkitBackdropFilter, background: style.backgroundColor, image: style.backgroundImage }; });
     await page.screenshot({ path: path.join(screenshotDir, name + '-scroll-news.png') });
     await observeSurfaceMotion(page);
     const counterRefresh = page.waitForResponse(response => new URL(response.url()).pathname === '/api/me');
@@ -1254,7 +1303,7 @@ async function scenario(browser, role, membership, width, variant = 'content', o
     if (options.reducedMotion === 'reduce') assert.equal(motion.taskEntryAnimations, 0, 'Reduced motion must suppress entry animations');
     if (options.reducedTransparency) {
       assert(await page.evaluate(() => matchMedia('(prefers-reduced-transparency: reduce)').matches), 'Reduced-transparency emulation must actually apply');
-      const blurred = await page.locator('.bottom-nav').evaluate(node => getComputedStyle(node).backdropFilter);
+      const blurred = await page.locator('.bottom-nav').evaluate(node => getComputedStyle(node, '::before').backdropFilter);
       assert.equal(blurred, 'none', 'Reduced transparency must remove backdrop filters');
       assert(audits.at(-1).glassControls.every(control => !control.ownBlur && !control.glassParent), 'Reduced transparency must remove blur from all profile controls and parents');
     }
@@ -1421,6 +1470,13 @@ async function scenario(browser, role, membership, width, variant = 'content', o
       assert.deepEqual(errors, [], name + ' JS errors');
       assert.deepEqual(externalRequests, [], name + ' external network dependency');
       return { name, role, membership, width, variant, passed: true, errors, audits, micro, loadedAssets };
+    }
+    if (role === 'participant' && membership === 'activist' && width === 390 && variant === 'content') {
+      await page.emulateMedia({reducedMotion:'no-preference'});
+      try {
+        await checkPressedGlass('#tabs');
+        await checkPressedGlass('.feed-filters');
+      } finally { await page.emulateMedia({reducedMotion:'reduce'}); }
     }
     await audit('feed');
     await page.screenshot({ path: path.join(screenshotDir, name + '-feed-viewport.png') });
