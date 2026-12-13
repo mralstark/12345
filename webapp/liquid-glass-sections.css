@@ -116,12 +116,11 @@ body[data-liquid-glass] .management-shortcut {
   }
 }
 
-.product-ui[data-liquid-glass] .glass-segments {
+/* Reserve the rail's insets in the first layout. Adding them on the next
+   animation frame would move the scroll anchor on a restored page. */
+.product-ui[data-liquid-glass] [data-glass-segments] {
   position: relative;
   isolation: isolate;
-}
-
-.product-ui[data-liquid-glass] .glass-segments--ready {
   inline-size: fit-content;
   max-inline-size: 100%;
   padding: 3px;
@@ -129,7 +128,7 @@ body[data-liquid-glass] .management-shortcut {
   border-radius: var(--row-radius, var(--rail-radius));
   overflow: visible;
 }
-.product-ui[data-liquid-glass] .academy-sections.glass-segments {
+.product-ui[data-liquid-glass] .academy-sections[data-glass-segments] {
   inline-size: min(100%, 35rem);
   gap: 3px;
 }

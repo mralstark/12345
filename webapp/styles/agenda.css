@@ -6,7 +6,7 @@
 }
 
 .product-ui[data-liquid-glass] .tasks-filters,
-.product-ui[data-liquid-glass] .glass-segments.agenda-period {
+.product-ui[data-liquid-glass] [data-glass-segments].agenda-period {
   inline-size: min(100%, 28rem);
   gap: 2px;
 }
