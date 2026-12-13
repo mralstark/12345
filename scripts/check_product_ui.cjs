@@ -729,13 +729,33 @@ async function scenario(browser, role, membership, width, variant = 'content', o
 
   async function runMicroInteractions() {
     if (options.themeSync) {
+      const glass = await page.evaluate(() => {
+        const material = selector => {
+          const css = getComputedStyle(document.querySelector(selector));
+          return { color: css.backgroundColor, filter: css.backdropFilter || css.webkitBackdropFilter || 'none' };
+        };
+        return {
+          wallpaper: getComputedStyle(document.body, '::before').backgroundImage,
+          crest: getComputedStyle(document.body, '::after').backgroundImage,
+          panel: material('.post'), dock: material('#tabs'), control: material('#feedSearchToggle'),
+          supportsBlur: CSS.supports('backdrop-filter','blur(1px)') || CSS.supports('-webkit-backdrop-filter','blur(1px)'),
+        };
+      });
+      assert(glass.wallpaper.includes('graphite-folds-') && glass.crest.includes('emblem-transparent.png'));
+      if (glass.supportsBlur) {
+        for (const {color, filter} of [glass.panel, glass.dock, glass.control]) {
+          const [red, green, blue, alpha] = color.match(/[\d.]+/g).map(Number);
+          assert(red === green && green === blue && alpha > 0 && alpha < 1, 'Expected translucent neutral glass: ' + color);
+          assert(filter.includes('blur('), 'The outer glass surface should blur its backdrop');
+        }
+      }
       async function expectTheme(theme) {
         const colors = await page.evaluate(() => {
           const app = window.Telegram.WebApp;
           return [document.documentElement.dataset.theme, document.querySelector('meta[name="theme-color"]').content,
             app.header, app.background, app.bottom];
         });
-        const color = theme === 'dark' ? '#0e1621' : '#f2f4f8';
+        const color = theme === 'dark' ? '#181818' : '#f2f2f2';
         assert.deepEqual(colors, [theme, color, color, color, color]);
       }
       const hostTheme = theme => page.evaluate(value => {
@@ -757,7 +777,7 @@ async function scenario(browser, role, membership, width, variant = 'content', o
       await page.reload({waitUntil:'domcontentloaded'});
       await page.locator('#feedRecent').waitFor();
       await expectTheme('light');
-      return {mode:options.mode, matchesHost:true, preservesExplicitChoice:true};
+      return {mode:options.mode, matchesHost:true, preservesExplicitChoice:true, glass};
     }
     if (options.academyLoading) return checkAcademyLoading();
     if (options.periodSlider) return checkPeriodSlider();

@@ -260,9 +260,9 @@
   font-weight: 600;
   font-size: 0.95rem;
 }
-.chat-avatar--1 { --avatar-tint: #659ddd; }
+.chat-avatar--1 { --avatar-tint: #b7b7b7; }
 .chat-avatar--2 { --avatar-tint: #45ac91; }
-.chat-avatar--3 { --avatar-tint: #a48ad6; }
+.chat-avatar--3 { --avatar-tint: #bc91b9; }
 .chat-row-body,
 .chat-room-name {
   display: grid;
@@ -424,7 +424,7 @@
 }
 .chat-transcript {
   flex: 1;
-  background-color: var(--secondary-bg);
+  background-color: var(--chat-wallpaper, var(--secondary-bg));
   display: flex;
   flex-direction: column;
   overflow: auto;
@@ -852,7 +852,8 @@ body[data-liquid-glass] .chat-workspace {
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   :where(html:not(.lightweight-glass)) body[data-liquid-glass]:where(:not([data-glass-opaque="true"])) .chat-workspace {
     --chat-panel-face: var(--liquid-panel);
-    --chat-panel-frost: blur(6px) saturate(1.12);
+    --chat-wallpaper: var(--glass-chat);
+    --chat-panel-frost: var(--glass-frost);
   }
 }
 
@@ -864,6 +865,11 @@ body[data-liquid-glass] :is(.chat-list, .chat-details) {
   backdrop-filter: var(--chat-panel-frost);
 }
 
+body[data-liquid-glass] .chat-open .chat-details {
+  background: var(--chat-wallpaper, var(--liquid-glass-solid));
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
 body[data-liquid-glass] .chat-list :is(.chat-heading, .chat-switch) {
   padding-inline: .14rem;
 }
@@ -926,7 +932,7 @@ body[data-liquid-glass] :is(.chat-row[aria-current='true'], .chat-switch button[
 
 body[data-liquid-glass] .chat-bubble {
   background: var(--liquid-glass-solid);
-  box-shadow: 0 1px 5px rgb(3 10 18 / 8%);
+  box-shadow: 0 1px 5px rgb(0 0 0 / 9%);
 }
 
 body[data-liquid-glass] .chat-message--own .chat-bubble { background-color: var(--chat-outgoing); }
@@ -975,6 +981,7 @@ body[data-liquid-glass][data-glass-opaque="true"] :is(.chat-room-header, .chat-c
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
   body[data-liquid-glass] .chat-workspace {
     --chat-panel-face: var(--liquid-glass-solid);
+    --chat-wallpaper: var(--secondary-bg);
     --chat-panel-frost: none;
   }
 

@@ -38,7 +38,7 @@ function applyTheme() {
   const theme = themeChoice === 'system' ? system : themeChoice;
   document.documentElement.dataset.theme = theme;
   const meta = document.querySelector('meta[name="theme-color"]');
-  const scene = theme === 'light' ? '#f2f4f8' : '#0e1621';
+  const scene = theme === 'light' ? '#f2f2f2' : '#181818';
   if (meta) meta.content = scene;
   // Match the native areas above and below the WebView, including on overscroll.
   if (tg?.initData && tg.isVersionAtLeast) {

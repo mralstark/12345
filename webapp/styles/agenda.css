@@ -159,7 +159,7 @@
 .product-ui .calendar__day--today .calendar__day-num { background: var(--button); color: var(--button-text); font-weight: 700; }
 .product-ui .calendar__day-dots { position: absolute; inset-block-end: 3px; gap: 3px; }
 .product-ui .calendar__dot { inline-size: 5px; block-size: 5px; }
-.product-ui .calendar__dot--task { background: var(--glass-sky); border-radius: 1px; }
+.product-ui .calendar__dot--task { background: var(--glass-silver); border-radius: 1px; }
 
 .product-ui .agenda-layout,
 .product-ui .agenda-list {

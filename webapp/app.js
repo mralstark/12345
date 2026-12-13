@@ -15,6 +15,7 @@ import {
   toast
 } from "./ui/format.js";
 import { moveGlassSlider } from "./ui/glass-slider.js";
+import "./ui/glass-optics.js";
 import {
   cabinetSections, displayedScreenKey, finishPageTransition,
   loadScreenModule, motionPreference, on, pageTransition, pendingSectionAction, rememberSectionAction,

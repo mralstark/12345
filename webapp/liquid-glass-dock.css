@@ -5,7 +5,7 @@ body[data-liquid-glass] {
 }
 
 body[data-liquid-glass] #tabs.bottom-nav {
-  --liquid-dock-face: rgb(31 48 67 / 85%);
+  --liquid-dock-face: rgb(42 42 42 / 63%);
   left: var(--glass-edge-left);
   right: var(--glass-edge-right);
   max-width: 366px;
@@ -19,14 +19,14 @@ body[data-liquid-glass] #tabs.bottom-nav {
 }
 
 [data-theme="light"] body[data-liquid-glass] #tabs.bottom-nav {
-  --liquid-dock-face: rgb(253 254 255 / 79%);
+  --liquid-dock-face: rgb(255 255 255 / 69%);
 }
 
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   body[data-liquid-glass] #tabs.bottom-nav {
     background: var(--liquid-dock-face);
-    -webkit-backdrop-filter: blur(18px) saturate(1.25);
-    backdrop-filter: blur(18px) saturate(1.25);
+    -webkit-backdrop-filter: blur(13px) saturate(1.06) var(--glass-bend,);
+    backdrop-filter: blur(13px) saturate(1.06) var(--glass-bend,);
   }
 }
 
@@ -58,7 +58,7 @@ body[data-liquid-glass] .segment-selection {
   border-radius: 22px;
   background-color: var(--liquid-lens-face);
   background-image: radial-gradient(ellipse at 42% 0%, var(--liquid-lens-glint) 0%, transparent 62%);
-  box-shadow: 0 3px 9px rgb(11 22 34 / 9%);
+  box-shadow: 0 3px 9px rgb(0 0 0 / 8%);
 }
 
 body[data-liquid-glass] #tabs .tabs__marker::before,
@@ -94,7 +94,7 @@ body[data-liquid-glass] .segment-selection[data-traveling]::before { opacity: 1;
   font-weight: 500;
 }
 .product-ui[data-liquid-glass] .more-list--sections > .more-list__item > :is(.cabinet__icon,.tab__icon) {
-  color: var(--glass-sky);
+  color: var(--glass-silver);
   background: color-mix(in srgb, currentColor 12%, transparent);
   width: 31px;
   height: 31px;

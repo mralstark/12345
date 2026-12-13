@@ -1,110 +1,133 @@
 /* Graphite glass for the cabinet; copper marks the active control. */
 body.product-ui[data-liquid-glass] {
   color-scheme: dark;
-  --liquid-scene: #0e1621;
-  --liquid-glass-ink: #f4f7fb;
-  --liquid-glass-muted: #aabbcc;
+  --liquid-scene: #181818;
+  --scene-veil: rgb(16 16 16 / 54%);
+  --crest-opacity: .14;
+  --glass-frost: blur(4px) saturate(.9);
+  --glass-control-frost: blur(5px) saturate(.94) var(--glass-bend,);
+  --glass-modal: rgb(37 37 37 / 80%);
+  --glass-chat: rgb(19 19 19 / 31%);
+  --liquid-glass-ink: #f6f6f6;
+  --liquid-glass-muted: #c1c1c1;
   --liquid-glass-focus: #ffbf84;
-  --liquid-glass-tint: rgb(37 55 74 / 82%);
-  --liquid-glass-solid: #1b2a3a;
-  --liquid-panel: rgb(27 41 57 / 94%);
-  --liquid-rail: rgb(27 42 58 / 94%);
-  --liquid-line-soft: rgb(170 200 227 / 12%);
-  --liquid-lens-glint: rgb(255 184 114 / 22%);
-  --liquid-lens-face: rgb(184 69 6 / 62%);
+  --liquid-glass-tint: rgb(81 81 81 / 46%);
+  --liquid-glass-solid: #2b2b2b;
+  --liquid-panel: rgb(54 54 54 / 48%);
+  --liquid-rail: rgb(46 46 46 / 71%);
+  --liquid-line-soft: rgb(255 255 255 / 9%);
+  --liquid-lens-glint: rgb(255 197 141 / 13%);
+  --liquid-lens-face: rgb(181 78 24 / 60%);
   --liquid-lens-solid: #6f361c;
   --liquid-lens-ink: #fff7eb;
   --liquid-danger: #ffaaa7;
-  --liquid-glass-bevel: 0 7px 24px rgb(2 8 18 / 25%);
+  --liquid-glass-bevel: 0 7px 24px rgb(0 0 0 / 19%);
   --liquid-highlight: none;
   --liquid-pale-face: var(--liquid-glass-tint);
   --bg: var(--liquid-scene);
   --surface: var(--liquid-glass-solid);
-  --surface-raised: #25384c;
-  --secondary-bg: #14202d;
-  --chat-outgoing: #264967;
+  --surface-raised: #393939;
+  --secondary-bg: #1b1b1b;
+  --chat-outgoing: #4d4036;
   --text: var(--liquid-glass-ink);
   --hint: var(--liquid-glass-muted);
   --accent: var(--liquid-glass-focus);
-  --link: #85c9ff;
+  --link: #ffca98;
   --accent-soft: rgb(255 166 75 / 14%);
   --border: var(--liquid-line-soft);
   --glass-panel: var(--liquid-panel);
   --glass-chrome: var(--liquid-rail);
   --work-surface: var(--liquid-glass-solid);
-  --readable-field: #263a4d;
-  --field-bg: rgb(143 185 223 / 11%);
-  --control-fill: rgb(154 194 230 / 12%);
+  --readable-field: #383838;
+  --field-bg: rgb(255 255 255 / 9%);
+  --control-fill: rgb(255 255 255 / 10%);
   --control-edge: transparent;
   --control-bevel: none;
   --control-light: none;
-  --local-selection: rgb(182 209 255 / 17%);
-  --primary-fill: #f4b578;
+  --local-selection: rgb(255 255 255 / 14%);
+  --primary-fill: rgb(255 184 115 / 86%);
   --primary-ink: #2a190d;
-  --button: var(--primary-fill);
+  --button: #f4b578;
   --button-text: var(--primary-ink);
   --selection-ink: var(--liquid-lens-ink);
   --selection-fill: var(--accent-soft);
   --danger: var(--liquid-danger);
   --danger-bg: #542f38;
   --success: #82dbb5;
-  --panel-shadow: 0 4px 15px rgb(3 10 18 / 8%);
-  --profile-initials: linear-gradient(150deg,#5276a5,#354872);
+  --panel-shadow: 0 4px 15px rgb(0 0 0 / 11%);
+  --profile-initials: #73513b;
   --radius: 19px;
   --font-reading: -apple-system, BlinkMacSystemFont, "Roboto", system-ui, sans-serif;
-  --glass-sky: #99caff;
-  --glass-violet: #c1b6ff;
+  --glass-silver: #dedede;
+  --glass-violet: #d7bfdc;
   --glass-mint: #83dcc8;
 }
 
 [data-theme="light"] body.product-ui[data-liquid-glass] {
   color-scheme: light;
-  --liquid-scene: #f2f4f8;
-  --liquid-glass-ink: #151d2b;
-  --liquid-glass-muted: #525f73;
+  --liquid-scene: #f2f2f2;
+  --scene-veil: rgb(255 255 255 / 89%);
+  --crest-opacity: .095;
+  --glass-modal: rgb(255 255 255 / 86%);
+  --glass-chat: rgb(246 246 246 / 44%);
+  --liquid-glass-ink: #191919;
+  --liquid-glass-muted: #565656;
   --liquid-glass-focus: #984206;
-  --liquid-glass-tint: rgb(255 255 255 / 76%);
+  --liquid-glass-tint: rgb(255 255 255 / 64%);
   --liquid-glass-solid: #fff;
-  --liquid-panel: rgb(255 255 255 / 94%);
-  --liquid-rail: rgb(243 247 252 / 86%);
-  --liquid-line-soft: rgb(59 77 110 / 14%);
-  --liquid-lens-glint: rgb(255 248 228 / 45%);
+  --liquid-panel: rgb(255 255 255 / 72%);
+  --liquid-rail: rgb(253 253 253 / 78%);
+  --liquid-line-soft: rgb(0 0 0 / 10%);
+  --liquid-lens-glint: rgb(255 248 228 / 20%);
   --liquid-lens-face: rgb(213 102 39 / 28%);
   --liquid-lens-solid: #f2c8a7;
   --liquid-lens-ink: #421d0c;
   --liquid-danger: #a2232d;
-  --liquid-glass-bevel: 0 6px 22px rgb(36 55 84 / 14%);
-  --surface-raised: #f2f5fa;
-  --secondary-bg: #e6ecf5;
-  --chat-outgoing: #d3eafc;
-  --link: #185f9c;
+  --liquid-glass-bevel: 0 6px 22px rgb(0 0 0 / 11%);
+  --surface-raised: #f4f4f4;
+  --secondary-bg: #ececec;
+  --chat-outgoing: #f5e1cd;
+  --link: #814218;
   --accent-soft: rgb(208 108 30 / 12%);
-  --field-bg: rgb(63 84 121 / 8%);
-  --readable-field: #ecf0f7;
-  --control-fill: rgb(64 83 117 / 8%);
-  --local-selection: rgb(67 99 147 / 12%);
-  --primary-fill: #9d480d;
+  --field-bg: rgb(0 0 0 / 6%);
+  --readable-field: #ededed;
+  --control-fill: rgb(0 0 0 / 7%);
+  --local-selection: rgb(0 0 0 / 10%);
+  --primary-fill: rgb(144 63 12 / 93%);
+  --button: #95420b;
   --primary-ink: #fff;
   --danger-bg: #ffeaee;
   --success: #196248;
-  --panel-shadow: 0 4px 16px rgb(48 69 101 / 6%);
-  --glass-sky: #195eaa;
-  --glass-violet: #5944ab;
+  --panel-shadow: 0 4px 16px rgb(0 0 0 / 6%);
+  --glass-silver: #4a4a4a;
+  --glass-violet: #754375;
   --glass-mint: #096b57;
 }
 
+/* Paint the same opaque wallpaper on the page and its sliding cover.
+   A flat veil controls contrast independently from the texture and crest. */
+html[data-theme="dark"] { background-color: #181818; }
+html[data-theme="light"] { background-color: #f2f2f2; }
 .product-ui[data-liquid-glass]::before,
 .product-ui[data-liquid-glass] .page-cover__scene {
   background:
-    linear-gradient(168deg, rgb(17 30 45 / 88%), var(--liquid-scene) 62%),
+    linear-gradient(var(--scene-veil), var(--scene-veil)),
     var(--liquid-scene) url('/static/backgrounds/graphite-folds-20261130.webp') center / cover no-repeat;
   filter: none;
   opacity: 1;
 }
-[data-theme="light"] .product-ui[data-liquid-glass]::before,
-[data-theme="light"] .product-ui[data-liquid-glass] .page-cover__scene {
-  background: linear-gradient(163deg, #e4ecfa, var(--liquid-scene) 62%);
+.product-ui[data-liquid-glass]::after,
+.product-ui[data-liquid-glass] .page-cover__scene::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: url('/static/emblem-transparent.png') center 67% / min(83vw, 410px, 60vh) auto no-repeat;
+  opacity: var(--crest-opacity);
+  filter: saturate(.48);
 }
+.product-ui[data-liquid-glass] .page-cover__scene::after { position: absolute; z-index: 0; }
 
 .product-ui[data-liquid-glass] :is(#view,.page-ghost__page) > :is(.card,.hero-card,.profile-top,.stat),
 .product-ui[data-liquid-glass] :is(#view,.page-ghost__page) :is(.post,.grid > .stat,.funding-account,.course-module) {
@@ -174,7 +197,7 @@ body.product-ui[data-liquid-glass] {
 }
 .product-ui[data-liquid-glass] .view[data-screen="home"] .work-queue__item:has(strong) > svg:last-child { display: none; }
 .product-ui[data-liquid-glass] .view[data-screen="home"] .work-queue__item > svg:last-child { grid-column: 3; }
-.product-ui[data-liquid-glass] .view[data-screen="home"] .work-queue__item:last-child > svg:first-child { color: var(--glass-sky); }
+.product-ui[data-liquid-glass] .view[data-screen="home"] .work-queue__item:last-child > svg:first-child { color: var(--glass-silver); }
 .product-ui[data-liquid-glass] .work-queue__item:active { background: var(--local-selection); }
 .product-ui[data-liquid-glass] .view .feed-toolbar { gap: 10px; }
 .product-ui[data-liquid-glass] .feed-toolbar .feed-filters { padding: 2px; }
@@ -207,15 +230,17 @@ body.product-ui[data-liquid-glass] {
   gap: 10px;
   color: #fffcf4;
   background:
-    linear-gradient(90deg, #04152dba 20%, #071727ac 59%, transparent 78%),
-    #071b31 url('/static/backgrounds/journal-night.webp') right top / cover no-repeat;
+    linear-gradient(90deg, #111b 18%, #111a 59%, #15151521 83%),
+    linear-gradient(#382c2099,#382c2099),
+    #171717 url('/static/backgrounds/journal-night.webp') right top / cover no-repeat;
+  background-blend-mode: normal, color, normal;
 }
 .feed > .post--article:first-child .article-teaser__body:first-child > * {
   max-inline-size: 63%;
   margin-block: 0;
 }
 .feed > .post--article:first-child .article-teaser__body:first-child .article-teaser__title { text-wrap: balance; }
-.feed > .post--article:first-child .article-teaser__body:first-child .article-teaser__summary { color: #d6e1f0; }
+.feed > .post--article:first-child .article-teaser__body:first-child .article-teaser__summary { color: #e3e3e3; }
 .feed > .post--article:first-child .article-teaser__body:first-child .article-teaser__read { color: #ffcf95; }
 @media (max-width: 359px) {
   .product-ui[data-liquid-glass] .feed-filters .chip { min-inline-size: 44px; }
@@ -246,6 +271,7 @@ body.product-ui[data-liquid-glass] {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
+.product-ui[data-liquid-glass] :is(.modal,.modal__header) { background-color: var(--glass-modal); }
 .product-ui[data-liquid-glass] .modal {
   border: 0;
   box-shadow: 0 18px 48px rgb(0 0 0 / 22%);
@@ -356,10 +382,33 @@ body.product-ui[data-liquid-glass] {
 .product-ui[data-liquid-glass] :is(.management-shortcut,.duty__act) { display: inline-flex; }
 .product-ui[data-liquid-glass] .btn--vk { color: var(--text); }
 .product-ui[data-liquid-glass] .btn--danger { color: var(--danger); background: var(--danger-bg); }
+/* A control inside a panel borrows the panel's glass. Only the outermost
+   layer samples the backdrop, so text and icons never go through a filter. */
 .product-ui[data-liquid-glass] :is(.btn,.btn-icon,.cabinet,.chip,.management-shortcut,
   .more-list__item,.academy-search,.tasks-search,.post__menu,.act,.duty__act) {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
+}
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .product-ui[data-liquid-glass] :is(.post,.card,.hero-card,.funding-toolbar,.course-module,
+    .chat-room-header,.chat-composer,.chat-invitation,.chat-list .chat-rows:has(> .chat-row)) {
+    -webkit-backdrop-filter: var(--glass-frost);
+    backdrop-filter: var(--glass-frost);
+  }
+  .product-ui[data-liquid-glass] :is(.glass-segments--ready,.period-selector__stepper,.management-search,.work-queue__item,
+    .academy-search,.tasks-search,.management-shortcut,.btn,.btn-icon,
+    .chat-directory-search):not(:where(.card *, .post *, .modal *, .chat-list .chat-rows *,
+      .hero-card *, .period-selector__stepper *, .management-search *, .academy-search *, .tasks-search *,
+      .glass-segments--ready *, .funding-toolbar *, .chat-composer *, .chat-room-header *, .chat-details *,
+      #feedSearchBox *, .course-cover *)),
+  .product-ui[data-liquid-glass] #feedSearchBox > .field {
+    -webkit-backdrop-filter: var(--glass-control-frost);
+    backdrop-filter: var(--glass-control-frost);
+  }
+  .product-ui[data-liquid-glass] :is(.card, .post, .modal, .hero-card) :is(.card, .course-module, .btn, .btn-icon) {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
 }
 .product-ui[data-liquid-glass] .course-back { max-inline-size: 100%; }
 .product-ui[data-liquid-glass] .course-back > span {
@@ -417,19 +466,43 @@ body.product-ui[data-liquid-glass] {
   }
   .product-ui[data-liquid-glass] button[aria-busy="true"] > :is(.compact-action__icon,.compact-action__short) { display: none; }
 }
-@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
-  body.product-ui[data-liquid-glass] {
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  html[data-theme] body.product-ui[data-liquid-glass] {
+    --glass-modal: var(--liquid-glass-solid);
+    --liquid-panel: var(--liquid-glass-solid);
+    --liquid-glass-tint: var(--surface-raised);
+    --liquid-rail: var(--liquid-glass-solid);
+    --primary-fill: var(--button);
+  }
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  html[data-theme] body.product-ui[data-liquid-glass] {
+    --glass-frost: none;
+    --glass-control-frost: none;
+    --glass-modal: var(--liquid-glass-solid);
+    --primary-fill: var(--button);
     --liquid-glass-tint: var(--liquid-glass-solid);
     --liquid-panel: var(--liquid-glass-solid);
     --liquid-rail: var(--liquid-glass-solid);
     --liquid-highlight: none;
   }
   .product-ui[data-liquid-glass]::before,
+  .product-ui[data-liquid-glass]::after,
   .product-ui[data-liquid-glass] .page-cover__scene { display: none; }
   .product-ui[data-liquid-glass] :is(#view,.page-ghost__page) :is(.card,.post,.hero-card,.profile-top,.stat) {
     background: var(--liquid-glass-solid);
     box-shadow: none;
   }
+}
+html.lightweight-glass body.product-ui[data-liquid-glass],
+body.product-ui[data-liquid-glass][data-glass-opaque="true"] {
+  --glass-frost: none;
+  --glass-control-frost: none;
+  --glass-modal: var(--liquid-glass-solid);
+  --liquid-glass-tint: var(--liquid-glass-solid);
+  --liquid-panel: var(--liquid-glass-solid);
+  --liquid-rail: var(--liquid-glass-solid);
+  --primary-fill: var(--button);
 }
 @media (forced-colors: active) {
   body.product-ui[data-liquid-glass] {
@@ -444,6 +517,7 @@ body.product-ui[data-liquid-glass] {
     --liquid-highlight: none;
   }
   .product-ui[data-liquid-glass]::before,
+  .product-ui[data-liquid-glass]::after,
   .product-ui[data-liquid-glass] .page-cover__scene { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
