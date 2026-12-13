@@ -406,19 +406,37 @@ async function main() {
       await query.getByRole('button', {name: 'Открыть начало дня'}).click();
       await query.getByText('За этот день сообщений нет.', {exact: true}).waitFor();
       await selectedDay.fill(date);
-      await query.getByRole('button', {name: 'Открыть начало дня'}).click();
+      // The search hit is still highlighted while the date jump resolves.
+      // Wait for this day's anchor before touching the replacement composer.
+      const [day] = await Promise.all([
+        p.page.waitForResponse(r => new URL(r.url()).pathname === '/api/messenger/conversations/' + cid + '/day'),
+        query.getByRole('button', {name: 'Открыть начало дня'}).click(),
+      ]);
+      assert.equal(day.status(), 200);
+      const {message_id: dayStart} = await day.json();
+      assert(Number.isSafeInteger(dayStart) && dayStart > 0);
       await query.waitFor({state: 'hidden'});
-      await p.room.locator('.chat-anchor').waitFor();
+      await p.room.locator('.chat-anchor[data-id="' + dayStart + '"]').waitFor();
       assert.equal(await composer.inputValue(), 'Черновик перед переходом к дате');
       await composer.fill('');
       let ops = await msgMenu(p, sample);
       await ops.getByRole('button', {name: 'Редактировать', exact: true}).click();
+      await ops.waitFor({state: 'hidden'});
+      const saveEdit = p.room.getByRole('button', {name:'Сохранить изменения', exact:true});
+      await saveEdit.waitFor();
+      assert.equal(await composer.inputValue(), sample);
       const changed = sample + ' · исправлено';
       await composer.fill(changed);
       const another = findItem(p, markedMessage);
       await another.locator('.chat-body').click({button:'right'});
       await query.getByRole('button', {name:'Ответить', exact:true}).click();
-      await query.getByText('Сначала сохраните или отмените правку.', {exact:true}).waitFor();
+      const message = 'Сначала сохраните или отмените правку.';
+      await query.getByText(message, {exact:true}).waitFor().catch(async error => {
+        const state = {dialog:await query.isVisible(), editing:await saveEdit.isVisible(),
+          draftPreserved:await composer.inputValue() === changed,
+          warning:await query.locator('[data-status]').allTextContents()};
+        throw new Error(error.message + ' ' + JSON.stringify(state));
+      });
       await query.getByRole('button', {name:'Закрыть', exact:true}).click();
       await another.locator('.chat-body').evaluate(body => {
         const pointer = {bubbles:true, pointerType:'touch', isPrimary:true, pointerId:41, clientY:100};
@@ -426,7 +444,7 @@ async function main() {
           body.dispatchEvent(new PointerEvent(type, {...pointer, clientX}));
       });
       assert.equal(await composer.inputValue(), changed);
-      await p.room.getByRole('button', {name:'Сохранить изменения', exact:true}).click();
+      await saveEdit.click();
       await findItem(l, changed).waitFor();
       const changedId = await findItem(l, changed).getAttribute('data-id');
       ops = await msgMenu(p, changed);
