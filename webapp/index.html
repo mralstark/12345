@@ -8,14 +8,16 @@
   <style>
     #startupHelp{display:none}.entry-shell #startupHelp{display:block;visibility:hidden;animation:startup-help 0s 12s forwards}
     @keyframes startup-help{to{visibility:visible}}.entry-shell #startupHelp a{color:inherit;display:inline-flex;align-items:center;min-height:44px;text-underline-offset:3px}
-    @font-face{font-family:EntryForum;src:url('/static/fonts/forum-entry-v1.woff2') format('woff2');font-display:swap}
+    @font-face{font-family:"Trajan Pro 3";src:url('/static/fonts/trajan-pro-3-regular-b258e7eb.woff2') format('woff2');font-style:normal;font-weight:400;font-display:swap}
+    :root{--cabinet-display-font:"Trajan Pro 3","Forum",Georgia,serif}
     .entry-shell{color-scheme:dark;background:#181818;color:#f6f6f6;font:16px/1.5 -apple-system,system-ui,Roboto,sans-serif}
-    .entry-shell body{margin:0}.entry-shell [hidden],.entry-shell :is(.bottom-nav,.skip-link,.intro__bg,.intro__scrim,.intro__caption,.intro__greeting,.intro--hidden),.entry-shell #view>.loader{display:none!important}
+    .entry-shell body{margin:0}.entry-shell [hidden],.entry-shell :is(.bottom-nav,.skip-link,.intro),.entry-shell #view>.loader{display:none!important}
     .entry-shell .intro__startup{padding:18vh 24px;text-align:center}.entry-shell main{max-width:28rem;margin:0 auto;padding:clamp(36px,12vh,110px) 16px}
     .entry-shell:has(.browser-login){background:linear-gradient(160deg,#14141475,#14141475),#181818 url('/static/backgrounds/entry-graphite.webp') center/cover fixed}
-    .entry-shell .browser-login{background:#62626240;backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);padding:clamp(20px,6vw,36px);border-radius:24px;box-shadow:0 12px 32px #0003}
+    .entry-shell .browser-login{background:#62626240;backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);padding:clamp(20px,6vw,36px);border-radius:30px;box-shadow:0 12px 32px #0003}
     .entry-shell .browser-login__brand{display:flex;align-items:center;gap:14px}.entry-shell .browser-login__brand img{width:50px;height:53px;object-fit:contain}
-    .entry-shell h1{font:400 clamp(31px,6vw,42px)/1.08 EntryForum,Georgia,serif;margin:0}.entry-shell p{margin:16px 0}
+    .entry-shell h1{font:400 clamp(23px,6.6vw,32px)/1.2 var(--cabinet-display-font);text-wrap:balance;margin:0}.entry-shell p{margin:16px 0}
+    .entry-shell body .browser-login .btn{border-radius:999px}
     .entry-shell .btn,.entry-shell a{font:inherit}.entry-shell .btn{display:flex;align-items:center;justify-content:center;width:100%;box-sizing:border-box;min-height:48px;background:#ffc588ad;color:#211307;border:0;border-radius:15px;font-weight:600;text-align:center;text-decoration:none;padding:10px 12px;cursor:pointer;margin-top:8px}
     .entry-shell .btn:disabled{opacity:.55}.entry-shell .btn--ghost,.entry-shell .btn--vk{background:#ffffff14;color:#f6f6f6}.entry-shell .public-join{display:inline-flex;align-items:center;min-height:44px;color:#ffca98;margin-top:5px;text-underline-offset:3px}.entry-shell :focus-visible{outline:2px solid #ffc088;outline-offset:3px}
     @media (prefers-reduced-transparency:reduce),(prefers-contrast:more){.entry-shell:has(.browser-login){background:#181818}.entry-shell .btn{background:#f4b578}.entry-shell .btn--ghost,.entry-shell .btn--vk{background:#383838}.entry-shell .browser-login{background:#2b2b2b;backdrop-filter:none;-webkit-backdrop-filter:none;box-shadow:none}}
@@ -27,31 +29,38 @@
   <link data-workspace-style href="/static/messenger.css" />
   <link data-workspace-style href="/static/liquid-glass.css" />
   <link data-workspace-style href="/static/liquid-glass-sections.css" />
+  <link data-workspace-style href="/static/styles/management.css" />
   <link data-workspace-style href="/static/liquid-glass-dock.css" />
   <link data-workspace-style href="/static/styles/profile.css" />
   <link data-workspace-style href="/static/styles/agenda.css" />
   <link data-workspace-style href="/static/styles/gestures.css" />
+  <link data-workspace-style href="/static/styles/intro.css" />
 </head>
 <body class="product-ui" data-liquid-glass>
   <a class="skip-link" href="#view">К содержимому</a>
-  <div id="intro" class="intro">
-    <div id="startupStatus" class="intro__startup" role="status" aria-live="polite">
-      <span class="screen-loading__spinner" aria-hidden="true"></span>
-      <span id="startupMessage">Подключаемся к кабинету…</span>
-      <div id="startupHelp"><p>Загрузка занимает больше обычного.</p><a href="https://t.me/academist_lk_bot">Вернуться к боту</a></div>
-      <noscript>Для входа нужен JavaScript. Откройте кабинет в обновлённом Telegram или браузере.</noscript>
-    </div>
+  <div id="startupStatus" class="intro__startup" role="status" aria-live="polite">
+    <span class="screen-loading__spinner" aria-hidden="true"></span>
+    <span id="startupMessage">Подключаемся к кабинету…</span>
+    <div id="startupHelp"><p>Загрузка занимает больше обычного.</p><a href="https://t.me/academist_lk_bot">Вернуться к боту</a></div>
+    <noscript>Для входа нужен JavaScript. Откройте кабинет в обновлённом Telegram или браузере.</noscript>
+  </div>
+  <dialog id="intro" class="intro" hidden aria-labelledby="introGreeting" aria-describedby="introCaptionWrap">
     <div id="introBg" class="intro__bg"></div>
     <div class="intro__scrim"></div>
-    <div id="introGreetingWrap" class="intro__greeting">
-      <img class="intro__mark" src="/static/entry-mark.webp" alt="" width="40" height="40" />
-      <div class="intro__greeting-text" id="introGreeting"></div>
+    <div class="intro__content">
+      <div id="introGreetingWrap" class="intro__greeting" role="group" aria-labelledby="introGreeting" tabindex="-1" autofocus>
+        <div class="intro__brand">
+          <img class="intro__mark" src="/static/entry-mark.webp" alt="" width="40" height="40" />
+          <button type="button" class="intro__skip">Пропустить</button>
+        </div>
+        <div class="intro__greeting-text" id="introGreeting"></div>
+      </div>
+      <div id="introCaptionWrap" class="intro__caption">
+        <div class="intro__caption-quote" id="introQuote"></div>
+        <div class="intro__caption-author" id="introAuthor"></div>
+      </div>
     </div>
-    <div id="introCaptionWrap" class="intro__caption">
-      <div class="intro__caption-quote" id="introQuote"></div>
-      <div class="intro__caption-author" id="introAuthor"></div>
-    </div>
-  </div>
+  </dialog>
 
   <main id="view" class="view" tabindex="-1">
     <div class="loader">Загрузка кабинета…</div>

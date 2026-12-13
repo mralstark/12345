@@ -33,7 +33,8 @@ async function observeSurfaceMotion(page) {
     Element.prototype.animate = function (frames, options) {
       const target = this.matches('#view') ? 'page' : this.matches('.page-cover') ? 'cover' :
         this.matches('.modal') ? 'sheet' : this.matches('.tabs__marker') ? 'dock' :
-        this.matches('.segment-selection') ? 'segment' : null;
+        this.matches('.segment-selection') ? 'segment' :
+        this.matches('.management-metrics') ? 'metrics' : null;
       if (target) {
         const first = new DOMMatrixReadOnly(frames[0].transform);
         const last = new DOMMatrixReadOnly(frames.at(-1).transform);
@@ -52,6 +53,7 @@ async function observeSurfaceMotion(page) {
         const arrival = marker && new DOMMatrixReadOnly(frames.find(frame => frame.offset === .84)?.transform);
         window.fixtureSurfaceMotions.push({
           target, duration: options.duration,
+          previousScreen: previousPage?.dataset.screen, screen: this.dataset.screen,
           transformOnly: frames.every(frame => Object.keys(frame).every(key => props.includes(key))),
           initialX: first.m41, initialY: first.m42, finalX: last.m41, finalY: last.m42,
           offsets: frames.map(frame => frame.offset), minimumOpacity: Math.min(...frames.map(frame => frame.opacity ?? 1)),
@@ -63,6 +65,23 @@ async function observeSurfaceMotion(page) {
       return animate.call(this, frames, options);
     };
   });
+}
+
+function assertPageSlides(motions, expected) {
+  const pages = motions.filter(motion => motion.target === 'page');
+  const covers = motions.filter(motion => motion.target === 'cover');
+  assert.deepEqual(pages.map(page => [page.previousScreen, page.screen, page.initialX < 0 ? 'left' : 'right']), expected);
+  assert.equal(covers.length, pages.length);
+  pages.forEach((page, index) => {
+    const cover = covers[index];
+    assert(page.initialX && page.finalX === 0 && page.initialY === 0 && page.finalY === 0,
+      'Each incoming screen must travel horizontally to its resting position');
+    assert(page.transformOnly && cover.transformOnly && cover.coverAlpha === 255 &&
+      cover.initialX === page.initialX && cover.finalX === page.finalX && cover.duration === page.duration,
+      'The opaque cover must track the incoming screen in both directions');
+    assert(page.ghostInert && page.previousPageStatic, 'Keep the previous page stationary and inert until covered');
+  });
+  return pages;
 }
 
 async function selectionGeometry(group, selectedSelector, markerSelector) {
@@ -339,7 +358,11 @@ async function scenario(browser, role, membership, width, variant = 'content', o
         university_name:university, course:3};
     }
     else if (url.pathname === '/api/shop') body = { items: [], stars: 0, purchases_open: false };
-    else if (url.pathname === '/api/analytics/regions') body = { items: [], totals: {}, period_label: 'Ноябрь' };
+    else if (url.pathname === '/api/analytics/regions') body = {
+      items: options.mode === 'navigation-browser' ? [{region_id:1, region:regions[0].name, members_total:1,
+        new_members:0, income:0, expense:0, balance:0, events_done:0, events_total:1}] : [],
+      totals: {}, period_label: 'Ноябрь',
+    };
     else if (url.pathname === '/api/funding') body = {
       month: '2026-12', items: [{name: regions[0].name, region_id: 1, plan, issued: 0, remaining: plan.amount, can_manage: true}],
       totals: {planned: plan.amount, issued: 0, remaining: plan.amount, without_plan: 0},
@@ -532,6 +555,7 @@ async function scenario(browser, role, membership, width, variant = 'content', o
       const drag = await snapshot();
       assert.equal(drag.lift, 'drag');
       assert(drag.height > held.height && drag.alpha < held.alpha && drag.bend > held.bend);
+      assert(drag.alpha <= 20 && drag.bend > .9, 'The dragged bubble must be clear with strong refraction');
       assert(Math.abs(drag.x - rest.x - 32) < 2);
       assert(await target.evaluate(node => node.matches('[aria-current="page"],[aria-pressed="true"]')));
       // Releasing off the control must return to the original selection.
@@ -633,6 +657,7 @@ async function scenario(browser, role, membership, width, variant = 'content', o
     await observeSurfaceMotion(page);
 
     async function choosePeriod(kind) {
+      await page.evaluate(() => { window.fixtureSurfaceMotions.length = 0; });
       const marker = await group.locator('.segment-selection').elementHandle();
       const button = group.locator(`[data-an-kind="${kind}"]`);
       await button.focus();
@@ -651,6 +676,10 @@ async function scenario(browser, role, membership, width, variant = 'content', o
         assert(await marker.evaluate(node => node === document.querySelector('#view .period-selector__kinds > .segment-selection')),
           'Analytics refresh must retain the marker so it can glide from its prior selection');
         const state = await selectionGeometry(group, currentPeriod, '.segment-selection');
+        const starts = await page.evaluate(() => window.fixtureSurfaceMotions
+          .filter(({target}) => target === 'metrics').map(({initialX}) => Math.sign(initialX)));
+        assert.deepEqual(starts, options.reducedMotion === 'reduce' ? [] : [kind === 'month' ? -1 : 1],
+          'Analytics results must enter once from the selected side without moving the filter bar');
         assertSelectionGeometry(state, `Analytics period ${kind}`);
         assert(state.focused, 'Selecting an analytics period must preserve keyboard focus');
         return state;
@@ -677,6 +706,7 @@ async function scenario(browser, role, membership, width, variant = 'content', o
     await page.evaluate(() => {document.documentElement.style.fontSize = '125%';});
     await settleMotion();
     evidence.narrow = await choosePeriod('all');
+    evidence.reverse = await choosePeriod('month');
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
       'An analytics lens crossing a wrapped row must not create horizontal overflow');
 
@@ -793,7 +823,51 @@ async function scenario(browser, role, membership, width, variant = 'content', o
   async function runMicroInteractions() {
     if (options.mode === 'preflight') return require('./check_preflight_ui.cjs')({page, context, settleMotion, goTab, origin});
     if (options.mode === 'navigation-gestures') {
-      return require('./check_navigation_gestures.cjs')({page, context, settleMotion, goTab});
+      return require('./check_navigation_gestures.cjs')({page, context, settleMotion, goTab, observeSurfaceMotion, assertPageSlides});
+    }
+    if (options.mode === 'navigation-browser') {
+      await settleMotion();
+      await observeSurfaceMotion(page);
+      // Skip a slow destination to the right of Tasks. It must not become
+      // the starting point for the slide from the still-visible feed.
+      let releaseProfile;
+      profileLoadGate = new Promise(resolve => { releaseProfile = resolve; });
+      try {
+        const pending = page.waitForRequest(request => new URL(request.url()).pathname === '/api/profile/me');
+        await page.locator('.home-profile').click();
+        await pending;
+        await goTab('tasks');
+        await page.locator('#taskList').waitFor();
+      } finally { releaseProfile(); }
+      await settleMotion();
+      await openAccountAction(page, 'switch');
+      await page.locator('[data-cabinet="own"]').click();
+      const region = page.locator('#view .analytics-region');
+      await region.click();
+      await page.locator('#view[data-screen="dashboard"]:not([aria-busy]) #backToManagement').waitFor();
+      await page.waitForFunction(() => history.state?.academistDetail);
+      await page.evaluate(() => history.back());
+      await region.waitFor();
+      await goTab('character');
+      await page.locator('#academySearch').waitFor();
+      await settleMotion();
+      await goTab('reports');
+      await page.locator('#reportBack').waitFor();
+      await settleMotion();
+      await page.locator('#reportBack').click();
+      await page.locator('#academySearch').waitFor();
+      await settleMotion();
+      await goTab('analytics');
+      await region.waitFor();
+      await settleMotion();
+      assertPageSlides(await page.evaluate(() => window.fixtureSurfaceMotions), [
+        ['home','tasks','right'],
+        // No layer may be carried between cabinets. Reports is a detail
+        // of its actual origin even if it is listed above it in «Разделы».
+        ['analytics','character','right'], ['character','reports','right'],
+        ['reports','character','left'], ['character','analytics','left'],
+      ]);
+      return {mode:options.mode, skippedPending:true, regionBack:true, reportBack:true};
     }
     if (options.themeSync) {
       const readGlass = () => page.evaluate(() => {
@@ -884,6 +958,7 @@ async function scenario(browser, role, membership, width, variant = 'content', o
         assert(browserAccountRequests.some(request => request.path === statusPath && request.actor === '1' && request.sessionActor === 1));
 
         await setBrowserAccount(2);
+        await dialog.getByRole('button', {name:'Сдать задачу'}).click();
         const submit = dialog.getByRole('button', {name:'Отправить на проверку'});
         const [staleWrite] = await Promise.all([page.waitForRequest(byPath(statusPath)), submit.click()]);
         assert.equal(await staleWrite.headerValue('x-cabinet-actor'), '1');
@@ -978,7 +1053,7 @@ async function scenario(browser, role, membership, width, variant = 'content', o
       const dialog = page.getByRole('dialog');
       const badge = dialog.locator('[data-task-card-status]');
       const take = dialog.getByRole('button',{name:'Взять в работу'});
-      const submit = dialog.getByRole('button',{name:'Отправить на проверку'});
+      const submit = dialog.getByRole('button',{name:'Сдать задачу'});
       const back = () => page.evaluate(() => window.Telegram.WebApp.BackButton.callback());
       let releaseStatus;
       taskStatusGate = new Promise(resolve => { releaseStatus = resolve; });
@@ -1011,6 +1086,7 @@ async function scenario(browser, role, membership, width, variant = 'content', o
       assert.equal(statusChanges, 1);
       failTaskStatus = true;
       await submit.click();
+      await dialog.getByRole('button',{name:'Отправить на проверку'}).click();
       await dialog.getByRole('alert').getByText('Не удалось сохранить статус. Повторите попытку.').waitFor();
       assert.equal(await badge.textContent(), 'В работе');
       await dialog.getByRole('button',{name:'Повторить отправку'}).click();
@@ -1214,18 +1290,13 @@ async function scenario(browser, role, membership, width, variant = 'content', o
     if (options.reducedMotion === 'reduce') {
       assert.deepEqual(surfaceMotions, [], 'Reduced motion must skip the dock, page and sheet animations');
     } else {
-      const incoming = surfaceMotions.find(({target}) => target === 'page');
+      const [incoming] = assertPageSlides(surfaceMotions, [
+        ['home','tasks','right'], ['tasks','home','left'], ['home','tasks','right'],
+      ]);
       const cover = surfaceMotions.find(({target}) => target === 'cover');
       motion.navigationLens = surfaceMotions.find(({target}) => target === 'dock');
       assertLensMotion(motion.navigationLens, 'Dock lens');
       const [opening, closing] = surfaceMotions.filter(({target}) => target === 'sheet');
-      assert(incoming && incoming.initialX > 0 && incoming.finalX === 0 && incoming.initialY === 0 && incoming.finalY === 0,
-        'The new screen must move in from the right and settle without a vertical jump');
-      assert(cover && incoming.transformOnly && cover.transformOnly && cover.coverAlpha === 255 &&
-        cover.initialX === incoming.initialX && cover.finalX === incoming.finalX && cover.duration === incoming.duration,
-        'The opaque cover must track the incoming screen without transparency or layout changes');
-      assert(incoming.ghostInert && incoming.previousPageStatic,
-        'The previous screen must remain stationary and be isolated from interaction');
       motion.navigationCover = {incoming, cover};
       assert(opening && closing && opening.duration >= 420 && closing.duration >= 250 && closing.duration < opening.duration,
         'The sheet must settle slowly and release faster than it opens');
@@ -1287,6 +1358,21 @@ async function scenario(browser, role, membership, width, variant = 'content', o
     await goTab('profile');
     await page.locator('#pEdit').waitFor();
     await settleMotion();
+    // Slow frame sampling on software-rendered Chromium can enable the
+    // performance fallback. Verify it, then measure the full glass mode.
+    if (glassChecks && !options.reducedTransparency && await page.locator('html.lightweight-glass').count()) {
+      const simple = page.locator('[data-display-setting="simple"]');
+      assert.equal(await simple.getAttribute('aria-checked'),'true');
+      assert.equal(await page.locator('#tabs').evaluate(el => {
+        const paint = getComputedStyle(el,'::before');
+        return paint.backdropFilter || paint.webkitBackdropFilter || 'none';
+      }), 'none');
+      await simple.click();
+      assert.equal(await simple.getAttribute('aria-checked'),'false');
+      assert.equal(await page.locator('html.lightweight-glass').count(),0);
+      await settleMotion();
+      motion.recoveredFullGlass = true;
+    }
     await page.keyboard.press('Tab');
     await page.locator('#pEdit').focus();
     motion.focus = await page.locator('#pEdit').evaluate(node => { const s = getComputedStyle(node); return { visible: node.matches(':focus-visible'), outline: s.outlineStyle, width: s.outlineWidth }; });
@@ -1621,6 +1707,7 @@ async function scenario(browser, role, membership, width, variant = 'content', o
     if (microChecks) {
       for (const options of [
         ...(browserEngine === 'chromium' ? [{mode:'navigation-gestures', width:390, searchBack:'telegram', reducedMotion:'no-preference'}] : []),
+        { mode:'navigation-browser', role:'superuser', width:320, searchBack:'browser', reducedMotion:'no-preference' },
         { mode:'preflight', width:390, searchBack:'telegram' },
         { mode:'home-shortcut', width:320, homeShortcut:true },
         { mode:'theme-telegram', width:390, searchBack:'telegram', themeSync:true },

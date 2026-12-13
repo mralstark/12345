@@ -23,7 +23,7 @@ async function walkthrough(browser, telegram, width) {
   const people = Array.from({ length: 42 }, (_, index) => {
     const status = statuses[index % 2];
     return { id: index + 1, full_name: 'Контрольная-Демонстрационная Александра ' + (index + 1),
-      status: status.value, status_label: status.label, comment: 'Первоначальная запись' };
+      status: status.value, status_label: status.label, comment: 'Первоначальная запись', region_id:1, cell_id:7 };
   });
   if (telegram) await page.addInitScript(() => {
     window.Telegram = { WebApp: { initData: 'synthetic-only', ready() {}, expand() {}, onEvent() {},
@@ -46,7 +46,13 @@ async function walkthrough(browser, telegram, width) {
     else if (url.pathname === '/api/news') result = { items: [], reaction_set: [] };
     else if (url.pathname === '/api/dashboard') result = { members: { by_status: [], total: people.length },
       upcoming_events: [], birthdays: [], finance: { balance: 0 }, counters: {} };
-    else if (url.pathname === '/api/register/cells' || url.pathname === '/api/tasks/assignees') result = { items: [] };
+    else if (url.pathname === '/api/cells/options') {
+      assert.equal(url.searchParams.get('region_id'), '1');
+      if (telegram) assert.match(request.headers().authorization, /^tma /);
+      else assert.equal(request.headers()['x-cabinet-actor'], '21');
+      result = {items:[{id:7,name:'Учебный вуз'}]};
+    }
+    else if (url.pathname === '/api/tasks/assignees') result = { items: [] };
     else if (url.pathname === '/api/members' && method === 'GET') {
       const { searchParams } = url;
       const items = people.filter(row => row.full_name.toLowerCase().includes((searchParams.get('q') || '').toLowerCase())
@@ -131,13 +137,18 @@ async function walkthrough(browser, telegram, width) {
     }
     const search = page.getByRole('searchbox', { name: 'Поиск по ФИО' });
     await search.fill('Контрольная');
-    await page.locator('[data-status="activist"]').tap();
+    const filter = page.locator('#memberFilter');
+    await filter.tap();
+    await page.getByRole('dialog').getByRole('button', {name:/Корпорант/}).tap();
     await page.waitForFunction(() => document.querySelectorAll('[data-member]').length === 21);
+    assert.match(await filter.innerText(), /Корпорант · 21/);
+    assert(await page.locator('#memberFilterClear').isVisible());
     const row = page.locator('[data-member="31"]');
     await row.scrollIntoViewIfNeeded();
     const top = await page.evaluate(() => scrollY);
     assert(top > 0);
     await row.tap();
+    assert.equal(await page.locator('#mCell').inputValue(), '7');
     const comment = page.locator('#mComment'), purchases = page.locator('#mPurchases');
     let loadingPurchases = page.waitForRequest(request => request.url().includes('shop-purchases?preview'));
     await purchases.tap(); await loadingPurchases;
@@ -209,15 +220,22 @@ async function walkthrough(browser, telegram, width) {
       assert.equal(writes.filter(w => w.method === 'POST').length, 0);
       await page.locator('#addMember').tap();
       assert.equal(await page.locator('#mName').inputValue(), '');
+      await page.locator('#mCell').selectOption('7');
       await page.locator('#mName').fill(newName);
       await page.locator('#mSave').tap();
       await page.locator('[data-member="43"]').waitFor();
       assert.equal(await page.evaluate(() => document.activeElement?.id), 'addMember');
       assert.equal(writes.filter(w => w.method === 'POST').length, 1);
+      assert.equal(writes.at(-1).payload.cell_id, 7);
+      assert.equal(writes.at(-1).payload.region_id, 1);
       await page.locator('[data-member="43"]').tap();
       assert.equal(await page.locator('#mName').inputValue(), newName);
       await back();
       assert.equal(await page.locator('#modal').count(), 0, 'Просмотр карточки не требует подтверждения');
+      await page.locator('#memberFilterClear').tap();
+      await page.waitForFunction(() => document.querySelectorAll('[data-member]').length === 43);
+      assert.equal(await search.inputValue(), 'Контрольная');
+      assert.match(await filter.innerText(), /Все · 43/);
     }
     assert.deepEqual(errors, []);
     return { host, viewport, fontPercent: 125, keyboardViewportHeight: 470, checks,

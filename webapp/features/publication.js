@@ -19,12 +19,9 @@ import {
   submitOnce
 } from "../ui/dialogs.js";
 import {
-  avatarHtml, newsPostHtml,
+  avatarHtml, newsPostHtml, newsDrafts,
   renderNews
 } from "./feed.js";
-import {
-  newsDrafts
-} from "./people.js";
 
 async function newsForm() {
   const checkpoint = pendingUiCheckpoint();

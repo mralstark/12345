@@ -162,6 +162,16 @@
   padding: 6px 8px;
 }
 .product-ui .profile-form .field { min-width: 0; }
+.profile-form #pTelegramHelp { display: block; margin-top: 5px; color: var(--hint); font-size: .8125rem; }
+.product-ui .profile-identity .profile-actions:has(#profileReminders) {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+}
+@media (max-width:1099px) {
+  /* The fixed dock should never sit on top of the control reached by Tab. */
+  #view:not([data-screen="messenger"]) :is(button,input,textarea,select,a[href],summary,[tabindex]):focus {
+    scroll-margin-block-end: calc(var(--dock-height, 64px) + var(--dock-safe-bottom, 0px) + 24px);
+  }
+}
 .profile-form .chips:empty { display: none; }
 .product-ui[data-liquid-glass] .profile-form .chips .chip {
   white-space: normal;

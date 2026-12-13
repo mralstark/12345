@@ -259,6 +259,76 @@ async def direct(session, a, b):
     return room["id"]
 
 
+@pytest.mark.parametrize("share_history", [False, True])
+async def test_acceptance_never_implies_delivery_or_read_of_prior_messages(session, world, share_history):
+    author, guest = world["leader_moscow"], world["coordinator"]
+    group = await msg.create_room(
+        session, author, "group", "Обсуждение", [guest.id], share_history=share_history
+    )
+    cid = group["id"]
+    prior = await msg.send(session, author, cid, "prior", "До вступления")
+    await msg.membership(session, guest, cid, "accept")
+    await session.commit()
+    before = await msg.room(session, guest, cid)
+    assert before["unread"] == int(share_history)
+    assert before["read_cursor"] == before["delivered_cursor"] == (
+        0 if share_history else prior["seq"]
+    )
+
+    async def states():
+        return [row["delivery"] for row in (await msg.history(session, author, cid))["items"]]
+
+    assert await states() == ["sent"]
+    later = await msg.send(session, author, cid, "after", "После вступления")
+    page = await msg.history(session, guest, cid, start_unread=True)
+    assert page["first_unread"] == (prior["seq"] if share_history else later["seq"])
+    assert await states() == ["sent", "sent"]
+    await msg.delivered(session, guest, cid, later["seq"])
+    await session.commit()
+    assert await states() == ["delivered" if share_history else "sent", "delivered"]
+    await msg.read(session, guest, cid, later["seq"])
+    await session.commit()
+    assert await states() == ["read" if share_history else "sent", "read"]
+
+
+async def test_first_unread_uses_reader_position_across_devices(session, world):
+    a, b = world["leader_moscow"], world["coordinator"]
+    cid = await direct(session, a, b)
+    await msg.send(session, b, cid, "own", "Своя реплика")
+    deleted = await msg.send(session, a, cid, "deleted", "Удалённый вопрос")
+    await msg.change_message(session, a, cid, deleted["id"], "delete", version=1)
+    for i in range(60):
+        await msg.send(session, a, cid, f"batch-{i}", f"Вопрос {i + 1}")
+    await session.commit()
+    page = await msg.history(session, b, cid, start_unread=True)
+    assert page["items"][0]["text"] == "Вопрос 1"
+    assert page["first_unread"] == page["items"][0]["seq"]
+    assert page["next_after"] and len(page["items"]) == 40
+    assert (await msg.room(session, b, cid))["unread"] == 60
+    await msg.read(session, b, cid, page["items"][4]["seq"])
+    await session.commit()
+    async with async_session() as other_device:
+        page = await msg.history(other_device, b, cid, start_unread=True)
+        assert page["items"][0]["text"] == "Вопрос 6"
+        assert (await msg.room(other_device, b, cid))["unread"] == 55
+
+
+async def test_preview_migration_preserves_existing_choices_and_is_repeatable(session, world):
+    a, b = world["leader_moscow"], world["coordinator"]
+    cid = await direct(session, a, b)
+    await msg.preferences(session, a, cid, preview=True)
+    await session.commit()
+    async with engine.begin() as conn:
+        await write_state(conn)
+        await conn.execute(text("ALTER TABLE messaging_memberships DROP COLUMN preview_only"))
+    await migrate(structure_only=True)
+    await migrate()
+    async with async_session() as fresh:
+        for actor, choice in ((a, True), (b, False)):
+            room = await msg.room(fresh, actor, cid)
+            assert room["list_preview"] is room["notification_preview"] is choice
+
+
 async def test_dm_receipt_survives_edit_delete_and_different_connection(session, world):
     a, b = world["leader_moscow"], world["coordinator"]
     cid = await direct(session, a, b)

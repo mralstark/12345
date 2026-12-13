@@ -49,7 +49,9 @@ class MessagingMembership(Base):
     hidden_until_seq: Mapped[int | None]
     notify_mode: Mapped[str] = mapped_column(String(12), default="all")
     sound: Mapped[bool] = mapped_column(default=False)
+    # Legacy clients and rolled-back servers see previews only if both were enabled.
     preview: Mapped[bool] = mapped_column(default=False)
+    preview_only: Mapped[str | None] = mapped_column(String(12))
     quiet_from: Mapped[int | None]
     quiet_to: Mapped[int | None]
 

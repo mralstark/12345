@@ -17,7 +17,7 @@ import {
 import { installBackSwipe } from "./gestures.js";
 import {
   backFromReport
-} from "../features/reports.js";
+} from "../core/report-navigation.js";
 import {
   renderProfile
 } from "../features/profile.js";

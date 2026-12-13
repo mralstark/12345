@@ -1,5 +1,5 @@
 import {
-  goSection, renderTab, renderTabs, state, switchCabinet, tabIcon, tabsConfig, wireWorkQueue,
+  state, switchCabinet, tabIcon, wireWorkQueue,
   workQueueHtml
 } from "../app.js";
 import {
@@ -11,9 +11,10 @@ import {
   toast
 } from "../ui/format.js";
 import {
-  getViewportTopInset, motionPreference, on, requestNavigation, screenScopeKey, setView, startRender,
+  getViewportTopInset, motionPreference, on, screenScopeKey, setView, startRender,
   viewGen
 } from "../core/navigation.js";
+import { backFromReport, reportDestination, reportViews } from '../core/report-navigation.js';
 import {
   bindPeriod,
   periodControls
@@ -29,25 +30,31 @@ async function renderAnalytics(gen) {
   const period = state.analyticsPeriod;
   const data = await api('/analytics/regions?period=' + period.kind + '&offset=' + period.offset);
   const previousFocus = document.activeElement;
-  const headings = ['Состав', 'Новых', 'Доходы', 'Расходы', 'Баланс', 'Мероприятия'];
+  const netTitle = {month:'Итог месяца', semester:'Итог семестра', year:'Итог года'}[period.kind];
+  const headings = ['Состав сейчас', 'Новых за период', 'Доходы', 'Расходы',
+    ...(netTitle ? [netTitle] : []), 'Баланс за всё время', 'Мероприятия'];
   const head = '<tr><th scope="col">Регион</th>' + headings.map(label =>
     '<th scope="col" class="num">' + label +
     (label === 'Мероприятия' ? '<br><small>проведено / всего</small>' : '') + '</th>').join('') + '</tr>';
   const body = data.items.map(row => {
     const values = [row.members_total, row.new_members, money(row.income), money(row.expense),
-      money(row.balance), row.events_done + ' / ' + row.events_total];
+      ...(netTitle ? [money(row.income - row.expense)] : []), money(row.balance)];
     return '<tr data-region="' + esc(row.region_id) + '"><th scope="row"><button type="button" class="analytics-region"><span>' +
       esc(row.region) + '</span>' + tabIcon('chevron') + '</button>' +
       (row.leader ? '<div class="row__sub">' + esc(row.leader) + '</div>' : '') + '</th>' +
       values.map((value, index) => '<td class="num"><span class="comparison-label" aria-hidden="true">' +
-        headings[index] + '</span>' + esc(value) + '</td>').join('') + '</tr>';
+        headings[index] + '</span>' + esc(value) + '</td>').join('') +
+      '<td class="num comparison-events"><span class="comparison-label" aria-hidden="true">Мероприятия</span>' +
+      '<span class="comparison-events__full">Проведено ' + row.events_done + ' из ' + row.events_total + '</span>' +
+      '<span class="comparison-events__short">' + row.events_done + ' / ' + row.events_total + '</span></td></tr>';
   }).join('');
 
   setView(workQueueHtml() +
     periodControls(period, 'an', data.period_label) +
     managementMetrics([
-      ['Регионов', data.items.length], ['Всего участников', data.totals.members || 0],
-      ['Новых участников', data.totals.new_members || 0], ['Мероприятий', data.totals.events || 0],
+      ['Регионов', data.items.length], ['Состав сейчас', data.totals.members || 0],
+      ['Новых за период', data.totals.new_members || 0], ['Мероприятий', data.totals.events || 0],
+      ...(netTitle ? [[netTitle, money((data.totals.income || 0) - (data.totals.expense || 0))]] : []),
       ['Баланс за всё время', money(data.totals.balance || 0)],
     ]) +
     '<section class="card analytics-comparison"><h2 class="card__title">Сравнение регионов</h2>' +
@@ -66,38 +73,7 @@ async function renderAnalytics(gen) {
 
 // --- Отчёты ---------------------------------------------------------------
 
-const reportViews = new Map();
-let reportOrigin = null, returnToCell = null, returnToJournal = null, reportExpiryTimer = 0;
-
-function clearReportJournal() { returnToJournal = null; }
-function clearReportCell() { returnToCell = null; }
-
-function rememberReportOrigin(tab, cell = null, journal = null) {
-  reportOrigin = {scope:screenScopeKey(), tab, cell, journal};
-  returnToCell = null;
-  returnToJournal = null;
-}
-function openContextReport(criteria, cell, journal) {
-  requestNavigation(() => {
-    rememberReportOrigin(state.tab, cell, journal);
-    const scope = screenScopeKey();
-    reportViews.set(scope, {...reportViews.get(scope), ...criteria});
-    state.tab = 'reports'; renderTabs(); renderTab();
-  });
-}
-function reportDestination() {
-  const home = state.cabinetMode === 'own' ? 'analytics' : 'dashboard';
-  const origin = reportOrigin?.scope === screenScopeKey() ? reportOrigin : null;
-  if (origin?.tab === 'funding' && state.me.funding_enabled && !state.me.cell) return origin;
-  return origin && tabsConfig().some(item => item.id === origin.tab) ? origin : {tab:home};
-}
-function backFromReport() {
-  const destination = reportDestination(), scope = screenScopeKey();
-  if (destination.cell) returnToCell = {...destination.cell, scope};
-  if (destination.journal) returnToJournal = {...destination.journal, scope};
-  reportOrigin = null;
-  goSection(destination.tab);
-}
+let reportExpiryTimer = 0;
 
 // The OS picker handles selection. Mirror the current option on the button
 // so a long region name can wrap on a narrow screen before exporting.
@@ -135,8 +111,9 @@ async function renderReports(gen) {
     '<div class="field" id="rpPeriodField"><label for="rpPeriod">Период</label><select id="rpPeriod">' +
     [['month','Текущий месяц'],['semester','Текущий семестр'],['year','Текущий год'],['all','За всё время']].map(option).join('') + '</select></div>' +
     '<div class="field" id="rpMonthField" hidden><label for="rpMonth">Месяц плана</label><input type="month" id="rpMonth" min="2000-01" max="2100-12" /></div></div>' +
-    '<p id="rpHelp" class="row__sub"></p><div class="field report-form__formats"><span id="rpFormatLabel">Формат файла</span><div class="btn-row management-actions" role="group" aria-labelledby="rpFormatLabel"><button class="btn" id="rpXlsx">Excel</button>' +
-    '<button class="btn btn--ghost" id="rpPdf">PDF</button></div></div><div id="rpResult" aria-live="polite"></div></section>', gen);
+    '<p id="rpHelp" class="row__sub"></p><div class="field report-form__formats"><div class="btn-row management-actions" role="group" aria-label="Скачать отчёт">' +
+    '<button type="button" class="btn" id="rpXlsx">Скачать Excel</button>' +
+    '<button type="button" class="btn" id="rpPdf">Скачать PDF</button></div></div><div id="rpResult" aria-live="polite"></div></section>', gen);
   document.getElementById('reportBack').onclick = backFromReport;
   const field = id => document.getElementById(id);
   const kind = field('rpKind'), mode = field('rpMode'), region = field('rpRegion'), cell = field('rpCell'),
@@ -216,7 +193,7 @@ async function renderReports(gen) {
     field('rpPeriodField').hidden = ['cells','funding'].includes(k);
     field('rpMonthField').hidden = k !== 'funding';
     pdf.hidden = k !== 'region';
-    buildButton.textContent = k === 'finance' ? 'CSV' : 'Excel';
+    buildButton.textContent = k === 'finance' ? 'Скачать CSV' : 'Скачать Excel';
     field('rpHelp').textContent = !region.value ? 'Для отчёта нужен доступ к региону.' : {
       region:'Состав, операции и посещаемость мероприятий.', cells:'Сведения о ячейках на сегодня.',
       finance:'Журнал операций за выбранный период.', funding:'План, выданные суммы и остаток за месяц.'}[k];
@@ -232,7 +209,18 @@ async function renderReports(gen) {
     if (busy || buildButton.disabled) return;
     const c = criteria(), rid = c.region === 'all' ? null : Number(c.region);
     if (c.kind === 'funding' && !/^(20\d{2}|2100)-(0[1-9]|1[0-2])$/.test(c.month)) { month.focus(); toast('Выберите месяц плана'); return; }
-    busy = true; availability(); clearTimeout(reportExpiryTimer); result.textContent = 'Готовим файл…';
+    const prepared = result.querySelector('#rpDownload');
+    if (prepared?.dataset.format === format) {
+      prepared.focus();
+      prepared.click();
+      return;
+    }
+    const label = format === 'pdf' ? 'PDF' : c.kind === 'finance' ? 'CSV' : 'Excel';
+    const selectedButton = format === 'pdf' ? pdf : buildButton;
+    busy = true; availability(); clearTimeout(reportExpiryTimer);
+    selectedButton.setAttribute('aria-busy','true');
+    selectedButton.textContent = 'Готовим ' + label + '…';
+    result.innerHTML = '<span class="sr-only" role="status">Готовим ' + label + '…</span>';
     try {
       let file;
       if (c.kind === 'region') file = await api('/reports/region/file?region_id=' + rid + '&format=' + format + '&period=' + c.period + '&offset=' + c.offset, {method:'POST'});
@@ -240,14 +228,14 @@ async function renderReports(gen) {
       else if (c.kind === 'finance') file = await api('/downloads/prepare', {method:'POST',body:{kind:c.kind,region_id:rid,period:c.period,offset:c.offset}});
       else file = await api('/downloads/prepare', {method:'POST',body:{kind:'cells',mode:c.mode,region_id:rid,cell_id:rid && c.cell ? Number(c.cell) : null}});
       if (!current()) return;
-      const label = format === 'pdf' ? 'PDF' : c.kind === 'finance' ? 'CSV' : 'Excel';
       const selectedText = control => control.selectedOptions[0]?.textContent || '';
       const description = [selectedText(kind), selectedText(region), c.kind === 'funding' ? c.month : c.kind === 'cells'
         ? [selectedText(mode), c.region === 'all' ? '' : selectedText(cell), dateRu(todayIsoLocal())].filter(Boolean).join(' · ')
         : c.periodLabel || selectedText(period)].filter(Boolean).join(' · ');
       result.innerHTML = '<p><strong>Файл готов</strong><br>' + esc(description) + '</p><a class="btn" id="rpDownload" href="' + esc(new URL(file.url,location.origin).href) +
-        '" download="' + esc(file.filename) + '">' + tabIcon('download') + 'Скачать ' + label + '</a>';
+        '" download="' + esc(file.filename) + '">' + tabIcon('download') + 'Скачать файл ' + label + '</a>';
       const link = field('rpDownload');
+      link.dataset.format = format;
       const lifetime = Number(file.expires_in ?? 600) * 1000;
       const expiry = Date.now() + Math.max(0, lifetime - Math.min(5000, lifetime / 10));
       wireDownloadLink(link, file, expiry);
@@ -274,13 +262,16 @@ async function renderReports(gen) {
         }
       }
     } catch (error) { if (current()) result.textContent = 'Не удалось подготовить файл. ' + error.message; }
-    finally { busy = false; if (current()) availability(); }
+    finally {
+      busy = false;
+      if (current()) {
+        selectedButton.removeAttribute('aria-busy');
+        selectedButton.textContent = 'Скачать ' + label;
+        availability();
+      }
+    }
   }
   buildButton.onclick = () => build('xlsx'); pdf.onclick = () => build('pdf');
 }
 
-export {
-  backFromReport, clearReportCell, clearReportJournal, openContextReport, rememberReportOrigin,
-  renderAnalytics, renderReports, returnToCell,
-  returnToJournal
-};
+export { renderAnalytics, renderReports };

@@ -11,6 +11,21 @@
     cancelled: 'Снята'
   };
   const delivery = {sent: 'Отправлено', delivered: 'Доставлено', read: 'Прочитано'};
+  const groupDelivery = {
+    sent: 'Отправлено',
+    delivered: 'Доставлено хотя бы одному участнику',
+    read: 'Прочитал хотя бы один участник'
+  };
+  function excerpt(message) {
+    if (!message || message.deleted) return 'Сообщение недоступно';
+    const file = message.attachment || message.attachments?.[0];
+    if (message.text) return message.text;
+    if (file?.kind === 'voice') return 'Голосовое сообщение';
+    if (file?.kind === 'image') return 'Изображение';
+    if (file?.mime_type === 'application/pdf') return 'Документ PDF';
+    if (file?.mime_type === 'text/plain') return 'Текстовый файл';
+    return message.linked_news_id ? 'Публикация' : 'Вложение';
+  }
   const cap = 90;
   const groupingWindow = 5 * 60 * 1000;
   function stamp(value) {
@@ -55,7 +70,12 @@
       later = null,
       cursor = room.cursor || 0,
       read = room.read_cursor || 0,
-      received = 0;
+      visibleThrough = read,
+      unreadStart = null,
+      reading = false,
+      readTimer,
+      received = Math.max(read, room.delivered_cursor || 0),
+      loadedThrough = received;
     let listAt = 0,
       historyMode = false,
       freshCount = 0,
@@ -64,6 +84,8 @@
       readyToWrite = false,
       recording = false,
       recordPending = false,
+      recordingInterrupted = false,
+      menuMessage = null,
       uploading = false,
       uploadAbort,
       rawFile = null;
@@ -72,6 +94,7 @@
       historyKey = '',
       deferSync = false,
       capInfo = {};
+    const recentlyRemoved = new Map();
     const valid = () => alive && !signal.aborted && ctx.valid();
     const req = (path, options = {}) => ctx.api(base + path, {signal, ...options});
     const notices = status(),
@@ -88,6 +111,7 @@
     const attachments = el('div', 'chat-tags'),
       composeState = el('div', 'chat-compose-state'),
       replyQuote = el('small', 'chat-reply-quote'),
+      replyName = el('strong', 'chat-reply-name'),
       note = status(),
       confirmation = status(),
       lengthNotice = el('p', 'chat-status'),
@@ -114,14 +138,11 @@
     lengthNotice.hidden = true;
     lengthNotice.setAttribute('role', 'status');
     text.setAttribute('aria-describedby', lengthNotice.id);
-    text.value = draft.text || '';
+    text.value = (draft.pending ? draft.nextText : draft.text) || '';
     confirmation.classList.add('sr-only');
     composer.setAttribute('aria-label', 'Новое сообщение');
     send.type = 'submit';
     send.hidden = true;
-    send.title = 'Отправить сообщение';
-    send.setAttribute('aria-label', 'Отправить сообщение');
-    send.append(ctx.icon('send'));
     const attach = button('Добавить к сообщению', openAttachments, {className: 'chat-attach', icon: 'file', iconOnly: true});
     const mic = button('Голосовое сообщение', voiceMenu, {className: 'chat-mic', icon: 'mic', iconOnly: true});
     attach.setAttribute('aria-haspopup', 'dialog');
@@ -285,10 +306,26 @@
       const n = lines.querySelector('[data-id="' + Number(id) + '"]');
       if (n) stream.scrollTop += n.getBoundingClientRect().top - stream.getBoundingClientRect().top - offset;
     }
+    function observeVisible() {
+      if (!valid() || !initialized || !reading || document.hidden ||
+          document.body.classList.contains('has-modal') || stream.clientHeight <= 0 ||
+          !stream.getClientRects().length) return;
+      const box = stream.getBoundingClientRect();
+      // A search result or a jump to the end must not mark a skipped range as seen.
+      for (let i = 0; i < messages.length; i++) {
+        const m = messages[i];
+        if (m.seq <= visibleThrough) continue;
+        if (m.seq !== visibleThrough + 1) break;
+        if (!m.deleted && m.author_id !== ctx.actor) {
+          const rect = lines.children[i]?.getBoundingClientRect();
+          if (!rect || rect.bottom > box.bottom + 2 || rect.bottom <= box.top) break;
+        }
+        visibleThrough = m.seq;
+      }
+    }
     async function acknowledge() {
       if (
         !valid() ||
-        ackBusy ||
         !initialized ||
         document.hidden ||
         !messages.length ||
@@ -296,35 +333,31 @@
         room.awaiting_acceptance
       )
         return;
+      // Remember adjacent pages even while the previous acknowledgement is
+      // in flight. A distant search window cannot fill a gap in delivery.
+      loadedThrough = Math.max(loadedThrough, received, read, visibleThrough);
+      for (const m of messages) {
+        if (m.seq <= loadedThrough) continue;
+        if (m.seq !== loadedThrough + 1) break;
+        loadedThrough = m.seq;
+      }
+      if (ackBusy) return;
       ackBusy = true;
       try {
-        const last = messages.at(-1).seq;
+        const last = loadedThrough;
         if (last > received) {
-          await req('/delivered', {method: 'POST', body: {cursor: last}});
-          if (valid()) received = last;
+          const result = await req('/delivered', {method: 'POST', body: {cursor: last}});
+          if (valid()) received = Math.max(received, result.delivered_cursor ?? last);
         }
-        if (
-          !valid() ||
-          document.hidden ||
-          document.body.classList.contains('has-modal') ||
-          historyMode ||
-          !nearBottom() ||
-          stream.clientHeight <= 0
-        )
-          return;
-        const elem = lines.lastElementChild,
-          rect = elem?.getBoundingClientRect(),
-          box = stream.getBoundingClientRect();
-        if (
-          !rect ||
-          rect.bottom > box.bottom + 2 ||
-          rect.bottom <= box.top ||
-          !stream.getClientRects().length
-        )
-          return;
-        if (last > read) {
-          await req('/read', {method: 'POST', body: {cursor: last}});
-          if (valid()) read = last;
+        if (!valid() || document.hidden || !reading || document.body.classList.contains('has-modal')) return;
+        observeVisible();
+        if (visibleThrough > read) {
+          const through = visibleThrough;
+          const result = await req('/read', {method: 'POST', body: {cursor: through}});
+          if (valid()) {
+            read = Math.max(read, result.read_cursor ?? through);
+            received = Math.max(received, read, result.delivered_cursor || 0);
+          }
         }
       } catch (e) {
         if ([401, 403, 404].includes(e.status)) failure(e);
@@ -333,21 +366,32 @@
       }
     }
     stream.onscroll = () => {
-      if (nearBottom() && !historyMode) void acknowledge();
+      observeVisible();
+      if (!historyMode && !freshCount && unreadStart) newer.hidden = nearBottom();
+      clearTimeout(readTimer);
+      readTimer = setTimeout(acknowledge, 180);
     };
     function historySignature(rows) {
       // Reactions, delivery and quoted text can change independently of the original message version.
       return JSON.stringify(rows);
     }
+    function receiptLabel(message) {
+      const labels = room.kind === 'direct' ? delivery : groupDelivery;
+      return labels[message.delivery] || labels.sent;
+    }
     function renderLines({stick = false, focusId = null} = {}) {
       if (!valid()) return;
+      if (menuMessage && !messages.some(m =>
+        m.id === menuMessage.id && !m.deleted && m.version === menuMessage.version))
+        ctx.closeModal(true);
       if (draft.reply) updateReplyQuote();
-      if (draft.pending && messages.some((m) =>
-        m.author_id === ctx.actor && m.client_message_id === draft.pending.client_message_id)) {
-        pendingLine.hidden = true;
-        pendingLine.replaceChildren();
+      const acknowledged = draft.pending && messages.find((m) =>
+        m.author_id === ctx.actor && m.client_message_id === draft.pending.client_message_id);
+      if (acknowledged) {
+        finishPending(acknowledged);
+        paintComposer();
       }
-      const sig = historySignature(messages);
+      const sig = unreadStart + ':' + historySignature(messages);
       const first = visibleAnchor(),
         old = first?.dataset.id,
         offset = first ? first.getBoundingClientRect().top - stream.getBoundingClientRect().top : 0;
@@ -371,6 +415,8 @@
             item.append(el('div', 'chat-day', tag));
             day = tag;
           }
+          if (m.seq === unreadStart)
+            item.append(el('div', 'chat-unread', 'Новые сообщения'));
           const bubble = el('article', 'chat-bubble');
           item.append(bubble);
           if (grouped) {
@@ -379,14 +425,18 @@
           }
           if (m.author_id !== ctx.actor && room.kind !== 'direct' && !grouped)
             bubble.append(el('strong', 'chat-author', m.author_name || 'Участник'));
-          if (m.reply && !m.deleted)
-            bubble.append(
-              button(
-                m.reply.deleted ? 'Ответ на удалённое сообщение' : 'Ответ: ' + (m.reply.text || 'Вложение'),
-                () => load(m.reply.id),
-                {className: 'chat-quote'}
-              )
-            );
+          if (m.reply && !m.deleted) {
+            if (m.reply.deleted) {
+              bubble.append(el('small', 'chat-muted', 'Ответ на удалённое сообщение'));
+            } else {
+              const quote = button('', () => load(m.reply.id), {className: 'chat-quote'});
+              quote.append(
+                el('strong', 'chat-reply-name', m.reply.author_name || 'Участник'),
+                el('span', 'chat-reply-quote', excerpt(m.reply))
+              );
+              bubble.append(quote);
+            }
+          }
           if (m.deleted) bubble.append(el('em', 'chat-muted', 'Сообщение удалено'));
           else {
             if (m.pinned) bubble.append(el('small', 'chat-muted', 'Закреплено'));
@@ -422,7 +472,7 @@
           else if (bubble.lastElementChild?.classList.contains('chat-body')) bubble.classList.add('chat-bubble--text');
           if (m.author_id === ctx.actor && !m.deleted) {
             const state = delivery[m.delivery] ? m.delivery : 'sent';
-            const label = delivery[state];
+            const label = receiptLabel(m);
             const receipt = el('span', 'chat-receipt chat-receipt--' + state);
             receipt.title = label;
             receipt.append(ctx.icon(state === 'sent' ? 'check' : 'checks'), el('span', 'sr-only', label));
@@ -480,18 +530,36 @@
       if (!quiet) manualLoads++;
       if (!quiet) notices.textContent = 'Загружаем переписку…';
       try {
-        const data = await req('/messages?limit=40' + (around ? '&around=' + Number(around) : ''));
+        const resume = !initialized && !around;
+        const position = around ? '&around=' + Number(around) : resume ? '&start_unread=true' : '';
+        const data = await req('/messages?limit=40' + position);
         if (!valid() || version !== loadingToken) return;
         messages = data.items || [];
         older = data.next_before;
         const last = messages.at(-1)?.seq;
-        later = around && last && last < room.latest_seq ? last : null;
-        historyMode = Boolean(around);
+        later = data.next_after || (around && last && last < room.latest_seq ? last : null);
+        historyMode = Boolean(around || later);
+        reading = !around;
+        if (resume) {
+          read = Math.max(read, data.read_cursor || 0);
+          const firstIncoming = messages.find(m =>
+            m.seq > read && !m.deleted && m.author_id !== ctx.actor);
+          unreadStart = data.first_unread || firstIncoming?.seq || null;
+          // A response from a previous server version carries no first-unread marker.
+          // Never advance across a gap on that evidence alone.
+          visibleThrough = Math.max(read, data.first_unread ? data.first_unread - 1 :
+            data.first_unread === null && !firstIncoming ? last || 0 : 0);
+        }
         anchorId = around;
         initialized = true;
         if (!quiet || notices.textContent === 'Загружаем переписку…') notices.textContent = '';
         if (!historyMode) freshCount = 0;
-        renderLines({stick: !around && (stick || !quiet), focusId: quiet ? null : around});
+        const firstNew = resume && unreadStart && messages.find(m => m.seq === unreadStart);
+        renderLines({
+          stick: !around && (stick || !quiet),
+          focusId: firstNew?.id || (quiet ? null : around)
+        });
+        if (firstNew && !nearBottom()) newer.hidden = false;
       } catch (e) {
         if (quiet) throw e;
         if (valid() && version === loadingToken) failure(e);
@@ -670,13 +738,12 @@
       });
     }
     function canReply(m) {
-      return valid() && !m.deleted && room.can_write && room.kind !== 'announcements';
+      return valid() && !draft.edit && !m.deleted && room.can_write && room.kind !== 'announcements';
     }
     function replyTo(m) {
       if (!canReply(m)) return;
       if (draft.pending) throw new Error('Сначала подтвердите предыдущую отправку.');
       draft.reply = m.id;
-      draft.edit = null;
       save();
       paintComposer();
       text.focus({preventScroll: true});
@@ -771,7 +838,12 @@
       if (event.target === lines && replySwipe?.id === event.pointerId) resetReplySwipe();
     }, {signal});
     function messageMenu(m) {
-      dialog('Сообщение', (body, msg) => {
+      dialog(m.author_name || 'Участник', (body, msg, scope) => {
+        menuMessage = m;
+        scope.addEventListener('abort', () => { menuMessage = null; }, {once: true});
+        body.append(el('div', 'chat-message-excerpt', excerpt(m)));
+        if (m.author_id === ctx.actor && !m.deleted)
+          body.append(el('small', 'chat-muted', receiptLabel(m)));
         const tools = el('div', 'chat-options chat-message-options');
         body.append(tools);
         const add = (name, icon, action) => tools.append(button(name, action, {
@@ -779,6 +851,7 @@
         }));
         if (room.can_write && room.kind !== 'announcements') {
           add('Ответить', 'reply', () => {
+            if (draft.edit) throw new Error('Сначала сохраните или отмените правку.');
             if (draft.pending) throw new Error('Сначала подтвердите предыдущую отправку.');
             ctx.closeModal(true);
             replyTo(m);
@@ -820,7 +893,9 @@
         if (m.author_id === ctx.actor && room.can_write && age < 24 * 3600000) {
           if (room.kind !== 'announcements')
             add('Редактировать', 'compose', () => {
-              if (draft.pending || draft.text || draft.files?.length)
+              if (sendBusy || draft.pending || draft.edit || draft.text || draft.nextText ||
+                  draft.reply || draft.mentions?.length || draft.files?.length || draft.selection ||
+                  rawFile || uploading || recording || recordPending)
                 throw new Error('Сначала отправьте или очистите черновик.');
               ctx.closeModal(true);
               draft.edit = {id: m.id, version: m.version};
@@ -981,22 +1056,31 @@
           room.notify_mode
         );
         const sound = input('checkbox'),
-          preview = input('checkbox'),
+          listPreview = input('checkbox'),
+          notificationPreview = input('checkbox'),
           hours = [
             ['', 'Без ограничения'],
             ...Array.from({length: 24}, (_, n) => [String(n), String(n).padStart(2, '0') + ':00'])
           ];
         sound.checked = Boolean(room.sound);
-        preview.checked = Boolean(room.preview);
+        listPreview.checked = Boolean(room.list_preview ?? room.preview);
+        notificationPreview.checked = Boolean(room.notification_preview ?? room.preview);
         const start = select(hours, room.quiet_from),
           end = select(hours, room.quiet_to);
+        const values = () => ({
+          notify_mode: mode.value,
+          sound: sound.checked,
+          list_preview: listPreview.checked,
+          notification_preview: notificationPreview.checked,
+          quiet_from: start.value === '' ? null : Number(start.value),
+          quiet_to: end.value === '' ? null : Number(end.value)
+        });
+        const initial = values();
         body.append(
           field('Когда уведомлять', mode),
           field('Звук', sound),
-          field(
-            'Показывать фрагмент сообщения в списке чатов и уведомлениях, в том числе в Telegram',
-            preview
-          ),
+          field('Текст в списке чатов', listPreview),
+          field('Текст в уведомлениях Telegram и кабинета', notificationPreview),
           field('Тихий период с (UTC)', start),
           field('До (UTC)', end),
           button(
@@ -1004,13 +1088,13 @@
             async () => {
               if ((start.value === '') !== (end.value === ''))
                 throw new Error('Укажите обе границы тихого периода.');
-              await pref({
-                notify_mode: mode.value,
-                sound: sound.checked,
-                preview: preview.checked,
-                quiet_from: start.value === '' ? null : Number(start.value),
-                quiet_to: end.value === '' ? null : Number(end.value)
-              });
+              // Preserve independent changes made on another device while this sheet was open.
+              const changes = Object.entries(values()).filter(([key, value]) => value !== initial[key]);
+              if (!changes.length) {
+                ctx.closeModal(true);
+                return;
+              }
+              await pref(Object.fromEntries(changes));
               if (valid()) {
                 ctx.closeModal(true);
                 ctx.toast('Настройки сохранены');
@@ -1139,12 +1223,15 @@
     }
     function voiceMenu() {
       dialog('Голосовое сообщение', (body) => {
-        if (navigator.mediaDevices?.getUserMedia && window.MediaRecorder && isSecureContext)
+        if (navigator.mediaDevices?.getUserMedia && window.MediaRecorder && isSecureContext) {
+          body.append(el('p', 'chat-muted',
+            'При сворачивании запись остановится. На некоторых устройствах фрагмент может не сохраниться.'));
           body.append(
             button(
               'Начать запись',
               async () => {
                 ctx.closeModal(true);
+                recordingInterrupted = false;
                 recordPending = true;
                 paintComposer();
                 note.textContent = 'Ожидаем разрешения на микрофон…';
@@ -1157,7 +1244,9 @@
                       recording = false;
                       rememberFile(file, 'voice');
                       voiceURL = media.objectURL(file);
-                      note.textContent = 'Запись готова к прослушиванию.';
+                      note.textContent = recordingInterrupted
+                        ? 'Запись остановлена при сворачивании. Прослушайте фрагмент перед отправкой.'
+                        : 'Запись готова к прослушиванию.';
                       paintComposer();
                     },
                     (msg) => {
@@ -1180,7 +1269,7 @@
               {className: 'chat-primary', icon: 'mic'}
             )
           );
-        else body.append(el('p', '', 'В этом браузере можно отправить готовую аудиозапись.'));
+        } else body.append(el('p', '', 'В этом браузере можно отправить готовую аудиозапись.'));
         body.append(
           button('Выбрать аудиофайл', () => {
             ctx.closeModal(true);
@@ -1238,14 +1327,53 @@
     function updateReplyQuote() {
       // Only show content from the room's current, authorized history slice.
       const source = messages.find(message => message.id === draft.reply);
-      const quote = source && !source.deleted ? source.text || 'Вложение' : '';
-      replyQuote.textContent = Array.from(quote).slice(0, 100).join('');
-      replyQuote.hidden = !quote;
+      replyName.textContent = source && !source.deleted ? source.author_name || 'Участник' : '';
+      replyQuote.textContent = Array.from(excerpt(source)).slice(0, 100).join('');
+    }
+    function removeFile(f) {
+      const index = draft.files.indexOf(f);
+      if (index < 0 || draft.pending || sendBusy) return;
+      draft.files = draft.files.filter(item => item.id !== f.id);
+      const timer = setTimeout(async () => {
+        recentlyRemoved.delete(f.id);
+        if (!valid()) return;
+        paintComposer();
+        try {
+          await req('/attachments/' + f.id, {method: 'DELETE'});
+        } catch (error) {
+          if (valid() && error.status !== 404)
+            note.textContent = 'Файл убран из сообщения. Временная копия будет удалена автоматически.';
+        }
+      }, 6000);
+      recentlyRemoved.set(f.id, {f, index, timer});
+      note.textContent = '';
+      save();
+      paintComposer();
+    }
+    function undoRemoval({f, index, timer}) {
+      if (draft.pending || sendBusy || !recentlyRemoved.has(f.id)) return;
+      if (draft.files.length >= (capInfo.max_attachments || 5)) {
+        note.textContent = 'Достигнут лимит файлов в одном сообщении.';
+        return;
+      }
+      clearTimeout(timer);
+      recentlyRemoved.delete(f.id);
+      draft.files.splice(index, 0, f);
+      save();
+      paintComposer();
     }
     function paintComposer() {
       composeState.replaceChildren();
       attachments.replaceChildren();
       const locked = Boolean(draft.pending) || sendBusy;
+      composer.setAttribute('aria-label', draft.edit ? 'Редактирование сообщения' : 'Новое сообщение');
+      const actionLabel = draft.edit ? 'Сохранить изменения' : 'Отправить сообщение';
+      if (send.title !== actionLabel) {
+        send.title = actionLabel;
+        send.setAttribute('aria-label', actionLabel);
+        send.classList.toggle('chat-save', Boolean(draft.edit));
+        send.replaceChildren(ctx.icon(draft.edit ? 'check' : 'send'));
+      }
       const local = draft.pending;
       const showPending = Boolean(local && !messages.some((m) =>
         m.author_id === ctx.actor && m.client_message_id === local.client_message_id));
@@ -1256,11 +1384,11 @@
       if (showPending) {
         const bubble = el('article', 'chat-bubble');
         bubble.append(el('p', 'chat-body', local.text || draft.files?.[0]?.filename || 'Вложение'));
-        bubble.append(el('small', 'chat-muted', sendBusy ? 'Отправляем…' : 'Ожидает подтверждения'));
+        if (sendBusy) bubble.append(el('small', 'chat-muted', 'Отправляем…'));
         pendingLine.append(bubble);
         if (follow) stream.scrollTop = stream.scrollHeight;
       }
-      text.readOnly = locked;
+      text.readOnly = sendBusy && Boolean(draft.edit);
       if (!nativeComposerSizing) {
         text.style.height = 'auto';
         const border = text.offsetHeight - text.clientHeight;
@@ -1290,24 +1418,25 @@
         !hasContent;
       attach.disabled = mic.disabled =
         locked || !readyToWrite || recording || recordPending || uploading || Boolean(rawFile) || Boolean(draft.edit);
-      if (draft.pending) {
+      if (draft.pending && !sendBusy) {
         composeState.append(
-          el('span', '', sendBusy ? 'Отправляем…' : 'В очереди · отправка не подтверждена'),
+          el('span', '', 'В очереди · отправка не подтверждена'),
           button('Проверить и повторить', retry, {className: 'chat-link'})
         );
-      } else if (draft.edit || draft.reply) {
+      } else if (!draft.pending && (draft.edit || draft.reply)) {
         const context = el('div', 'chat-compose-context');
-        context.append(el('span', '', draft.edit ? 'Редактирование' : 'Ответ на сообщение'));
+        if (draft.edit) context.append(el('span', '', 'Редактирование'));
         if (draft.reply) {
           updateReplyQuote();
-          context.append(replyQuote);
+          context.append(el('span', 'sr-only', 'Ответ на сообщение'), replyName, replyQuote);
         }
         composeState.append(
           ctx.icon(draft.edit ? 'compose' : 'reply'),
           context,
           button(
-            'Отменить',
+            draft.edit ? 'Отмена' : 'Отменить',
             () => {
+              if (sendBusy) return;
               if (draft.edit) {
                 draft.text = '';
                 text.value = '';
@@ -1318,11 +1447,18 @@
               paintComposer();
               text.focus({preventScroll: true});
             },
-            {className: 'chat-link', icon: 'close', iconOnly: true}
+            {className: 'chat-link', icon: draft.edit ? null : 'close', iconOnly: !draft.edit}
           )
         );
+        composeState.lastElementChild.disabled = sendBusy;
       }
-      for (const p of draft.mentions || []) {
+      if (!locked && draft.nextText) {
+        composeState.append(button('Скопировать следующий черновик', async () => {
+          await copy(draft.nextText);
+          ctx.toast('Следующий черновик скопирован');
+        }, {className: 'chat-link'}));
+      }
+      for (const p of draft.pending ? [] : draft.mentions || []) {
         const tag = button(
           '@' + p.name + ' ×',
           () => {
@@ -1335,21 +1471,18 @@
         tag.disabled = locked;
         attachments.append(tag);
       }
-      for (const f of draft.files || []) {
-        const tag = button(
-          f.filename + ' ×',
-          async () => {
-            await req('/attachments/' + f.id, {method: 'DELETE'});
-            if (valid()) {
-              draft.files = draft.files.filter((v) => v.id !== f.id);
-              save();
-              paintComposer();
-            }
-          },
-          {className: 'chat-chip'}
-        );
-        tag.disabled = locked;
+      for (const f of draft.pending ? [] : draft.files || []) {
+        const tag = el('div', 'chat-file-tag');
+        const open = button(f.filename, () => showFile(f), {className: 'chat-chip'});
+        const remove = button('Убрать файл ' + f.filename, () => removeFile(f),
+          {className: 'chat-chip', icon: 'close', iconOnly: true});
+        open.disabled = remove.disabled = locked;
+        tag.append(open, remove);
         attachments.append(tag);
+      }
+      if (!locked && !draft.edit) for (const entry of recentlyRemoved.values()) {
+        attachments.append(button('Вернуть ' + entry.f.filename, () => undoRemoval(entry),
+          {className: 'chat-link'}));
       }
       if (recording || recordPending) {
         if (recording) composeState.append(button('Завершить запись', () => media.stop()));
@@ -1384,8 +1517,8 @@
       }
     }
     text.oninput = () => {
-      if (draft.pending) return;
-      draft.text = text.value;
+      if (draft.pending) draft.nextText = text.value;
+      else draft.text = text.value;
       save();
       paintComposer();
       if (room.can_write && !document.hidden && Date.now() - typingAt > 2800) {
@@ -1400,13 +1533,18 @@
       e.preventDefault();
       if (!send.hidden && !send.disabled) composer.requestSubmit(send);
     };
-    async function confirmed(p, result) {
-      if (!valid() || p.client_message_id !== draft.pending?.client_message_id) return;
-      ctx.drafts.remove(room.id);
-      draft = {text: '', mentions: [], files: []};
-      text.value = '';
+    function finishPending(result) {
+      // The immutable send payload and the next typed message have separate lifetimes.
+      draft = {text: draft.nextText || '', mentions: [], files: []};
+      if (draft.text) save();
+      else ctx.drafts.remove(room.id);
+      text.value = draft.text;
       note.textContent = result?.deleted ? 'Сообщение было отправлено и затем удалено.' : '';
       confirmation.textContent = result?.deleted ? '' : 'Отправлено.';
+    }
+    async function confirmed(p, result) {
+      if (!valid() || p.client_message_id !== draft.pending?.client_message_id) return;
+      finishPending(result);
       await latest();
       deferSync = true;
     }
@@ -1442,8 +1580,10 @@
           disconnect('Доступ закрыт. Отправка остановлена.');
           return;
         }
+        if (p.client_message_id !== draft.pending?.client_message_id) return;
         if ([400, 409, 410, 413, 415, 422].includes(e.status)) {
           draft.pending = null;
+          text.value = draft.text;
           save();
         }
         (room.kind === 'announcements' ? notices : note).textContent =
@@ -1488,6 +1628,7 @@
         mention_ids: (draft.mentions || []).map((p) => p.id),
         reply_to_id: draft.reply || null
       };
+      text.value = draft.nextText || '';
       save();
       await transmit(false);
     };
@@ -1501,11 +1642,14 @@
     document.addEventListener(
       'visibilitychange',
       () => {
-        if (document.hidden && (recording || recordPending)) {
+        if (document.hidden && recording) {
+          recordingInterrupted = true;
+          media.stop();
+          note.textContent = 'Запись остановлена при сворачивании. Готовим фрагмент…';
+        } else if (document.hidden && recordPending) {
           media.cancelRecording();
-          recording = false;
           recordPending = false;
-          note.textContent = 'Запись отменена при сворачивании.';
+          note.textContent = 'Кабинет свёрнут до начала записи. Микрофон отключён.';
           paintComposer();
         }
       },
@@ -1539,6 +1683,9 @@
         return due;
       },
       update(next) {
+        read = Math.max(read, next.read_cursor || 0);
+        received = Math.max(received, read, next.delivered_cursor || 0);
+        visibleThrough = Math.max(visibleThrough, read);
         const wasPending = room.state === 'pending' || room.awaiting_acceptance;
         const headChange =
           room.title !== next.title || JSON.stringify(room.task) !== JSON.stringify(next.task);
@@ -1553,6 +1700,9 @@
       },
       dispose({preserveView = false} = {}) {
         alive = false;
+        clearTimeout(readTimer);
+        for (const entry of recentlyRemoved.values()) clearTimeout(entry.timer);
+        recentlyRemoved.clear();
         resetReplySwipe();
         life.abort();
         uploadAbort?.abort();

@@ -89,6 +89,7 @@
     } catch { /* Offline sessions can keep working on the currently loaded release. */ }
   }
   startup.assetFailed = () => checkRelease(true);
+  startup.unfinished = unfinished;
   window.addEventListener('pageshow', () => checkRelease());
   document.addEventListener('visibilitychange', () => checkRelease());
 
@@ -130,14 +131,14 @@
       sessionStorage.removeItem('academist.registration.tab');
     } catch (_) { /* A storage-disabled browser can still sign in. */ }
     const view = document.getElementById('view');
-    document.getElementById('intro').hidden = true;
+    document.getElementById('startupStatus').hidden = true;
     document.getElementById('impersonationBanner').hidden = true;
     document.getElementById('tabs').hidden = true;
     view.innerHTML = '<section class="card browser-login"><header class="browser-login__brand"><img src="/static/entry-mark.webp" width="50" height="53" alt="Братство Академистов"><h1>Личный кабинет</h1></header>'+
       '<p id="browserLoginHint">Подтвердите вход в боте и вернитесь в эту вкладку.</p>'+
       '<div id="browserLoginStatus" role="status" aria-live="polite"></div>'+
       '<button class="btn" type="button" id="browserLoginStart">Войти через Telegram</button><div id="browserLoginOther"></div>'+
-      '<a class="public-join" href="https://t.me/academist_lk_bot?start=welcome" target="_blank" rel="noopener noreferrer">Как получить кабинет</a></section>';
+      '<a class="public-join" href="https://t.me/academist_lk_bot?start=welcome" target="_blank" rel="noopener noreferrer">Создать кабинет или подать заявку</a></section>';
     const button = view.querySelector('#browserLoginStart'), status = view.querySelector('#browserLoginStatus');
     const hint = view.querySelector('#browserLoginHint');
     function link(label, url, className) {
@@ -175,8 +176,10 @@
       stopWaiting();
       waiting = {code: approval.code, until: Date.now() + 1000 * approval.expires_in, checking: false};
       hint.textContent = 'Сверьте код в боте и нажмите «Подтвердить вход». Затем вернитесь в эту вкладку.';
-      status.innerHTML = '<p>Код подтверждения <strong></strong></p><span data-connection></span>';
+      status.innerHTML = '<p>Код подтверждения <strong></strong></p><p data-expiry></p><span data-connection></span>';
       status.querySelector('strong').textContent = String(approval.code);
+      status.querySelector('[data-expiry]').textContent = 'Ждём подтверждения до ' +
+        new Date(waiting.until).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
       if (address) status.append(link('Открыть бота', address.href, 'btn'));
       button.hidden = Boolean(address);
       button.disabled = false;
@@ -340,6 +343,6 @@
     for (const key of [...url.searchParams.keys()]) if (key.startsWith('vk_') || key === 'sign') url.searchParams.delete(key);
     web.href = url.href; web.textContent = 'Открыть веб-вход';
     card.append(text,retry,web); view.appendChild(card);
-    const intro = document.getElementById('intro'); if (intro) intro.classList.add('intro--hidden');
+    document.getElementById('startupStatus').hidden = true;
   }).finally(() => clearTimeout(deadline));
 })();

@@ -1,4 +1,4 @@
-import { stopMotion } from '../core/navigation.js';
+import { screenScopeKey, slideContent, stopMotion } from '../core/navigation.js';
 import { createGlassSlider, moveGlassSlider } from './glass-slider.js';
 import { checkGlassPress } from './glass-press.js';
 
@@ -13,6 +13,47 @@ function schedule() {
 }
 
 const sizes = typeof ResizeObserver === 'function' ? new ResizeObserver(schedule) : null;
+
+// Keep the panel, search field and focus fixed. The messenger owns its
+// two-column transition; changing appearance never moves page content.
+const resultAreas = {
+  academy: '#academyContent',
+  'task-box': '#taskList',
+  'task-status': '#taskList',
+  'event-period': '#myEventList, #managedEventList',
+  'feed-kind': '#feedRecent:not([hidden]), #feedArchive:not([hidden]), #feedSearchEmpty:not([hidden])',
+  'member-status': '.management-member-list',
+  'an-period': '.management-metrics, .analytics-comparison',
+  'fin-period': '#financeOverview, #financeOverview + section, #financeBreakdown',
+  'ball-roster': '.ball-roster',
+  'shop-currency': '.ozon-grid',
+  'shop-token-filter': '.ozon-grid',
+  'shop-ruble-filter': '.ozon-grid',
+  cell: '.cell__tabs ~ *',
+};
+
+function syncResults(root, panel, index, moved) {
+  const {glassSegments, periodOffset} = panel.group.dataset;
+  const targets = resultAreas[glassSegments];
+  if (!targets) return;
+  // Compare committed selections, never the transient drag position.
+  const offset = Number(periodOffset || 0);
+  if (panel.index !== undefined && (panel.index !== index || panel.offset !== offset)) {
+    const delta = index - panel.index || offset - panel.offset;
+    panel.direction = index < 0 || panel.index < 0 ? '' : delta < 0 ? 'left' : 'right';
+  }
+  panel.index = index;
+  panel.offset = offset;
+  if (!panel.direction) return;
+  const nodes = [...root.querySelectorAll(targets)];
+  if (nodes.some(node => node.getAttribute('aria-busy') === 'true')) return;
+  for (const node of nodes) {
+    // Two filters can change together when the task inbox switches.
+    if (!moved.has(node)) slideContent(node, panel.direction);
+    moved.add(node);
+  }
+  panel.direction = '';
+}
 
 function observeSize(panel, group, buttons) {
   const targets = new Set([group, ...buttons]);
@@ -43,11 +84,13 @@ function syncPanels() {
   frame = 0;
   checkGlassPress();
   const current = new Map();
+  const moved = new Set();
+  const scope = screenScopeKey();
   const mounted = new Map([...panels.values()].map(panel => [panel.group, panel]));
   for (const root of [view, modalRoot.querySelector('#modal')]) {
     if (!root) continue;
     for (const group of root.querySelectorAll(selector)) {
-      const key = [root.id, view.dataset.screen, group.dataset.glassSegments].join(':');
+      const key = [root.id, scope, view.dataset.screen, group.dataset.glassSegments].join(':');
       const old = panels.get(key);
       // An outgoing page keeps its own marker while the incoming page covers it.
       const panel = mounted.get(group) || (old && !old.group.isConnected ? old : newPanel());
@@ -61,6 +104,20 @@ function syncPanels() {
       const active = buttons.find(button => button.getAttribute('aria-pressed') === 'true');
       const visible = Boolean(active?.offsetWidth && active.offsetHeight);
       group.classList.toggle('glass-segments--ready', visible);
+      // Round a wrapped rail around a single row, not around the whole
+      // grid, so its corners remain concentric with the outer buttons.
+      const wrapped = visible && buttons.some(button => button.offsetHeight &&
+        Math.abs(button.offsetTop - active.offsetTop) >= active.offsetHeight / 2);
+      if (wrapped) {
+        const radius = Math.round(active.offsetHeight / 2 + parseFloat(getComputedStyle(group).paddingTop)) + 'px';
+        if (group.style.getPropertyValue('--row-radius') !== radius) group.style.setProperty('--row-radius', radius);
+      } else group.style.removeProperty('--row-radius');
+      // Leaving the temporary "new" queue removes the first button. Its
+      // replacement still lies to the right in the original order.
+      const position = active?.dataset.taskFilter
+        ? ['new', 'active', 'all'].indexOf(active.dataset.taskFilter)
+        : buttons.indexOf(active);
+      syncResults(root, panel, visible ? position : -1, moved);
       panel.pulse = active?.querySelector('.academy-section-icon, .tab__icon');
       if (checkGlassPress(panel.marker)) continue;
       moveGlassSlider(panel.marker, visible ? active : null, buttons.indexOf(active), panel.pulse);
@@ -76,6 +133,9 @@ function syncPanels() {
 function touchesPanel(record) {
   if (record.type === 'attributes') {
     if (record.attributeName === 'data-screen') return record.target === view;
+    if (record.attributeName === 'aria-busy') {
+      return record.target.matches('#academyContent, #feedArchive, #financeOverview, #myEventList');
+    }
     return record.target.matches(selector) || record.target.parentElement?.matches(selector);
   }
   return [...record.addedNodes, ...record.removedNodes].some(node =>
@@ -89,7 +149,7 @@ const changes = new MutationObserver(records => {
 });
 for (const root of [view, modalRoot]) {
   changes.observe(root, {subtree: true, childList: true, attributes: true,
-    attributeFilter: ['aria-pressed', 'hidden', 'data-screen']});
+    attributeFilter: ['aria-pressed', 'hidden', 'data-screen', 'aria-busy']});
 }
 window.addEventListener('resize', schedule, {passive: true});
 schedule();

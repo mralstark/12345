@@ -72,7 +72,7 @@ body[data-liquid-glass] .management-shortcut {
   padding-inline: 14px;
   background: var(--liquid-pale-face);
   border: 0;
-  border-radius: 15px;
+  border-radius: var(--rail-radius);
   box-shadow: var(--control-bevel);
 }
 
@@ -116,20 +116,21 @@ body[data-liquid-glass] .management-shortcut {
   }
 }
 
-.product-ui[data-liquid-glass] .glass-segments {
+/* Reserve the rail's insets in the first layout. Adding them on the next
+   animation frame would move the scroll anchor on a restored page. */
+.product-ui[data-liquid-glass] [data-glass-segments] {
   position: relative;
   isolation: isolate;
-}
-
-.product-ui[data-liquid-glass] .glass-segments--ready {
   inline-size: fit-content;
   max-inline-size: 100%;
-  border-radius: 17px;
+  padding: 3px;
+  box-sizing: border-box;
+  border-radius: var(--row-radius, var(--rail-radius));
+  overflow: visible;
 }
-.product-ui[data-liquid-glass] .academy-sections.glass-segments {
+.product-ui[data-liquid-glass] .academy-sections[data-glass-segments] {
   inline-size: min(100%, 35rem);
   gap: 3px;
-  padding: 2px;
 }
 .product-ui[data-liquid-glass] .academy-sections .chip {
   flex: 1 1 auto;
@@ -145,6 +146,7 @@ body[data-liquid-glass] .management-shortcut {
   z-index: 1;
   background: transparent;
   border-color: transparent;
+  border-radius: var(--rail-radius);
   box-shadow: none;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
@@ -192,7 +194,7 @@ body[data-liquid-glass] .management-shortcut {
   margin: 0;
   padding: 3px;
   border: 0;
-  border-radius: 17px;
+  border-radius: var(--row-radius, var(--rail-radius));
 }
 
 
@@ -225,7 +227,7 @@ body[data-liquid-glass] .management-shortcut {
   min-inline-size: min(100%, 14rem);
   padding: 1px;
   border: 0;
-  border-radius: 17px;
+  border-radius: var(--rail-radius);
   background: var(--liquid-glass-tint);
 }
 
@@ -258,6 +260,7 @@ body[data-liquid-glass] .management-shortcut {
 }
 
 .product-ui[data-liquid-glass] .management-metrics__item {
+  container-type: inline-size;
   display: grid;
   align-content: space-between;
   gap: 3px;
@@ -273,6 +276,7 @@ body[data-liquid-glass] .management-shortcut {
 .product-ui[data-liquid-glass] .management-metrics__item > .stat__value {
   margin: 0;
   font-size: clamp(1.25rem, 3.2vw, 1.875rem);
+  font-size: clamp(1.25rem, 14cqi, 1.875rem);
   font-variant-numeric: tabular-nums;
 }
 
@@ -365,7 +369,7 @@ body[data-liquid-glass] .management-shortcut {
 }
 
 @media (min-width: 680px) {
-  .product-ui[data-liquid-glass] :is(#view,.page-ghost__page) .management-metrics { grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr)); }
+  .product-ui[data-liquid-glass] :is(#view,.page-ghost__page) .management-metrics { grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr)); }
 }
 
 @media (max-width: 520px) {

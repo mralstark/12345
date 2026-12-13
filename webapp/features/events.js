@@ -10,11 +10,11 @@ import {
 } from "../core/http.js";
 import {
   applyDateMask, canEdit, compactAction, dateRu, esc, fail, fieldError, isoToRuDate, money, parseRubles,
-  ruDateToIso,
+  ruDateToIso, syncDateInputs,
   toast
 } from "../ui/format.js";
 import {
-  on, screenScopeKey, setView, startRender,
+  on, screenScopeKey, setView, slideContent, startRender,
   viewGen
 } from "../core/navigation.js";
 import {
@@ -23,10 +23,7 @@ import {
   submitOnce
 } from "../ui/dialogs.js";
 import {
-  syncDateInputs
-} from "./cells.js";
-import {
-  taskCard
+  taskCard, taskStatusLabel
 } from "./tasks.js";
 import {
   acknowledgeSection
@@ -50,16 +47,15 @@ function todayIsoLocal() {
   return isoFromYMD(now.getFullYear(), now.getMonth(), now.getDate());
 }
 
-function calendarGridHtml(events, monthDate) {
+function calendarGridHtml(events, monthDate, sources) {
   const year = monthDate.getFullYear();
   const month = monthDate.getMonth();
   const startOffset = (new Date(year, month, 1).getDay() + 6) % 7; // понедельник = 0
   const daysInMonth = new Date(year, month + 1, 0).getDate();
   const prevMonthDays = new Date(year, month, 0).getDate();
 
-  // В клетке видны и мероприятия, и сроки задач: человек смотрит в календарь,
-  // чтобы понять, что его ждёт, а срок задачи ждёт его не меньше встречи.
-  // Различаются цветом точки, разбираются по строкам в окне дня.
+  // Круги обозначают встречи, квадраты — сроки задач. Если записей много,
+  // оставляем по крайней мере одну метку каждого представленного типа.
   const eventsByDate = {};
   events.forEach((e) => { (eventsByDate[e.date] = eventsByDate[e.date] || []).push(e); });
 
@@ -69,7 +65,7 @@ function calendarGridHtml(events, monthDate) {
   let nextDay = 1;
   while (cells.length % 7 !== 0) cells.push({ day: nextDay++, m: month + 1, outside: true });
 
-  const todayIso = todayIsoLocal();
+  const todayIso = sources.today;
   const initialDay = cells.some(cell => !cell.outside && isoFromYMD(year, cell.m, cell.day) === todayIso)
     ? todayIso : isoFromYMD(year, month, 1);
   const weekdays = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
@@ -81,8 +77,13 @@ function calendarGridHtml(events, monthDate) {
     const classes = ['calendar__day'];
     if (cell.outside) classes.push('calendar__day--outside');
     if (iso === todayIso) classes.push('calendar__day--today');
+    const markers = dayEvents.slice(0, 4);
+    if (dayEvents.length > 4 && markers.every(item => item.kind === markers[0].kind)) {
+      const other = dayEvents.find(item => item.kind !== markers[0].kind);
+      if (other) markers[3] = other;
+    }
     const dots = dayEvents.length
-      ? '<span class="calendar__day-dots" aria-hidden="true">' + dayEvents.slice(0, 4).map((item) =>
+      ? '<span class="calendar__day-dots" aria-hidden="true">' + markers.map((item) =>
           '<span class="calendar__dot' + (item.kind === 'task' ? ' calendar__dot--task' : '') + '"></span>').join('') +
         '</span>'
       : '';
@@ -91,7 +92,8 @@ function calendarGridHtml(events, monthDate) {
     });
     const taskCount = dayEvents.filter(item => item.kind === 'task').length;
     const label = fullDate.replace(/\.$/, '') + (iso === todayIso ? ', сегодня' : '') +
-      '. Мероприятий: ' + (dayEvents.length - taskCount) + '. Сроков задач: ' + taskCount + '.';
+      '. ' + (sources.events.complete ? 'Мероприятий: ' + (dayEvents.length - taskCount) : 'Встречи загружены не полностью') +
+      '. ' + (sources.tasks.complete ? 'Сроков задач: ' + taskCount : 'Сроки задач загружены не полностью') + '.';
     return '<button type="button" class="' + classes.join(' ') + '" data-cal-day="' + iso + '"' +
       ' aria-label="' + esc(label) + '" tabindex="' + (iso === initialDay ? '0' : '-1') + '"' +
       (iso === todayIso ? ' aria-current="date"' : '') + '>' +
@@ -102,7 +104,9 @@ function calendarGridHtml(events, monthDate) {
     '<div class="calendar__nav-title">' + esc(monthLabel.charAt(0).toUpperCase() + monthLabel.slice(1)) + '</div>' +
     '<button type="button" data-cal-nav="1" aria-label="Следующий месяц">' + tabIcon('chevron') + '</button></div>' +
     '<div class="calendar__grid" role="group" aria-label="' + esc(monthLabel) + '. Выбор даты стрелками, Home и End.">' +
-    weekdays.map((w) => '<div class="calendar__weekday" aria-hidden="true">' + w + '</div>').join('') + dayCells + '</div>';
+    weekdays.map((w) => '<div class="calendar__weekday" aria-hidden="true">' + w + '</div>').join('') + dayCells + '</div>' +
+    '<div class="agenda-legend" aria-hidden="true"><span><i class="calendar__dot"></i>Встречи</span>' +
+    '<span><i class="calendar__dot calendar__dot--task"></i>Сроки задач</span></div>';
 }
 
 function bindCalendarKeyboard(container) {
@@ -127,62 +131,150 @@ function bindCalendarKeyboard(container) {
   });
 }
 
-// Сроки задач для календаря. Выполненные и отменённые не показываем —
-// календарь про то, что впереди, а не про то, что уже позади.
-//
-// Ящиков два, и берём мы их по-разному. В личном кабинете — только
-// входящие: там человек получает работу, и «поставленные мной» оттуда
-// убраны. В кабинете управления — ещё и поставленные им самим: руководитель
-// смотрит в календарь именно затем, чтобы увидеть, что и когда должны сдать
-// его люди. Раньше календарь везде показывал одни входящие, и у того, кто
-// задачи только раздаёт, он был пуст — сроков нет, хотя задачи есть.
-async function taskDeadlines(withOutbox) {
-  const boxes = withOutbox ? ['outbox'] : ['inbox'];
-  try {
-    const results = await Promise.all(boxes.map((box) => api('/tasks?box=' + box + (withOutbox ? '&cabinet=management&region_id=' + state.regionId : '&personal=true'))));
-    const seen = new Set();
-    const items = [];
-    results.forEach((data, i) => {
-      const mine = boxes[i] === 'outbox';
-      data.items.forEach((t) => {
-        if (!t.deadline) return;
-        if (t.effective_status === 'done' || t.effective_status === 'cancelled') return;
-        if (seen.has(t.id)) return; // задачу самому себе иначе покажем дважды
-        seen.add(t.id);
-        items.push({
-          id: t.id,
-          kind: 'task',
-          task: t,
-          date: t.deadline,
-          title: t.title,
-          // У поставленной задачи важно, с кого спрос, — иначе в списке дня
-          // висит название без адресата.
-          status_label: (mine && t.to_name ? t.to_name + ' · ' : '') + t.status_label,
-        });
-      });
-    });
-    return items;
-  } catch (error) {
-    return []; // календарь без сроков лучше, чем календарь без календаря
-  }
+function calendarDates(month) {
+  const year = month.getFullYear(), index = month.getMonth();
+  const first = 1 - (new Date(year, index, 1).getDay() + 6) % 7;
+  const last = new Date(year, index + 1, 0);
+  return new URLSearchParams({
+    start_date: isoFromYMD(year, index, first),
+    end_date: isoFromYMD(year, index, last.getDate() + (7 - last.getDay()) % 7),
+  });
 }
 
-// handlers: { onDayClick(iso, dayEvents), onMonthChange(monthDate) }
-function renderCalendarGrid(container, events, monthDate, handlers) {
-  container.innerHTML = calendarGridHtml(events, monthDate);
-  bindCalendarKeyboard(container);
-  on('[data-cal-nav]', 'click', (event) => {
-    const next = new Date(monthDate.getFullYear(), monthDate.getMonth() + Number(event.currentTarget.dataset.calNav), 1);
-    if (handlers.onMonthChange) handlers.onMonthChange(next);
-    renderCalendarGrid(container, events, next, handlers);
-    // The month redraw replaces the pressed button; preserve keyboard focus.
-    container.querySelector('[data-cal-nav="' + event.currentTarget.dataset.calNav + '"]').focus({preventScroll:true});
-  }, container);
-  on('[data-cal-day]', 'click', (event) => {
-    const iso = event.currentTarget.dataset.calDay;
-    const dayEvents = events.filter((e) => e.date === iso);
-    handlers.onDayClick(iso, dayEvents);
-  }, container);
+function calendarDeadline(task, manager) {
+  const owner = manager && task.to_name ? task.to_name + ' · ' : '';
+  return {id:task.id, kind:'task', task, date:task.deadline, title:task.title,
+    status_label:owner + taskStatusLabel(task)};
+}
+
+// Fetch the two sources independently. A failed page keeps its own cursor so a
+// retry can complete the open day without losing the other source or the list.
+function mountCalendar(container, gen, {manager = false, today, onOpen, onCreate}) {
+  const scope = screenScopeKey();
+  const monthKey = manager ? 'calendarMonth' : 'myEventsCalendarMonth';
+  const eventPath = manager ? '/events?region_id=' + state.regionId + '&scope=all' : '/events/mine?scope=all';
+  const taskPath = manager ? '/tasks?box=outbox&cabinet=management&region_id=' + state.regionId :
+    '/tasks?box=inbox&personal=true';
+  let sources;
+  const current = source => source === sources && gen === viewGen && screenScopeKey() === scope && container.isConnected;
+  const allItems = () => [...sources.events.rows.values(), ...sources.tasks.rows.values()];
+  const rowsOn = date => allItems().filter(item => item.date === date);
+
+  async function load(source, target, tasks) {
+    if (target.complete) return;
+    target.failed = false;
+    try {
+      // Cap automatic requests even for a very dense month.
+      for (let page = 0; page < 3 && current(source); page++) {
+        const path = (tasks ? taskPath : eventPath) + '&' + source.dates +
+          (target.next ? '&' + new URLSearchParams(target.next) : '');
+        const result = await api(path);
+        if (!current(source)) return;
+        for (const item of result.items) {
+          if (!tasks && source.updated.has(item.id)) continue;
+          if (tasks && (!item.deadline || ['done','cancelled'].includes(item.effective_status))) continue;
+          target.rows.set(item.id, tasks ? calendarDeadline(item, manager) : item);
+        }
+        target.next = result.next_page;
+        if (!target.next) { target.complete = true; break; }
+      }
+    } catch { target.failed = true; }
+  }
+
+  function warning() {
+    const {events, tasks} = sources;
+    if (events.complete && tasks.complete) return '';
+    const error = events.failed || tasks.failed;
+    const message = [
+      events.complete ? '' : events.failed ? 'Встречи не загрузились' : 'Встречи загружены не полностью',
+      tasks.complete ? '' : tasks.failed ? 'Сроки задач не загрузились' : 'Сроки задач загружены не полностью',
+    ].filter(Boolean).join('. ');
+    return '<div class="agenda-warning"><span role="status">' + message + '</span>' +
+      '<button class="btn btn--ghost btn--small" type="button" data-calendar-retry' +
+      (sources.loading ? ' disabled>Загружаем…' : '>' + (error ? 'Повторить' : 'Загрузить ещё')) + '</button></div>';
+  }
+
+  function render() {
+    const month = sources.month;
+    const focus = focusedControlSelector(container, ['data-cal-day','data-cal-nav','data-calendar-retry']);
+    container.innerHTML = calendarGridHtml(allItems(), month, sources) + warning();
+    bindCalendarKeyboard(container);
+    on('[data-cal-nav]', 'click', event => {
+      const direction = Number(event.currentTarget.dataset.calNav);
+      showMonth(new Date(month.getFullYear(), month.getMonth() + direction, 1), direction);
+    }, container);
+    on('[data-calendar-retry]', 'click', retry, container);
+    on('[data-cal-day]', 'click', event => {
+      const iso = event.currentTarget.dataset.calDay;
+      const source = sources;
+      dayAgendaModal(iso, rowsOn(iso), {
+        canCreate: manager && canEdit(), showRsvp: !manager, onCreate,
+        warning, retry, readDayEvents: () => rowsOn(iso),
+        onTaskSaved: task => {
+          if (!current(source)) return;
+          if (['done','cancelled'].includes(task.status)) source.tasks.rows.delete(task.id);
+          else source.tasks.rows.set(task.id, calendarDeadline(task, manager));
+          render();
+        },
+        restoreDayFocus: () => {
+          const active = document.activeElement;
+          if (!current(sources) || (active !== document.body && !active?.closest('.modal-backdrop--closing'))) return;
+          (container.querySelector('[data-cal-day="' + iso + '"]') || container.querySelector('[tabindex="0"]'))?.focus({preventScroll:true});
+        },
+        onOpen: (id, back) => {
+          const item = sources.events.rows.get(id);
+          if (item) onOpen(item, back);
+        },
+      });
+    }, container);
+    if (focus) (container.querySelector(focus) || container.querySelector('[tabindex="0"]'))?.focus({preventScroll:true});
+    const agenda = document.querySelector('#modal [data-agenda-date]');
+    if (agenda && isCurrentDialog(agenda.closest('.modal'))) agenda.refreshDay?.();
+  }
+
+  async function retry() {
+    const source = sources;
+    if (!current(source) || source.loading) return;
+    source.loading = true;
+    container.setAttribute('aria-busy', 'true');
+    for (const button of document.querySelectorAll('#modal [data-calendar-retry], #' + container.id + ' [data-calendar-retry]')) {
+      button.disabled = true; button.textContent = 'Загружаем…';
+    }
+    await Promise.all([load(source, source.events, false), load(source, source.tasks, true)]);
+    if (!current(source)) return;
+    source.loading = false;
+    render();
+    container.removeAttribute('aria-busy');
+  }
+
+  async function showMonth(month, direction) {
+    state[monthKey] = month;
+    const source = sources = {month, today, dates:calendarDates(month), updated:new Set(),
+      events:{rows:new Map()}, tasks:{rows:new Map()}};
+    // Keep the month controls in place while the new dates are loading.
+    if (direction) container.style.minHeight = container.offsetHeight + 'px';
+    container.innerHTML = '<div class="screen-loading" role="status">Загружаем календарь…</div>';
+    await retry();
+    if (!current(source)) return;
+    container.style.removeProperty('min-height');
+    if (!direction) return;
+    slideContent(container.querySelector('.calendar__grid'), direction < 0 ? 'left' : 'right');
+    if (document.activeElement === document.body) {
+      container.querySelector('[data-cal-nav="' + direction + '"]')?.focus({preventScroll:true});
+    }
+  }
+
+  return {
+    showMonth,
+    update(event, removed = false) {
+      if (!current(sources)) return;
+      // A late month response must not overwrite a newer RSVP or resurrect a removed event.
+      sources.updated.add(event.id);
+      if (removed) sources.events.rows.delete(event.id);
+      else sources.events.rows.set(event.id, event);
+      if (!sources.loading) render();
+    },
+  };
 }
 
 function agendaTaskRow(item) {
@@ -228,11 +320,7 @@ function dayAgendaModal(iso, dayEvents, options) {
     const item = currentDayEvents().find(e => e.kind === 'task' && String(e.id) === button.dataset.agendaTask);
     if (!item) return;
     const selector = '[data-agenda-task="' + CSS.escape(String(item.id)) + '"]';
-    taskCard(item.task, returnToRow(selector), updated => {
-      item.status_label = updated.status_label;
-      const label = document.querySelector('#participantAgenda ' + selector + ' [data-agenda-task-status]');
-      if (label) label.textContent = 'Срок задачи · ' + item.status_label;
-    });
+    taskCard(item.task, returnToRow(selector), options.onTaskSaved);
   }
   function openEvent(button) {
     const id = Number(button.dataset.agendaEvent);
@@ -240,36 +328,52 @@ function dayAgendaModal(iso, dayEvents, options) {
     closeModal();
     options.onOpen(id, back);
   }
-  const managerRows = () => dayEvents.length ? dayEvents.map(item => item.kind === 'task' ? agendaTaskRow(item) :
+  const managerRows = items => items.length ? items.slice().sort((a,b) => {
+    if (a.kind === 'task' || b.kind === 'task') return Number(a.kind === 'task') - Number(b.kind === 'task');
+    return compareParticipantSchedule(a,b);
+  }).map(item => item.kind === 'task' ? agendaTaskRow(item) :
     '<button type="button" class="row row--clickable agenda-event" data-agenda-event="' + item.id + '">' +
     '<span class="row__main">' + eventRowTitle(item) +
     '<span class="row__sub">' + esc([item.time, item.location, item.status_label].filter(Boolean).join(' · ')) +
     '</span></span>' + tabIcon('chevron') + '</button>').join('') :
     '<div class="empty">Ничего не назначено</div>';
+  const rows = () => {
+    const items = currentDayEvents(), warning = options.warning();
+    return (items.length || !warning ? (options.showRsvp ? participantDayRows(items) : managerRows(items)) : '') + warning;
+  };
   const dismiss = options.restoreDayFocus ? () => {
     closeModal();
     options.restoreDayFocus();
   } : undefined;
 
   modal(dateRu(iso),
-    '<div class="card card--rows"' + (options.showRsvp ? ' id="participantAgenda" data-agenda-date="' + esc(iso) + '"' : '') + '>' +
-    (options.showRsvp ? participantDayRows(dayEvents) : managerRows()) + '</div>' +
+    '<div class="card card--rows" id="' + (options.showRsvp ? 'participantAgenda' : 'managerAgenda') +
+    '" data-agenda-date="' + esc(iso) + '">' + rows() + '</div>' +
     (options.canCreate ? '<button class="btn btn--block" id="agendaAdd" title="Создать на этот день">' +
       compactAction('Создать на этот день', tabIcon('plus'), 'Создать событие') + '</button>' : ''),
     () => {
-      if (options.showRsvp) {
-        const agenda = document.getElementById('participantAgenda');
-        agenda.onclick = event => {
-          const button = event.target.closest('button[data-agenda-task],button[data-agenda-event]');
-          if (!button || !agenda.contains(button)) return;
-          if (button.hasAttribute('data-agenda-task')) openTask(button);
-          else openEvent(button);
-        };
-      } else {
-        const dialog = document.getElementById('modal');
-        on('[data-agenda-task]', 'click', event => openTask(event.currentTarget), dialog);
-        on('[data-agenda-event]', 'click', event => openEvent(event.currentTarget), dialog);
-      }
+      const dialog = document.getElementById('modal');
+      const agenda = dialog.querySelector('[data-agenda-date]');
+      agenda.refreshDay = () => {
+        const focus = focusedControlSelector(agenda, ['data-agenda-event','data-agenda-task','data-calendar-retry']);
+        const top = dialog.scrollTop;
+        agenda.innerHTML = rows();
+        dialog.scrollTop = top;
+        if (focus) (agenda.querySelector(focus) || agenda.querySelector('button') || dialog.querySelector('#modalCloseX'))?.focus({preventScroll:true});
+      };
+      agenda.onclick = async event => {
+        const button = event.target.closest('button');
+        if (!button || !agenda.contains(button)) return;
+        if (button.hasAttribute('data-calendar-retry')) {
+          const focused = document.activeElement === button;
+          await options.retry();
+          if (focused && isCurrentDialog(dialog) && document.activeElement === document.body) {
+            (agenda.querySelector('[data-calendar-retry], [data-agenda-task]') ||
+              agenda.querySelector('button') || dialog.querySelector('#modalCloseX'))?.focus({preventScroll:true});
+          }
+        } else if (button.hasAttribute('data-agenda-task')) openTask(button);
+        else if (button.hasAttribute('data-agenda-event')) openEvent(button);
+      };
       if (options.canCreate) {
         document.getElementById('agendaAdd').onclick = () => options.onCreate(iso, returnToDay);
       }
@@ -317,7 +421,6 @@ function renderEventRows(items) {
 
 async function renderEvents(gen) {
   if (needRegion(gen)) return;
-  if (!state.calendarMonth) state.calendarMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
   if (!state.eventsScope) state.eventsScope = 'upcoming';
 
   // Календарь и список показываем вместе, а не по переключателю: в клетке
@@ -325,10 +428,8 @@ async function renderEvents(gen) {
   // показывает список. Прежний переключатель «Календарь / Список» стал не
   // нужен, его место заняли рамки списка.
   const eventsPath = '/events?region_id=' + state.regionId + '&scope=';
-  const calendarRequest = api(eventsPath + 'all');
-  const listRequest = state.eventsScope === 'all' ? calendarRequest : api(eventsPath + state.eventsScope);
-  const [calendarData, listData, deadlines] = await Promise.all([calendarRequest, listRequest, taskDeadlines(true)]);
-  const calendarItems = calendarData.items.concat(deadlines);
+  const listPath = eventsPath + state.eventsScope;
+  const listData = await api(listPath);
   const focusedScope = focusedControlSelector(view(), ['data-scope']);
 
   setView(
@@ -340,19 +441,19 @@ async function renderEvents(gen) {
       '<button class="chip' + (state.eventsScope === s2[0] ? ' chip--active' : '') +
       '" aria-pressed="' + (state.eventsScope === s2[0]) + '" data-scope="' + s2[0] + '">' + s2[1] + '</button>').join('') +
     '</div>' +
-    '<div class="card card--rows">' + renderEventRows(listData.items) + '</div></div></div>'
+    '<div class="card card--rows" id="managedEventList">' + renderEventRows(listData.items) + '</div>' +
+    '<button class="btn btn--ghost" id="managedEventsMore"' + (listData.next_page ? '' : ' hidden') + '>Ещё события</button></div></div>'
   , gen);
 
   if (canEdit()) document.getElementById('addEvent').onclick = () => eventForm(null).catch(fail);
-  renderCalendarGrid(document.getElementById('calRoot'), calendarItems, state.calendarMonth, {
-    onMonthChange: (next) => { state.calendarMonth = next; },
-    onDayClick: (iso, dayEvents) => dayAgendaModal(iso, dayEvents, {
-      canCreate: canEdit(),
-      onOpen: (id, returnToDay) => eventCard(id, returnToDay).catch(fail),
-      onCreate: (day, back) => eventForm(null, day, back).catch(fail),
-    }),
+  const today = scheduleDay(listData.time_zone);
+  const calendar = mountCalendar(document.getElementById('calRoot'), gen, {
+    manager:true, today,
+    onOpen: (item, back) => eventCard(item.id, back).catch(fail),
+    onCreate: (day, back) => eventForm(null, day, back).catch(fail),
   });
-  acknowledgeSection('events', calendarData.seen_cursor, state.regionId);
+  calendar.showMonth(state.calendarMonth || new Date(today.slice(0,7) + '-01T00:00:00'));
+  if (!listData.next_page) acknowledgeSection('events', listData.seen_cursor, state.regionId);
   if (focusedScope) view().querySelector(focusedScope)?.focus({preventScroll:true});
   view().querySelectorAll('[data-scope]').forEach(button => {
     button.onclick = () => {
@@ -360,7 +461,27 @@ async function renderEvents(gen) {
       startRender(renderEvents);
     };
   });
-  on('[data-event]', 'click', (event) => eventCard(Number(event.currentTarget.dataset.event)).catch(fail), view());
+  const list = document.getElementById('managedEventList');
+  list.onclick = event => {
+    const row = event.target.closest('[data-event]');
+    if (row) eventCard(Number(row.dataset.event)).catch(fail);
+  };
+  const more = document.getElementById('managedEventsMore');
+  more.onclick = async () => {
+    if (!listData.next_page || more.disabled) return;
+    more.disabled = true;
+    try {
+      const page = await api(listPath + '&' + new URLSearchParams(listData.next_page));
+      if (gen !== viewGen) return;
+      const first = list.childElementCount;
+      if (page.items.length) list.insertAdjacentHTML('beforeend', renderEventRows(page.items));
+      listData.next_page = page.next_page;
+      more.hidden = !page.next_page;
+      if (!page.next_page) acknowledgeSection('events', page.seen_cursor, state.regionId);
+      list.children[first]?.focus();
+    } catch (error) { if (gen === viewGen) fail(error, more); }
+    finally { more.disabled = false; }
+  };
 }
 
 // --- Мероприятия (личный кабинет участника) --------------------------------
@@ -382,32 +503,28 @@ function compareParticipantSchedule(left, right) {
   return left.date.localeCompare(right.date) || (left.time || '24:00').localeCompare(right.time || '24:00') || left.id - right.id;
 }
 
-function participantEventScopes(items, timeZone) {
-  const now = new Date();
-  let today = isoFromYMD(now.getFullYear(), now.getMonth(), now.getDate());
-  let time = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
-  if (timeZone) {
-    try {
-      const clock = new Intl.DateTimeFormat('en-GB', {
-        timeZone, year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', hourCycle:'h23',
-      });
-      const parts = Object.fromEntries(clock.formatToParts(now).map(({type, value}) => [type, value]));
-      today = parts.year + '-' + parts.month + '-' + parts.day;
-      time = parts.hour + ':' + parts.minute;
-    } catch (error) {
-      if (!(error instanceof RangeError)) throw error;
-    }
+function scheduleDay(timeZone) {
+  if (!timeZone) return todayIsoLocal();
+  try {
+    const clock = new Intl.DateTimeFormat('en-GB', {timeZone, year:'numeric', month:'2-digit', day:'2-digit'});
+    const parts = Object.fromEntries(clock.formatToParts(new Date()).map(({type, value}) => [type, value]));
+    return parts.year + '-' + parts.month + '-' + parts.day;
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error;
+    return todayIsoLocal();
   }
+}
+
+function participantEventScopes(items, timeZone) {
+  const today = scheduleDay(timeZone);
   const upcoming = [], past = [], changes = [];
   for (const event of items) {
-    if (event.date < today ||
-        (event.date === today && event.status === 'planned' && event.time && event.time < time)) {
-      past.push(event);
-    } else if (event.status === 'planned') upcoming.push(event);
+    if (event.date < today) past.push(event);
+    else if (event.status === 'planned') upcoming.push(event);
     else changes.push(event);
   }
   const newestFirst = (left, right) => compareParticipantSchedule(right, left);
-  return {upcoming:upcoming.sort(compareParticipantSchedule), changes:changes.sort(compareParticipantSchedule),
+  return {today, upcoming:upcoming.sort(compareParticipantSchedule), changes:changes.sort(compareParticipantSchedule),
     past:past.sort(newestFirst), all:items.slice().sort(newestFirst)};
 }
 
@@ -429,26 +546,34 @@ function participantEventGroup(title, kind, rows, heading = 'h2') {
     ' class="participant-event-group__title">' + title + '</' + heading + '>' + rows + '</section>' : '';
 }
 
-function participantEventRows(items, section, changes) {
+function participantEventRows(items, section, changes, today) {
   if (!items.length && !changes.length) return '<div class="empty" role="status">' + ({
     upcoming:'Пока нет предстоящих мероприятий', past:'Прошедших мероприятий пока нет', all:'Мероприятий пока нет',
   })[section] + '</div>';
-  return items.map(item => participantEventRow(item)).join('') +
-    participantEventGroup('Изменения', 'changes', changes.map(item => participantEventRow(item)).join(''));
+  const rows = entries => entries.map(item => participantEventRow(item)).join('');
+  if (section !== 'upcoming') return rows(items);
+  const now = items.filter(item => item.date === today);
+  const later = items.slice(now.length);
+  return participantEventGroup('Сегодня', 'today', rows(now)) +
+    (now.length ? participantEventGroup('Позже', 'later', rows(later)) : rows(later)) +
+    participantEventGroup('Изменения', 'changes', rows(changes));
 }
 
 async function renderParticipantEvents(gen) {
-  if (!state.myEventsCalendarMonth) {
-    state.myEventsCalendarMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
-  }
   if (!state.myEventsScope) state.myEventsScope = 'upcoming';
   const scope = screenScopeKey();
   const pendingAtLoad = new Map(pendingRsvps);
-  const eventsRequest = api('/events/mine?scope=all');
-  const deadlinesRequest = taskDeadlines();
-  const data = await eventsRequest;
+  const link = state.pendingEventLink?.scope === scope ? state.pendingEventLink : null;
+  const pageFor = (period, cursor) => api('/events/mine?scope=' + period + (cursor ? '&' + new URLSearchParams(cursor) : ''));
+  const [data, detail] = await Promise.all([
+    pageFor(state.myEventsScope),
+    link ? api('/events/mine?scope=all&event_id=' + link.id) : null,
+  ]);
+  if (gen !== viewGen || screenScopeKey() !== scope) return;
   let items = data.items;
+  let nextPage = data.next_page;
   let byScope = participantEventScopes(items, data.time_zone);
+  if (!state.myEventsCalendarMonth) state.myEventsCalendarMonth = new Date(byScope.today.slice(0,7) + '-01T00:00:00');
   const limits = participantEventLimits.get(scope) || {};
   participantEventLimits.set(scope, limits);
   const visibleCount = () => limits[state.myEventsScope] ?? PARTICIPANT_EVENT_FIRST_PAGE;
@@ -471,25 +596,25 @@ async function renderParticipantEvents(gen) {
   const list = document.getElementById('myEventList');
   const more = document.getElementById('myEventsMore');
   const feedback = document.getElementById('myEventsListFeedback');
-  let deadlines = [];
-  const entriesForDay = iso => items.concat(deadlines).filter(item => item.date === iso);
-  let drawCalendar;
+  const monthView = mountCalendar(calendar, gen, {
+    today:byScope.today, onOpen: (item, back) => participantEventCard(item, updateAnswer, back),
+  });
   function showEvents() {
     const section = state.myEventsScope;
     const sectionItems = byScope[section];
-    list.innerHTML = participantEventRows(sectionItems.slice(0,visibleCount()), section, section === 'upcoming' ? byScope.changes : []);
+    list.innerHTML = participantEventRows(sectionItems.slice(0,visibleCount()), section,
+      section === 'upcoming' ? byScope.changes : [], byScope.today);
     const remaining = sectionItems.length - visibleCount();
-    more.hidden = remaining <= 0;
+    more.hidden = remaining <= 0 && !nextPage;
     if (remaining > 0) {
       const next = Math.min(remaining, PARTICIPANT_EVENT_PAGE_SIZE);
       const noun = {one:'событие', few:'события'}[eventCount.select(next)] || 'событий';
       more.textContent = 'Ещё ' + next + ' ' + noun;
-    }
+    } else if (nextPage) more.textContent = 'Ещё события';
   }
   const updateAnswer = (event, going, refreshed) => {
-    const current = items.find(item => item.id === event.id);
-    if (!current) return;
-    const previousDate = current.date;
+    const current = items.find(item => item.id === event.id) || event;
+
     const removed = refreshed === null;
     const scheduleChanged = removed || (refreshed &&
       ['title','date','time','location','status','status_label','is_recurring'].some(key => current[key] !== refreshed[key]));
@@ -500,31 +625,18 @@ async function renderParticipantEvents(gen) {
       event.going = going;
     }
     if (gen !== viewGen || screenScopeKey() !== scope || !list.isConnected) return;
+    monthView.update(current, removed);
     if (scheduleChanged) {
       const scrollTop = window.scrollY;
       const focusedRow = focusedControlSelector(list, ['data-my-event']);
       const moreHadFocus = document.activeElement === more;
-      const redrawCalendar = removed || current.date !== previousDate;
-      const focusedDay = redrawCalendar ? focusedControlSelector(calendar, ['data-cal-day','data-cal-nav']) : null;
       byScope = participantEventScopes(items, data.time_zone);
       showEvents();
-      if (redrawCalendar) drawCalendar?.();
       if (focusedRow || (moreHadFocus && more.hidden)) {
         const target = (focusedRow && list.querySelector(focusedRow)) || view().querySelector('[data-my-scope][aria-pressed="true"]');
         target?.focus({preventScroll:true});
       }
-      if (focusedDay) (calendar.querySelector(focusedDay) || calendar.querySelector('[data-cal-day][tabindex="0"]'))?.focus({preventScroll:true});
       if (window.scrollY !== scrollTop) window.scrollTo({top:scrollTop, behavior:'instant'});
-      const agenda = document.getElementById('participantAgenda');
-      const dialog = agenda?.closest('.modal');
-      const agendaDate = agenda?.dataset.agendaDate;
-      if ((agendaDate === previousDate || agendaDate === current.date) && isCurrentDialog(dialog)) {
-        const focused = focusedControlSelector(agenda, ['data-agenda-event','data-agenda-task']);
-        const agendaScroll = dialog.scrollTop;
-        agenda.innerHTML = participantDayRows(entriesForDay(agendaDate));
-        dialog.scrollTop = agendaScroll;
-        if (focused) (agenda.querySelector(focused) || dialog.querySelector('#modalCloseX'))?.focus({preventScroll:true});
-      }
       return;
     }
     const listAnswer = list.querySelector('[data-my-event="' + event.id + '"] [data-event-answer]');
@@ -544,32 +656,71 @@ async function renderParticipantEvents(gen) {
       error => { if (error === unavailableRsvp) updateAnswer(event, event.going, null); },
     );
   }
-  acknowledgeSection('events', data.seen_cursor);
+  if (!nextPage) acknowledgeSection('events', data.seen_cursor);
   showEvents();
-  more.onclick = () => {
+  monthView.showMonth(state.myEventsCalendarMonth);
+  let revision = 0;
+  const live = seq => gen === viewGen && scope === screenScopeKey() && seq === revision && list.isConnected;
+  more.onclick = async () => {
+    if (more.disabled) return;
+    const seq = ++revision;
     const section = state.myEventsScope;
-    const before = visibleCount();
-    const sectionItems = byScope[section];
-    const addition = sectionItems.slice(before, before + PARTICIPANT_EVENT_PAGE_SIZE);
-    if (!addition.length) return;
+    const before = Math.min(visibleCount(), byScope[section].length);
+    if (before === byScope[section].length && nextPage) {
+      more.disabled = true;
+      try {
+        const page = await pageFor(section, nextPage);
+        if (!live(seq)) return;
+        const known = new Set(items.map(item => item.id));
+        items.push(...page.items.filter(item => !known.has(item.id)));
+        nextPage = page.next_page;
+        byScope = participantEventScopes(items, data.time_zone);
+        if (!nextPage) acknowledgeSection('events', page.seen_cursor);
+      } catch (error) { if (live(seq)) fail(error, more); return; }
+      finally { if (live(seq)) more.disabled = false; }
+    }
+    const addition = byScope[section].slice(before, before + PARTICIPANT_EVENT_PAGE_SIZE);
     limits[section] = before + PARTICIPANT_EVENT_PAGE_SIZE;
     showEvents();
     feedback.textContent = 'Показано ещё событий: ' + addition.length + '.';
-    list.querySelector('[data-my-event="' + addition[0].id + '"]')?.focus();
+    if (addition.length) list.querySelector('[data-my-event="' + addition[0].id + '"]')?.focus();
   };
   const scopeButtons = view().querySelectorAll('[data-my-scope]');
   scopeButtons.forEach(button => {
-    button.onclick = () => {
+    button.onclick = async () => {
       const section = button.dataset.myScope;
-      if (state.myEventsScope === section) return;
-      state.myEventsScope = section;
-      scopeButtons.forEach(option => {
-        const selected = option === button;
-        option.classList.toggle('chip--active', selected);
-        option.setAttribute('aria-pressed', String(selected));
-      });
-      feedback.textContent = '';
-      showEvents();
+      const seq = ++revision;
+      more.disabled = false;
+      if (state.myEventsScope === section) {
+        list.removeAttribute('aria-busy');
+        feedback.textContent = '';
+        return;
+      }
+      list.setAttribute('aria-busy', 'true');
+      more.disabled = true;
+      feedback.textContent = 'Загружаем события…';
+      try {
+        const page = await pageFor(section);
+        if (!live(seq)) return;
+        items = page.items;
+        nextPage = page.next_page;
+        byScope = participantEventScopes(items, page.time_zone);
+        state.myEventsScope = section;
+        scopeButtons.forEach(option => {
+          const selected = option === button;
+          option.classList.toggle('chip--active', selected);
+          option.setAttribute('aria-pressed', String(selected));
+        });
+        showEvents();
+        if (!nextPage) acknowledgeSection('events', page.seen_cursor);
+      } catch (error) { if (live(seq)) fail(error, button); }
+      finally {
+        if (live(seq)) {
+          list.removeAttribute('aria-busy');
+          more.disabled = false;
+          feedback.textContent = '';
+        }
+      }
     };
   });
   list.onclick = event => {
@@ -583,11 +734,11 @@ async function renderParticipantEvents(gen) {
     const event = items.find(item => item.id === Number(row.dataset.myEvent));
     if (!event) return;
     const actions = [];
-    if (drawCalendar) actions.push(['Показать в календаре', () => {
+    actions.push(['Показать в календаре', async () => {
       const month = new Date(event.date + 'T00:00:00');
       month.setDate(1);
-      state.myEventsCalendarMonth = month;
-      drawCalendar();
+      await monthView.showMonth(month);
+      if (gen !== viewGen || screenScopeKey() !== scope) return;
       const day = calendar.querySelector('[data-cal-day="' + CSS.escape(event.date) + '"]');
       day?.focus({preventScroll:true});
       day?.scrollIntoView({block:'center', behavior:matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'});
@@ -595,37 +746,12 @@ async function renderParticipantEvents(gen) {
     if (navigator.clipboard?.writeText) actions.push(['Скопировать ссылку', () => copyCardLink('event', event.id)]);
     return {title:event.title, actions};
   });
-  if (state.pendingEventLink?.scope === scope && gen === viewGen) {
-    const linked = items.find(event => event.id === state.pendingEventLink.id);
+  if (link && state.pendingEventLink === link && gen === viewGen) {
+    const linked = detail.items.find(event => event.id === link.id);
     state.pendingEventLink = null;
     if (linked) participantEventCard(linked, updateAnswer);
     else toast('Событие недоступно');
   }
-
-  // Встречи доступны, пока календарь ждёт дополнительные сроки задач.
-  deadlines = await deadlinesRequest;
-  if (gen !== viewGen || screenScopeKey() !== scope || !calendar.isConnected) return;
-  drawCalendar = () => renderCalendarGrid(calendar, items.concat(deadlines), state.myEventsCalendarMonth, {
-    onMonthChange: (next) => { state.myEventsCalendarMonth = next; },
-    onDayClick: (iso, dayEvents) => dayAgendaModal(iso, dayEvents, {
-      canCreate: false,
-      showRsvp: true,
-      readDayEvents: () => entriesForDay(iso),
-      restoreDayFocus: () => {
-        const active = document.activeElement;
-        if (screenScopeKey() !== scope || !calendar.isConnected ||
-            (active !== document.body && !active?.closest('.modal-backdrop--closing'))) return;
-        const fallback = calendar.querySelector('[data-cal-day][tabindex="0"]');
-        (calendar.querySelector('[data-cal-day="' + CSS.escape(iso) + '"]') || fallback)?.focus({preventScroll:true});
-      },
-      onOpen: (id, returnToDay) => {
-        const event = items.find(item => item.date === iso && item.id === id);
-        if (event) participantEventCard(event, updateAnswer, returnToDay);
-      },
-    }),
-  });
-  drawCalendar();
-  calendar.removeAttribute('aria-busy');
 }
 
 // Организатор — вузовская ячейка, если мероприятие её, иначе региональное
@@ -674,8 +800,7 @@ function participantEventCard(event, updateAnswer, back = closeModal) {
     '<p id="rsvpPrevious" class="event-rsvp__note" hidden></p>' +
     '<div id="rsvpActions" class="event-rsvp__actions">' +
       '<button type="button" class="btn" id="rsvpYes">Записаться</button>' +
-      '<button type="button" class="btn btn--ghost btn--small" id="rsvpOptions" aria-label="Другой ответ" title="Другой ответ" aria-controls="rsvpOtherChoices" aria-expanded="false">' +
-        tabIcon('more') + '<span hidden>Изменить ответ</span></button>' +
+      '<button type="button" class="btn btn--ghost btn--small" id="rsvpOptions" aria-controls="rsvpOtherChoices" aria-expanded="false" hidden>Изменить ответ</button>' +
       '<div id="rsvpOtherChoices" class="btn-row event-rsvp__choices" role="group" aria-label="Другие ответы" hidden>' +
         '<button type="button" class="btn btn--ghost" id="rsvpNo">Не приду</button>' +
         '<button type="button" class="btn btn--ghost" id="rsvpCancel">Удалить ответ</button>' +
@@ -694,8 +819,6 @@ function participantEventCard(event, updateAnswer, back = closeModal) {
       const {rsvpYes: yes, rsvpNo: no, rsvpCancel: cancel, rsvpOptions: options, rsvpVerify: verify,
         rsvpRetry: retry, rsvpKeep: keep} = controls;
       const other = panel.querySelector('#rsvpOtherChoices');
-      const optionsIcon = options.querySelector('svg');
-      const optionsText = options.querySelector('span');
       const title = dialog.querySelector('#modalTitle');
       const whenWhere = dialog.querySelector('#participantEventTime');
       const details = dialog.querySelector('#participantEventDetails');
@@ -730,16 +853,12 @@ function participantEventCard(event, updateAnswer, back = closeModal) {
         const yesGroup = event.going === false ? other : actions;
         if (yes.parentElement !== yesGroup) yesGroup.prepend(yes);
         yes.hidden = !normal || event.going === true || event.going === false && !expanded;
-        options.hidden = !normal;
-        const optionsLabel = unanswered ? 'Другой ответ' : 'Изменить ответ';
-        options.classList.toggle('event-rsvp__options--icon', unanswered);
-        options.setAttribute('aria-label', optionsLabel);
-        options.title = optionsLabel;
-        optionsIcon.toggleAttribute('hidden', !unanswered);
-        optionsText.hidden = unanswered;
+        if (unanswered && no.parentElement !== actions) actions.insertBefore(no, options);
+        if (!unanswered && no.parentElement !== other) other.insertBefore(no, cancel);
+        options.hidden = !normal || unanswered;
         options.setAttribute('aria-expanded', String(normal && expanded));
         other.hidden = !normal || !expanded;
-        no.hidden = event.going === false;
+        no.hidden = !normal || event.going === false;
         cancel.hidden = unanswered;
         verify.hidden = unavailable || closed || recovery?.state !== 'verify';
         retry.hidden = unavailable || closed || recovery?.state !== 'retry';
@@ -1173,8 +1292,11 @@ async function eventForm(event, prefillDate, back = closeModal) {
   const statuses = [['planned', 'Запланировано'], ['done', 'Проведено'], ['cancelled', 'Отменено']];
   const rules = [['', 'Без повтора'], ['weekly', 'Еженедельно'], ['biweekly', 'Раз в две недели'], ['monthly', 'Ежемесячно']];
   const restored = eventDrafts.get(draftKey);
+  const region = state.me.regions?.find(item => item.id === state.regionId);
+  const regionLabel = [region?.name, state.me.cell?.name].filter(Boolean).join(' · ');
 
   modal(event ? 'Изменить мероприятие' : 'Новое мероприятие',
+    (regionLabel ? '<p class="row__sub event-form-region">' + esc(regionLabel) + '</p>' : '') +
     (restored ? '<div class="event-draft" role="status">Черновик восстановлен <button type="button" class="btn btn--ghost btn--small" id="evDiscardDraft">Удалить черновик</button></div>' : '') +
     '<div class="field"><label>Название</label><input id="evTitle" maxlength="128" value="' + esc(event ? event.title : '') + '" /></div>' +
     '<div class="field"><label>Дата</label><input id="evDate" type="date" value="' + esc(event ? event.date : (prefillDate || todayIsoLocal())) + '" /></div>' +

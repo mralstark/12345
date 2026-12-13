@@ -22,7 +22,7 @@ import {
 } from "../ui/dialogs.js";
 import {
   photoViewer
-} from "./people.js";
+} from "../ui/photo-viewer.js";
 
 
 // --- Магазин (геймификация, MVP) --------------------------------------
@@ -69,7 +69,7 @@ function tokenCard(item, purchasesOpen) {
   const bottom = item.owned
     ? '<div class="row__sub" style="margin-top:var(--space-8)">Куплено</div>'
     : !purchasesOpen
-    ? '<div class="row__sub" style="margin-top:var(--space-8)">' + item.price + ' ⭐ · пока недоступно</div>'
+    ? '<div class="row__sub" style="margin-top:var(--space-8)">' + item.price + ' ⭐</div>'
     : '<button class="btn btn--small' + (item.affordable ? '' : ' btn--ghost') +
       '" data-buy-item="' + item.id + '" style="margin-top:var(--space-8);width:100%"' + (item.affordable ? '' : ' disabled') + '>Купить за ' + item.price + ' ⭐</button>';
   // У вещи со снимками картинка открывается на весь экран — рассмотреть,

@@ -81,6 +81,17 @@ async def test_feed_loads_metadata_for_the_page_in_bounded_queries(client, sessi
     assert len(queries) <= 10, f"50 публикаций потребовали {len(queries)} отдельных чтений"
 
 
+async def test_search_includes_excerpt_when_first_400_characters_span_many_lines(client, session, world):
+    post = NewsPost(author_user_id=world["federal"].id,
+                    text="строка\n" * 8 + "Репетиция танца\n" + "продолжение " * 36)
+    session.add(post)
+    await session.commit()
+    login(world["leader_moscow"])
+    result = await search(client, "репетиция")
+    item = next(row for row in result["items"] if row["id"] == post.id)
+    assert "Репетиция" in item["search_excerpt"]
+
+
 async def test_search_finds_old_posts_and_articles_outside_the_latest_fifty(client, session, world):
     author = world["federal"]
     old_time = datetime(2020, 1, 1)

@@ -128,7 +128,9 @@ def _inbox_query(user_id, moment):
             Membership.sound,
             Membership.quiet_from,
             Membership.quiet_to,
-            Membership.preview,
+            or_(Membership.preview.is_(True), Membership.preview_only == "notification").label(
+                "preview"
+            ),
             Membership.read_cursor,
             Membership.since_seq,
         )
@@ -287,7 +289,7 @@ async def _destination(session, d):
     if await session.scalar(select(peer_blocked(actor.id, message.author_id))):
         return None, None, None
     text = "Новое сообщение в личном кабинете."
-    if member.preview and message.body:
+    if (member.preview or member.preview_only == "notification") and message.body:
         text += "\n" + message.body[:180]
     return actor.telegram_id, text, _quiet_until(member, now())
 

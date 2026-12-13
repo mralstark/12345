@@ -880,6 +880,24 @@ async def test_participant_moderates_nothing(client, world, session):
     assert (await client.delete(f"/api/news/{post_id}")).status_code == 200
 
 
+async def test_profile_phone_and_sharing_have_one_baseline(client, world, session):
+    author = await _participant(session, world["moscow"].id, "Учебный Участник", 2080)
+    login(author)
+    path = "/api/profile/me"
+    first = (await client.get(path)).json()
+    initial = {key: first[key] for key in ("id", "phone", "show_phone")}
+    assert initial["show_phone"] is False
+    assert (await client.patch(path, json={"show_phone": True, "expected": initial})).status_code == 200
+    stale = await client.patch(path, json={"phone": "+7 900 000-00-01", "expected": initial})
+    assert stale.status_code == 409
+    updated = (await client.get(path)).json()
+    assert updated["phone"] == initial["phone"] and updated["show_phone"] is True
+    sharing = {**initial, "show_phone": True}
+    new_number = {"phone": "+7 900 000-00-02", "expected": sharing}
+    assert (await client.patch(path, json=new_number)).status_code == 200
+    assert (await client.patch(path, json={"show_phone": False, "expected": sharing})).status_code == 409
+
+
 async def test_profile_hides_phone_but_never_telegram(client, world, session):
     """Номер сдавали для учёта — его не видно, пока человек сам не разрешит.
     Ник в телеграме виден всегда: по нему открывается переписка, и ради этого

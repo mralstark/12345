@@ -9,7 +9,7 @@ import {
   idempotencyKey
 } from "../core/http.js";
 import {
-  applyDateMask, bindSearchClear, compactAction, dateNum, dateRu, esc, fail, fieldError, ruDateToIso,
+  applyDateMask, bindSearchClear, compactAction, dateNum, dateRu, esc, fail, fieldError, ruDateToIso, syncDateInputs,
   toast
 } from "../ui/format.js";
 import {
@@ -21,9 +21,6 @@ import {
   pendingUiCheckpoint, protectDraft,
   submitOnce
 } from "../ui/dialogs.js";
-import {
-  syncDateInputs
-} from "./cells.js";
 
 const TASK_SEARCH_PAGE_BATCH = 3;
 const TASK_SEARCH_DELAY = 250;
@@ -71,7 +68,8 @@ async function renderTasks(gen) {
   let box = queue ? queue.box : state.tasksBox;
   const scope = tasksScope();
   const mailbox = 'box=' + box + '&' + scope;
-  const arrivalFilter = queue ? '&arrivals_only=true' : '';
+  const ordered = !queue && box === 'inbox' && preferences.order === 'deadline';
+  const arrivalFilter = queue ? '&arrivals_only=true' : ordered ? '&order=deadline' : '';
   let data = queue && queue.ids !== null ? await refreshTaskQueue(queue, mailbox, gen)
     : await api('/tasks?' + mailbox + arrivalFilter);
   if (gen !== viewGen) throw STALE_RENDER;
@@ -99,7 +97,8 @@ async function renderTasks(gen) {
   const shownItems = (status = preferences.status) => {
     const query = searchTerm();
     return visibleSource().filter(task => (status === 'all' || isActive(task)) &&
-      (!query || [task.title, task.text, task.from_name, task.to_name].filter(Boolean).join(' ').toLocaleLowerCase('ru').replace(/ё/g,'е').includes(query)));
+      (!query || [task.title, task.text, task.from_name, task.to_name, task.review_note, taskStatusLabel(task)]
+        .filter(Boolean).join(' ').toLocaleLowerCase('ru').replace(/ё/g,'е').includes(query)));
   };
   async function acknowledgeList(items = data.items, older = data.older_arrivals || []) {
     if (state.me.impersonated_by) return;
@@ -118,9 +117,9 @@ async function renderTasks(gen) {
   }
 
   const restoreBoxFocus = view().contains(document.activeElement) && document.activeElement.hasAttribute('data-box');
+  const restoreOrderFocus = document.activeElement?.id === 'taskDueOrder';
   setView('<div class="tasks-layout">' +
-    (queue ? '<div class="tasks-toolbar"><h2>' + (box === 'inbox' ? 'Новые задачи' : 'Новые сдачи на проверку') +
-      '</h2><button class="btn btn--ghost" id="taskExitQueue" type="button">Ко всем задачам</button></div>' :
+    (queue ? '' :
     '<div class="tasks-toolbar">' +
     (data.can_assign && data.has_inbox ? '<div class="chips tasks-boxes" data-glass-segments="task-box" role="group" aria-label="Ящик задач">' +
       '<button class="chip' + (box === 'inbox' ? ' chip--active' : '') + '" data-box="inbox" aria-pressed="' + (box === 'inbox') + '">Мне</button>' +
@@ -128,8 +127,14 @@ async function renderTasks(gen) {
       (!personal && box === 'outbox' ? '<span class="tasks-context">Поручения</span>' : '')) +
     (data.can_assign ? '<button type="button" class="btn tasks-create" id="addTask" aria-label="Поставить задачу">' + tabIcon('plus') + '<span>Создать</span></button>' : '') + '</div>') +
     '<div class="field tasks-search">' + tabIcon('search') + '<label class="sr-only" for="taskSearch">Поиск задач</label><input id="taskSearch" type="search" maxlength="128" placeholder="Поиск задач" value="' + esc(preferences.query) + '" autocomplete="off"></div>' +
-    (queue ? '' : '<div class="chips tasks-filters" data-glass-segments="task-status" role="group" aria-label="Статус задач"><button class="chip' + (preferences.status === 'active' ? ' chip--active' : '') + '" data-task-filter="active" aria-pressed="' + (preferences.status === 'active') + '">Активные <span class="tasks-segment-count">' + activeCount + '</span></button>' +
-    '<button class="chip' + (preferences.status === 'all' ? ' chip--active' : '') + '" data-task-filter="all" aria-pressed="' + (preferences.status === 'all') + '">Все <span class="tasks-segment-count">' + data.items.length + '</span></button></div>') +
+    '<div class="task-filter-bar"><div class="chips tasks-filters" data-glass-segments="task-status" role="group" aria-label="Статус задач">' +
+    (queue ? '<button class="chip chip--active" type="button" aria-pressed="true" data-task-filter="new">' +
+      (box === 'inbox' ? 'Новые' : 'На проверку') + '</button>' : '') +
+    '<button class="chip' + (!queue && preferences.status === 'active' ? ' chip--active' : '') + '" data-task-filter="active" aria-pressed="' + (!queue && preferences.status === 'active') + '">Активные <span class="tasks-segment-count">' + (queue ? '' : activeCount) + '</span></button>' +
+    '<button class="chip' + (!queue && preferences.status === 'all' ? ' chip--active' : '') + '" data-task-filter="all" aria-pressed="' + (!queue && preferences.status === 'all') + '">Все <span class="tasks-segment-count">' + (queue ? '' : data.items.length) + '</span></button></div>' +
+    (!queue && box === 'inbox' ? '<button type="button" class="btn btn--ghost btn--small" id="taskDueOrder" aria-pressed="' +
+      ordered + '" aria-label="По сроку" title="По сроку">' + tabIcon('myEvents') + '<span>По сроку</span>' +
+      (ordered ? tabIcon('check') : '') + '</button>' : '') + '</div>' +
     '<p class="task-search-feedback sr-only" id="taskSearchFeedback" role="status"></p>' +
     '<div class="card card--rows task-list" id="taskList" aria-label="Список задач"></div>' +
     '<button type="button" id="taskOlder" class="btn btn--ghost btn--block" hidden>Показать ещё</button></div>', gen);
@@ -151,12 +156,11 @@ async function renderTasks(gen) {
       pageRequest = api('/tasks?box=' + box + '&' + scope + arrivalFilter + '&' + new URLSearchParams(data.next_page))
         .then(page => {
           if (gen !== viewGen) throw STALE_RENDER;
-          data.items.push(...page.items);
+          const known = new Set(data.items.map(item => String(item.id)));
+          data.items.push(...page.items.filter(item => !known.has(String(item.id))));
           data.next_page = page.next_page;
-          if (queue) {
-            rememberQueuePage();
-            acknowledgeList(page.items, []);
-          }
+          if (queue) rememberQueuePage();
+          if (queue || ordered) acknowledgeList(page.items, []);
           if (pageState !== 'loading') paintList();
         }).finally(() => { pageRequest = null; });
     }
@@ -219,16 +223,16 @@ async function renderTasks(gen) {
     const failed = pageState === 'error';
     olderButton.hidden = !more || loading;
     olderButton.textContent = failed ? (query ? 'Повторить поиск' : 'Повторить загрузку') : query ? 'Искать дальше' : 'Показать ещё';
-    feedback.classList.toggle('sr-only', !loading && !failed);
-    const searchSummary = !query ? '' : items.length ? 'Найдено задач: ' + items.length :
-      more ? 'Совпадений пока нет. Можно продолжить поиск.' : 'Совпадений в выбранном фильтре нет.';
+    feedback.classList.toggle('sr-only', !query && !loading && !failed);
+    const searchSummary = !query ? '' : (more ? 'Найдено пока ' : 'Найдено ') + items.length +
+      (more ? ' · Поиск не завершён' : '');
     const feedbackText = loading ? (query ? 'Ищем в предыдущих задачах…' : 'Загружаем задачи…') :
       failed ? 'Не удалось загрузить предыдущие задачи.' : searchSummary;
     if (feedback.textContent !== feedbackText) feedback.textContent = feedbackText;
     const counts = view().querySelectorAll('.tasks-segment-count');
     if (!queue) {
-      counts[0].textContent = more ? '' : source.filter(isActive).length;
-      counts[1].textContent = source.length + (more ? '+' : '');
+      counts[0].textContent = query ? shownItems('active').length + (more ? '+' : '') : more ? '' : source.filter(isActive).length;
+      counts[1].textContent = (query ? shownItems('all').length : source.length) + (more ? '+' : '');
     }
     list.hidden = !items.length && (loading || failed);
     // Keep an open task's original row mounted when more matches arrive.
@@ -305,6 +309,7 @@ async function renderTasks(gen) {
     Object.assign(listedTask, updatedTask);
     const badge = list.querySelector('[data-task="' + listedTask.id + '"] .badge');
     if (badge) updateTaskStatusBadge(badge, listedTask);
+    if (searchTerm()) paintList();
   }
   function selectStatus(status) {
     preferences.status = status;
@@ -322,16 +327,25 @@ async function renderTasks(gen) {
     };
   });
   if (restoreBoxFocus) view().querySelector('[data-box][aria-pressed="true"]')?.focus({preventScroll:true});
+  const dueOrder = view().querySelector('#taskDueOrder');
+  if (dueOrder) {
+    dueOrder.onclick = () => {
+      preferences.order = ordered ? 'recent' : 'deadline';
+      startRender(renderTasks);
+    };
+    if (restoreOrderFocus) dueOrder.focus({preventScroll:true});
+  }
   view().querySelectorAll('[data-task-filter]').forEach(button => {
-    button.onclick = () => selectStatus(button.dataset.taskFilter);
+    button.onclick = () => {
+      if (!queue) return selectStatus(button.dataset.taskFilter);
+      if (button.dataset.taskFilter === 'new') return;
+      state.taskQueue = null;
+      state.tasksRequestedBox = box;
+      ordinary.status = button.dataset.taskFilter;
+      ordinary.query = preferences.query;
+      startRender(renderTasks);
+    };
   });
-  if (queue) document.getElementById('taskExitQueue').onclick = () => {
-    state.taskQueue = null;
-    state.tasksRequestedBox = box;
-    ordinary.status = 'all';
-    ordinary.query = '';
-    startRender(renderTasks);
-  };
   search.oninput = () => { preferences.query = search.value; refreshSearch(); };
   const add = document.getElementById('addTask');
   if (add) add.onclick = () => taskForm().catch(fail);
@@ -356,17 +370,21 @@ async function renderTasks(gen) {
 
 const personalTaskStatusWrites = new Map();
 
+export function taskStatusLabel(task) {
+  return task.review_note && ['new','in_progress'].includes(task.status) ? 'На доработку' : task.status_label;
+}
+
 function taskSummary(task, detail = false) {
   const deadline = task.deadline && '<time datetime="' + esc(task.deadline) + '">' +
     tabIcon('myEvents') + 'До ' + (detail ? dateRu(task.deadline) : dateNum(task.deadline)) + '</time>';
   return '<span class="task-summary"><span class="sr-only">Статус </span>' +
     '<span class="badge badge--' + esc(task.effective_status) + '"' + (detail ? ' data-task-card-status' : '') + '>' +
-    esc(task.status_label) + '</span>' + (deadline || '') + '</span>';
+    esc(taskStatusLabel(task)) + '</span>' + (deadline || '') + '</span>';
 }
 
 function updateTaskStatusBadge(badge, task) {
   badge.className = 'badge badge--' + task.effective_status;
-  badge.textContent = task.status_label;
+  badge.textContent = taskStatusLabel(task);
 }
 
 function taskCard(task, back = closeModal, onStatusSaved) {
@@ -387,7 +405,7 @@ function taskCard(task, back = closeModal, onStatusSaved) {
     } else {
       if (isAssignee && task.status === 'new') actions.push(['in_progress', 'Взять в работу', 'btn']);
       if (isAssignee && ['new', 'in_progress'].includes(task.status)) {
-        actions.push(['review', 'Отправить на проверку', personal && task.status === 'new' ? 'btn btn--ghost' : 'btn']);
+        actions.push(['review', 'Сдать задачу', personal && task.status === 'new' ? 'btn btn--ghost' : 'btn']);
       }
       if (isAuthor && task.status === 'review') {
         actions.push(['done', 'Одобрить выполнение', 'btn']);
@@ -396,18 +414,18 @@ function taskCard(task, back = closeModal, onStatusSaved) {
       if (isAuthor && task.status !== 'done') actions.push(['delete', 'Снять задачу', 'btn btn--danger']);
     }
     return actions.map(([action, label, cls]) => {
-      const icon = action === 'review' ? 'upload' : action === 'done' && !isEvent ? 'tasks' : '';
-      const short = action === 'review' ? 'На проверку' : 'Одобрить';
+      const content = action === 'review' ? tabIcon('check') + '<span>' + esc(label) + '</span>' :
+        action === 'done' && !isEvent ? compactAction(label, tabIcon('tasks'), 'Одобрить') : esc(label);
       return '<button type="button" class="' + cls + '" data-status="' + action + '" title="' + esc(label) + '">' +
-        (icon ? compactAction(label, tabIcon(icon), short) : esc(label)) + '</button>';
+        content + '</button>';
     }).join('');
   }
 
   modal(task.title,
     taskSummary(task, true) +
-    (task.text ? '<p class="agenda-description">' + esc(task.text) + '</p>' : '') +
     (personal || task.review_note ? '<div class="card" data-task-review-note' + (task.review_note ? '' : ' hidden') +
       '><h3 class="card__title">Что исправить</h3><p>' + esc(task.review_note || '') + '</p></div>' : '') +
+    (task.text ? '<p class="agenda-description">' + esc(task.text) + '</p>' : '') +
     '<dl class="task-people">' +
     '<div><dt>' + (isEvent ? 'Мероприятие' : 'От кого') + '</dt><dd>' + esc(task.from_name || '—') + '</dd></div>' +
     (isEvent ? '' : '<div><dt>Кому</dt><dd>' + esc(task.to_name || '—') + '</dd></div>') +
@@ -415,6 +433,9 @@ function taskCard(task, back = closeModal, onStatusSaved) {
     (isAuthor && task.status === 'review' && !isEvent ? '<div class="field" id="returnReason" hidden><label for="taskReturnNote">Что нужно исправить?</label>' +
       '<textarea id="taskReturnNote" maxlength="1000" rows="3" placeholder="Например, приложите итоговый список"></textarea></div>' : '') +
     (personal ? '<div class="row__sub" data-task-status-feedback role="status" tabindex="-1"></div>' : '') +
+    (!isEvent && isAssignee && ['new','in_progress'].includes(task.status)
+      ? '<p id="taskReviewHint" class="row__sub"' + (messengerOwner ? '' : ' hidden') + '>' +
+        (messengerOwner ? 'Файлы можно отправить в обсуждении.' : '') + '</p>' : '') +
     '<div class="btn-row" data-task-status-actions>' + statusActions() +
     (!isEvent && messengerOwner && (isAssignee || isAuthor) ? '<button type="button" class="btn btn--ghost" id="taskDiscuss">' +
       tabIcon('messenger') + '<span>Обсудить задачу</span></button>' : '') + '</div>',
@@ -429,10 +450,40 @@ function taskCard(task, back = closeModal, onStatusSaved) {
       }
       const discuss = dialog.querySelector('#taskDiscuss');
       if (discuss) discuss.onclick = () => { closeModal(true); enterMessenger({kind:'task', context_id:Number(task.id)}); };
+      const actions = dialog.querySelector('[data-task-status-actions]');
+      const reviewHint = dialog.querySelector('#taskReviewHint');
+      const originalHint = reviewHint?.textContent;
+      function resetActions() {
+        actions.querySelectorAll('[data-status], #taskReviewCancel').forEach(button => button.remove());
+        actions.insertAdjacentHTML('afterbegin', statusActions());
+        on('[data-status]', 'click', changeTaskStatus, dialog);
+        if (reviewHint) {
+          reviewHint.textContent = originalHint;
+          reviewHint.hidden = !originalHint || !actions.querySelector('[data-status="review"]');
+        }
+      }
+
+      function confirmReview(button) {
+        actions.querySelectorAll('[data-status]').forEach(other => { other.hidden = other !== button; });
+        reviewHint.textContent = 'Вернуть задачу в работу сможет только автор.';
+        reviewHint.hidden = false;
+        button.textContent = button.title = 'Отправить на проверку';
+        button.dataset.confirmed = 'true';
+        button.classList.remove('btn--ghost');
+        button.setAttribute('aria-describedby', 'taskReviewHint');
+        button.insertAdjacentHTML('afterend', '<button type="button" class="btn btn--ghost" id="taskReviewCancel" aria-describedby="taskReviewHint">Отмена</button>');
+        const cancel = actions.querySelector('#taskReviewCancel');
+        cancel.onclick = () => {
+          dialog.querySelector('.action-error')?.remove();
+          resetActions();
+          actions.querySelector('[data-status="review"]').focus();
+        };
+        cancel.focus();
+      }
 
       async function observePersonalStatus(write, moveFocus = false) {
         const status = dialog.querySelector('[data-task-status-feedback]');
-        const controls = [...dialog.querySelectorAll('[data-status]')];
+        const controls = [...dialog.querySelectorAll('[data-status], #taskReviewCancel')];
         const control = controls.find(button => button.dataset.status === write.action);
         const ownsDialog = () => openedGeneration === viewGen && isCurrentDialog(dialog);
         dialog.querySelector('.action-error')?.remove();
@@ -450,9 +501,7 @@ function taskCard(task, back = closeModal, onStatusSaved) {
           note.hidden = !task.review_note;
           note.querySelector('p').textContent = task.review_note || '';
           status.textContent = write.action === 'review' ? 'Задача отправлена на проверку' : 'Задача в работе';
-          controls.forEach(button => button.remove());
-          dialog.querySelector('[data-task-status-actions]').insertAdjacentHTML('afterbegin', statusActions());
-          on('[data-status]', 'click', changeTaskStatus, dialog);
+          resetActions();
           if (moveFocus && (document.activeElement === document.body || document.activeElement === dialog)) {
             (dialog.querySelector('[data-status="review"]') || status).focus({preventScroll:true});
           }
@@ -477,6 +526,10 @@ function taskCard(task, back = closeModal, onStatusSaved) {
         const action = event.currentTarget.dataset.status;
         const originDialog = dialog;
         const actionGeneration = viewGen;
+        if (action === 'review' && !event.currentTarget.dataset.confirmed) {
+          confirmReview(event.currentTarget);
+          return;
+        }
         if (personal && (action === 'review' || (task.status === 'new' && action === 'in_progress'))) {
           if (personalTaskStatusWrites.has(writeKey)) return;
           const request = api('/tasks/' + task.id + '/status', {method:'POST', body:{status:action}})
@@ -509,6 +562,8 @@ function taskCard(task, back = closeModal, onStatusSaved) {
           }, async () => {
             try {
               await api('/tasks/' + task.id, { method: 'DELETE' });
+              if (actionGeneration === viewGen && back !== closeModal)
+                onStatusSaved?.({...task, status:'cancelled', effective_status:'cancelled'});
               toast('Задача снята');
               await refreshMe();
               if (actionGeneration === viewGen && state.tab === 'tasks') startRender(renderTasks);
@@ -516,12 +571,16 @@ function taskCard(task, back = closeModal, onStatusSaved) {
           });
           return;
         }
+        const confirming = action === 'review' ? [...actions.querySelectorAll('[data-status], #taskReviewCancel')] : [];
+        confirming.forEach(button => { button.disabled = true; });
         try {
           const path = isEvent
             ? '/tasks/event/' + String(task.id).replace('event-', '') + '/status'
             : '/tasks/' + task.id + '/status';
-          await api(path, { method: 'POST', body: note ? { status: action, review_note: note.value.trim() } : { status: action } });
+          const saved = await api(path, { method: 'POST', body: note ? { status: action, review_note: note.value.trim() } : { status: action } });
           if (actionGeneration !== viewGen) return;
+          if (back !== closeModal) onStatusSaved?.({...task, ...saved,
+            effective_status:isEvent ? saved.status : saved.effective_status});
           if (isCurrentDialog(originDialog)) { tactileFeedback('success'); closeModal(); }
           await refreshMe();
           const refreshList = () => {
@@ -531,6 +590,7 @@ function taskCard(task, back = closeModal, onStatusSaved) {
           if (isCurrentDialog(currentDialog)) onModalClose(refreshList);
           else refreshList();
         } catch (error) { if (isCurrentDialog(originDialog)) fail(error); }
+        finally { confirming.forEach(button => { button.disabled = false; }); }
       }
       on('[data-status]', 'click', changeTaskStatus, dialog);
       if (personal && personalTaskStatusWrites.has(writeKey)) observePersonalStatus(personalTaskStatusWrites.get(writeKey));

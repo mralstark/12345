@@ -60,7 +60,9 @@ body.product-ui[data-liquid-glass] {
   --success: #82dbb5;
   --panel-shadow: 0 4px 15px rgb(0 0 0 / 11%);
   --profile-initials: rgb(153 91 46 / 63%);
-  --radius: 19px;
+  --radius: 26px;
+  --rail-radius: 999px;
+  --field-radius: 20px;
   --font-reading: -apple-system, BlinkMacSystemFont, "Roboto", system-ui, sans-serif;
   --glass-silver: #dedede;
   --glass-violet: #d7bfdc;
@@ -158,7 +160,44 @@ html[data-theme="light"] { background-color: #f2f2f2; }
   gap: 12px;
   margin-bottom: 14px;
 }
-.product-ui[data-liquid-glass] .screen-heading h1 { font-size: clamp(2rem, 3.2vw, 2.4rem); }
+/* Use the engraved letterforms only for titles. Numbers, controls and
+   conversations retain the reading face, including on narrow screens. */
+.product-ui[data-liquid-glass] :is(.screen-heading, .shop-header, .chat-heading, .register-card, .browser-login, .card) h1,
+.product-ui[data-liquid-glass] .profile-top__name .pf-name,
+.product-ui[data-liquid-glass] :is(.course-heading h2, .article-title, .modal__title) {
+  font: 400 clamp(1.5rem, 7.5vw, 2.125rem)/1.2 var(--cabinet-display-font);
+  font-synthesis: none;
+  letter-spacing: -.012em;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+.product-ui[data-liquid-glass] .profile-top__name .pf-name,
+.product-ui[data-liquid-glass] .course-heading h2 {
+  font-size: clamp(1.35rem, 5.55vw, 1.75rem);
+}
+.product-ui[data-liquid-glass] .modal .modal__title {
+  font-size: clamp(1.1rem, 4.65vw, 1.35rem);
+  line-height: 1.28;
+}
+.product-ui[data-liquid-glass] .article-paper .article-title { font-size: clamp(1.65rem, 6vw, 2.5rem); }
+/* Quiet the texture behind dense lists without changing the lens or dock. */
+@media (prefers-contrast: no-preference) and (forced-colors: none) and (prefers-reduced-transparency: no-preference) {
+  html:not([data-theme="light"],.lightweight-glass) body[data-liquid-glass]:not([data-glass-opaque="true"])
+    :is(.management-metrics, .analytics-comparison, .management-member-list, .task-list) {
+    --liquid-panel: rgb(65 65 65 / 38%);
+  }
+}
+.product-ui[data-liquid-glass] .screen-heading:has(.screen-region) {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: 3px 14px;
+}
+.screen-region {
+  max-width: 100%;
+  font: 500 .9rem/1.35 var(--font-reading);
+  color: var(--hint);
+  overflow-wrap: anywhere;
+}
 .home-profile {
   flex: none;
   border: none;
@@ -182,11 +221,12 @@ html[data-theme="light"] { background-color: #f2f2f2; }
 }
 .home-profile:active { opacity: .8; }
 .product-ui[data-liquid-glass] .view[data-screen="home"] .work-queue {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.75rem), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10.75rem), 1fr));
   gap: 9px;
   margin-block: 0;
 }
 .product-ui[data-liquid-glass] .work-queue__item {
+  border-radius: var(--rail-radius);
   padding: 10px 12px;
   background: var(--liquid-panel);
   font-size: .9375rem;
@@ -286,6 +326,8 @@ html[data-theme="light"] { background-color: #f2f2f2; }
 }
 .product-ui[data-liquid-glass] .modal {
   border: 0;
+  border-start-start-radius: 30px;
+  border-start-end-radius: 30px;
   box-shadow: 0 18px 48px rgb(0 0 0 / 22%);
   padding-bottom: calc(20px + var(--dock-safe-bottom) + var(--tg-content-safe-area-inset-bottom, 0px));
 }
@@ -314,7 +356,7 @@ html[data-theme="light"] { background-color: #f2f2f2; }
 .product-ui[data-liquid-glass] :is(.academy-search,.tasks-search,#feedSearchBox > .field,.more-search) {
   background: var(--liquid-pale-face);
   border: 0;
-  border-radius: 15px;
+  border-radius: var(--rail-radius);
   box-shadow: var(--control-bevel);
 }
 .product-ui[data-liquid-glass] :is(#feedSearchBox > .field, .more-search) {
@@ -383,7 +425,21 @@ html[data-theme="light"] { background-color: #f2f2f2; }
   overflow-wrap: normal;
   line-height: 1.25;
 }
-.product-ui[data-liquid-glass] .btn { border-radius: 15px; padding-inline: clamp(11px, 3.5vw, 17px); }
+.product-ui[data-liquid-glass] .btn { border-radius: var(--rail-radius); padding-inline: clamp(11px, 3.5vw, 17px); }
+.product-ui[data-liquid-glass] :is(.management-shortcut, .btn-icon, .back-link, .course-back,
+  .course-playback button, .calendar__nav button, .toast, .profile-login, .account-preview,
+  .article-tool, .article-topbar, .chat-switch button, .chat-empty + button) {
+  border-radius: var(--rail-radius);
+}
+.product-ui[data-liquid-glass] :is(.notice, .release-notice, .ozon-card, .funding-toolbar, .profile-form,
+  .course-module, .course-cover, .course-answer, .course-option, .chat-rows:has(> .chat-row), .prep-person) {
+  border-radius: var(--radius);
+}
+.product-ui[data-liquid-glass] :is(.report-choice__value, .inline-help, .field select, .field > input:not([type="checkbox"],[type="radio"],[type="file"]), .funding-toolbar input, .funding-toolbar select) {
+  border-radius: var(--field-radius);
+}
+.product-ui[data-liquid-glass] .course-zoom { border-radius: var(--radius) var(--radius) 0 0; }
+.product-ui[data-liquid-glass] .course-choice { border-radius: var(--radius); }
 .product-ui[data-liquid-glass] .btn-row > .btn { flex-shrink: 0; }
 .product-ui[data-liquid-glass] :is(.btn--block,.btn--ghost,.btn--small,.chip) { min-inline-size: 44px; }
 .product-ui[data-liquid-glass] .chip {

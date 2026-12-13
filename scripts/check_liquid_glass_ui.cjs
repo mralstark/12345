@@ -174,6 +174,14 @@ async function geometry(page, scene, modal = false) {
       }
       const surface = marker.querySelector(':scope > .glass-lens').getBoundingClientRect();
       const target = button.getBoundingClientRect();
+      const rail = group.getBoundingClientRect();
+      const radius = parseFloat(getComputedStyle(group).borderTopLeftRadius);
+      const lensRadius = parseFloat(getComputedStyle(marker).borderTopLeftRadius);
+      // Wrapped groups have rounded row ends, a vertical dock has rounded column ends.
+      if (radius < Math.min(rail.width, rail.height, target.height) / 2 - 1 ||
+          lensRadius < Math.min(surface.width, surface.height) / 2 - 1) {
+        problems.push('Скругление панели не совпадает с формой ползунка в группе «' + label + '»');
+      }
       if (!close(centerX(surface), centerX(target), 2) || !close(centerY(surface), centerY(target), 2) ||
           surface.width > target.width + 1 || surface.height > target.height + 1) {
         problems.push('Подложка смещена от выбранного раздела: ' + label);
@@ -379,7 +387,7 @@ async function checkChat(page, output, width) {
   const modal = await openTaskChat(page, output, width);
   const field = page.getByLabel('Текст сообщения', { exact: true });
   const send = page.getByRole('button', { name: 'Отправить сообщение', exact: true });
-  const message = page.locator('li.chat-message--own').filter({
+  const message = page.locator('li.chat-message--own[data-id]').filter({
     has: page.getByText(chatText, { exact: true }),
   }).first();
   if (!(await message.count())) {
@@ -389,6 +397,9 @@ async function checkChat(page, output, width) {
   await message.waitFor();
   const ownBubble = 'li.chat-message--own[data-id="' + await message.getAttribute('data-id') + '"] .chat-bubble';
   await field.fill('Черновик для проверки кнопки');
+  // The committed message can render before its receipt has unlocked sending.
+  await page.locator('.chat-composer .chat-send:enabled').waitFor();
+  assert.equal(await field.inputValue(), 'Черновик для проверки кнопки');
   const result = await themes(page, async () => ({
     message: await readable(page, ownBubble, ownBubble + ' .chat-body'),
     composer: await readable(page, '.chat-composer textarea'),

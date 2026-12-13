@@ -66,7 +66,11 @@ const scenarios = [
       const comparison = page.getByRole('region', {name:/Сравнение регионов/});
       assert(await comparison.evaluate(node => node.scrollWidth <= node.clientWidth + 1),
         'На телефоне для сравнения регионов не нужна горизонтальная прокрутка');
-      assert.equal(await comparison.locator('tbody tr').first().locator('td:visible').count(), 6);
+      const visibleMetrics = () => comparison.locator('tbody tr').first()
+        .locator('td:visible .comparison-label:visible').allTextContents();
+      const common = ['Состав сейчас', 'Новых за период', 'Доходы', 'Расходы'];
+      const totals = ['Баланс за всё время', 'Мероприятия'];
+      assert.deepEqual(await visibleMetrics(), [...common, 'Итог месяца', ...totals]);
       const previous = page.getByRole('button', { name: 'Предыдущий период', exact: true });
       const next = page.getByRole('button', { name: 'Следующий период', exact: true });
       const period = page.locator('#anPeriodLabel');
@@ -90,6 +94,10 @@ const scenarios = [
       };
       assert.notEqual(await checkPeriod(previous, -1), initialPeriod);
       assert.equal(await checkPeriod(next, 0), initialPeriod);
+      await page.getByRole('button', {name:'Всё время', exact:true}).click();
+      await page.locator('#view [data-an-kind="all"][aria-pressed="true"]').waitFor();
+      assert.deepEqual(await visibleMetrics(), [...common, ...totals]);
+      assert(await comparison.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
     },
   },
 ];

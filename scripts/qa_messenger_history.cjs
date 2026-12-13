@@ -27,6 +27,11 @@ async function main() {
       ? route.continue() : route.abort('blockedbyclient'));
     page = await context.newPage();
     report.historyResponses = [];
+    report.deliveries = [];
+    page.on('request', request => {
+      if (new URL(request.url()).pathname === '/api/messenger/conversations/' + id + '/delivered')
+        report.deliveries.push(request.postDataJSON().cursor);
+    });
     page.on('response', response => {
       const url = new URL(response.url());
       if (url.pathname === endpoint) report.historyResponses.push({query:url.search, status:response.status()});
@@ -70,8 +75,20 @@ async function main() {
     }
     await page.goto(origin);
     await page.locator('[data-tab=messenger]').click();
-    const latest = await visiblePage(()=>page.locator('.chat-row[data-room="'+id+'"]').click(), null);
+    const first = await visiblePage(()=>page.locator('.chat-row[data-room="'+id+'"]').click(), 'start_unread');
+    assert.equal(first.rows[0].seq, 1);
+    await room.locator('.chat-unread').waitFor();
+    assert(await room.locator('.chat-lines > li[data-id]').first().evaluate(node => {
+      const row = node.getBoundingClientRect();
+      const view = node.closest('.chat-transcript').getBoundingClientRect();
+      return row.top >= view.top && row.bottom <= view.bottom;
+    }));
+    report.timings.openFirstUnreadMs = first.duration;
+    const latest = await visiblePage(()=>room.getByRole('button',{name:'К новым сообщениям',exact:true}).click(),null);
     assert.equal(latest.rows.at(-1).seq, Number(count));
+    const position = await (await context.request.get(origin + '/api/messenger/conversations/' + id)).json();
+    assert(position.read_cursor < first.rows.at(-1).seq, 'Jumping must leave unseen messages unread');
+    assert(report.deliveries.includes(first.rows.at(-1).seq), 'The first continuous page was delivered');
     report.timings.openLatestMs = latest.duration;
     await sample('latest');
     const earlier = room.getByRole('button',{name:'Раньше',exact:true});
@@ -127,6 +144,8 @@ async function main() {
     assert.equal(end.rows.at(-1).seq,Number(count));
     await later.waitFor({state:'hidden'});
     await sample('returned-to-latest');
+    assert(report.deliveries.every(cursor => cursor <= first.rows.at(-1).seq),
+      'A jump or a distant search hit acknowledged the gap in delivery');
     assert.deepEqual(report.errors,[]);
     report.status='passed';
   } catch(error) {

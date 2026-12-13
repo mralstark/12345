@@ -1,9 +1,40 @@
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from urllib.parse import parse_qs, urlsplit
 
 from database.models import User
 from keyboards import main_menu
 from services import articles
 from utils import webapp_entry
+
+
+async def test_browser_approval_offers_registration_only_to_newcomers(monkeypatch):
+    from handlers import start
+    from services import browser_login
+
+    approve = AsyncMock()
+    monkeypatch.setattr(browser_login, "approve", approve)
+    monkeypatch.setattr(main_menu, "WEBAPP_URL", "https://cabinet.example/")
+    newcomer = SimpleNamespace(id=99001, full_name="Учебный Участник")
+    for existing, pending, welcome in [(None, False, True), (None, True, False),
+                                       (SimpleNamespace(is_active=False), False, False)]:
+        monkeypatch.setattr(start, "resolve_user", AsyncMock(return_value=existing))
+        monkeypatch.setattr(start, "has_pending_application", AsyncMock(return_value=pending))
+        reply = AsyncMock()
+        callback = SimpleNamespace(
+            from_user=newcomer, answer=AsyncMock(), data="weblogin:fixture",
+            message=SimpleNamespace(chat=SimpleNamespace(type="private"), answer=reply),
+        )
+        await start.confirm_browser_login(callback)
+        callback.answer.assert_awaited_once()
+        if welcome:
+            reply.assert_awaited_once()
+            markup = reply.await_args.kwargs["reply_markup"]
+            url = markup.inline_keyboard[1][0].web_app.url
+            assert parse_qs(urlsplit(url).query)["view"] == ["register"]
+        else:
+            reply.assert_not_awaited()
+    approve.assert_not_awaited()
 
 
 def test_entry_revision_changes_with_ui_content_not_file_timestamp(tmp_path, monkeypatch):

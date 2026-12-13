@@ -87,6 +87,11 @@ body.product-ui:has(> .account-preview:not([hidden])) { --account-preview-space:
   :is([data-task],[data-my-event]) { -webkit-touch-callout:none; -webkit-user-select:none; user-select:none; }
 }
 
+.product-ui .post__search-excerpt mark {
+  color: var(--text);
+  font-weight: 650;
+  background-color: var(--local-selection);
+}
 .product-ui .post__search-excerpt {
   display: block;
   margin-block: 10px;
@@ -493,8 +498,8 @@ html:has(#view[data-page-transition="incoming"]) { overflow-x: clip; }
 .product-ui .tasks-filters { margin: 0; }
 .product-ui .tasks-segment-count { opacity: .8; margin-left: 6px; font-variant-numeric: tabular-nums; }
 .product-ui .task-search-feedback:not(.sr-only) {
-  margin: 0; padding: 14px 16px; border-radius: 16px;
-  background: var(--glass-panel); color: var(--text); line-height: 1.45;
+  margin: 0; padding-inline: 8px;
+  color: var(--hint); font-size: .875rem; line-height: 1.35;
 }
 .product-ui .task-list { padding: 0 18px; }
 .product-ui .task-list .row { min-height: 84px; }

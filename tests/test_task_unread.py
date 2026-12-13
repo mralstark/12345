@@ -5,6 +5,52 @@ from tests.conftest import login
 from utils.tz import now, today
 
 
+async def test_deadline_order_and_calendar_use_all_authorized_tasks(client, session, world):
+    owner, author = world["leader_moscow"], world["federal"]
+    day = today()
+    member = Member(region_id=world["moscow"].id, full_name="Исполнитель поручения")
+    event = Event(region_id=world["moscow"].id, title="Собрание", date=day)
+    session.add_all([member, event])
+    await session.flush()
+    owner.member_id = member.id
+    old = Task(from_user_id=author.id, to_user_id=owner.id, title="Старое поручение", deadline=day)
+    event_task = EventTask(event_id=event.id, title="Задача мероприятия", due_date=day - timedelta(days=1))
+    session.add_all([old, event_task])
+    await session.flush()
+    session.add(EventTaskAssignee(task_id=event_task.id, member_id=member.id))
+    later = [Task(from_user_id=author.id, to_user_id=owner.id, title=f"Позже {i}",
+                  deadline=day + timedelta(days=7)) for i in range(200)]
+    no_due = Task(from_user_id=author.id, to_user_id=owner.id, title="Без срока")
+    done = Task(from_user_id=author.id, to_user_id=owner.id, title="Завершено", status="done", deadline=day)
+    unrelated = Task(from_user_id=author.id, to_user_id=world["leader_tula"].id, title="Чужая задача", deadline=day)
+    session.add_all([*later, no_due, done, unrelated])
+    await session.commit()
+    login(owner)
+    params = {"personal": True, "order": "deadline"}
+    first = (await client.get("/api/tasks", params=params)).json()
+    last = (await client.get("/api/tasks", params={**params, **first["next_page"]})).json()
+    assert len(first["items"]) == 200 and last["next_page"] is None
+    assert [row["id"] for row in first["items"] + last["items"]] == [
+        f"event-{event_task.id}", old.id, *(item.id for item in reversed(later)), no_due.id, done.id,
+    ]
+    await session.delete(later[-1])
+    await session.commit()
+    repeated = (await client.get("/api/tasks", params={**params, **first["next_page"]})).json()
+    assert [row["id"] for row in repeated["items"]] == [row["id"] for row in last["items"]]
+    window = {"start_date": day - timedelta(days=1), "end_date": day}
+    calendar = (await client.get("/api/tasks", params={"personal": True, **window})).json()
+    assert [row["id"] for row in calendar["items"]] == [f"event-{event_task.id}", old.id]
+    assert calendar["next_page"] is None
+    assert (await client.get("/api/tasks", params={"start_date": day})).status_code == 422
+    assert (await client.get("/api/tasks", params={**window, "end_date": day + timedelta(days=42)})).status_code == 422
+    login(author)
+    outbox = {"cabinet": "management", "box": "outbox", "region_id": world["moscow"].id}
+    calendar = (await client.get("/api/tasks", params={**outbox, **window})).json()
+    assert [row["id"] for row in calendar["items"]] == [old.id]
+    login(world["leader_tula"])
+    assert (await client.get("/api/tasks", params={**outbox, **window})).status_code == 403
+
+
 async def test_section_visit_migration_preserves_existing_reads_and_can_run_twice(monkeypatch):
     from sqlalchemy import text
     from sqlalchemy.ext.asyncio import create_async_engine

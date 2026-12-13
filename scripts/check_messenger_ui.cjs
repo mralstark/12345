@@ -42,6 +42,12 @@ async function main() {
     await ctx.route(url => url.origin !== origin && url.protocol !== 'blob:', route => route.abort('blockedbyclient'));
     const page = await ctx.newPage();
     page.setDefaultTimeout(15000);
+    // The local preview enforces the same rolling read limit as a live cabinet.
+    // Leave room for the rapid full-page reloads in the identity-switch test.
+    const reads = [];
+    page.on('request', request => {
+      if (request.method() === 'GET' && request.url().startsWith(origin + '/api/')) reads.push(Date.now());
+    });
     page.on('pageerror', (err) => warnings.push(role + ': ' + err.message));
     const me = await (await ctx.request.get(origin + '/api/me')).json();
     const release = (await (await ctx.request.get(origin + '/webapp-version')).json()).version;
@@ -54,7 +60,7 @@ async function main() {
     await page.locator('[data-tab=messenger]').click();
     await page.getByRole('heading', {name: 'Чаты', exact: true}).waitFor();
     timings[role + '_first_open_ms'] = Math.round(performance.now() - start);
-    return {ctx, page, origin, me, room: page.locator('.chat-room')};
+    return {ctx, page, origin, me, reads, room: page.locator('.chat-room')};
   }
   try {
     const p = await runRole(firstPort, 'participant'),
@@ -116,18 +122,25 @@ async function main() {
       assert(timings.local_echo_ms >= 0 && timings.local_echo_ms <= 250);
       assert(timings.ack_ms >= 0 && timings.second_client_ms >= 0);
     });
-    const findItem = (user, value) =>
-      user.room
-        .locator('li[data-id]')
-        .filter({has: user.page.getByText(value, {exact: true})})
-        .first();
+    // A reply can repeat the entire original in its quote.
+    const findItem = (user, value) => user.room.locator('li[data-id]').filter({
+      has: user.page.locator('.chat-body').and(user.page.getByText(value, {exact:true}))
+    });
     const msgMenu = async (user, value) => {
       await findItem(user, value).getByRole('button', {name: 'Действия с сообщением'}).click();
       return user.page.getByRole('dialog');
     };
+    async function expectDraftProtected() {
+      const actions = await msgMenu(p, sample);
+      await actions.getByRole('button', {name:'Редактировать', exact:true}).click();
+      await actions.getByText('Сначала отправьте или очистите черновик.', {exact:true}).waitFor();
+      await actions.getByRole('button', {name:'Закрыть', exact:true}).click();
+    }
     await check('M07 · Контекстное меню, ответ с клавиатуры, жест и реакция', async () => {
       await findItem(l, sample).locator('.chat-body').click({button:'right'});
       const ops = l.page.getByRole('dialog');
+      await ops.getByRole('heading', {name: p.me.full_name, exact:true}).waitFor();
+      assert.equal(await ops.locator('.chat-message-excerpt').textContent(), sample);
       await ops.getByRole('button', {name: 'Ответить', exact: true}).click();
       const input = l.room.getByRole('textbox', {name:'Текст сообщения'});
       const reply = 'Принято ' + stamp;
@@ -140,7 +153,8 @@ async function main() {
       const receivedReply = findItem(p, reply + ' Включу в повестку');
       await receivedReply.waitFor();
       assert.equal(await receivedReply.locator('.chat-body').textContent(), reply + '\nВключу в повестку');
-      await p.room.getByRole('button', {name: 'Ответ: ' + sample, exact: true}).waitFor();
+      assert.equal(await receivedReply.locator('.chat-quote .chat-reply-name').textContent(), p.me.full_name);
+      assert.equal(await receivedReply.locator('.chat-quote .chat-reply-quote').textContent(), sample);
       await receivedReply.locator('.chat-body').evaluate(body => {
         const pointer = {bubbles:true, pointerType:'touch', isPrimary:true, pointerId:41, clientY:100};
         const fire = (type, clientX) => body.dispatchEvent(new PointerEvent(type, {...pointer, clientX}));
@@ -150,7 +164,10 @@ async function main() {
       });
       const replying = p.room.locator('.chat-compose-state');
       await replying.getByText('Ответ на сообщение', {exact:true}).waitFor();
+      assert.equal(await replying.locator('.chat-reply-name').textContent(), l.me.full_name);
       assert.equal(await replying.locator('.chat-reply-quote').textContent(), reply + '\nВключу в повестку');
+      await expectDraftProtected();
+      assert.equal(await replying.locator('.chat-reply-name').textContent(), l.me.full_name);
       await replying.getByRole('button', {name:'Отменить', exact:true}).click();
       await replying.locator('.chat-reply-quote').waitFor({state:'detached'});
       const actions = await msgMenu(p, sample);
@@ -167,21 +184,37 @@ async function main() {
       const delivery = url => url.origin === p.origin &&
         (url.pathname === base + 'messages' || url.pathname === base + 'events' || url.pathname.startsWith(base + 'receipts/'));
       let committed = false;
+      let release;
+      const gate = new Promise(resolve => { release = resolve; });
       // Only the sender loses the response and incoming updates. The recipient and database stay online.
       const interrupt = async route => {
-        if (route.request().method() === 'POST') committed = (await route.fetch()).ok();
+        if (route.request().method() === 'POST') {
+          await gate;
+          committed = (await route.fetch()).ok();
+        }
         await route.abort('failed');
       };
       await p.page.route(delivery, interrupt);
+      const next = 'Отдельный черновик ' + stamp;
+      const input = p.room.getByRole('textbox', {name:'Текст сообщения'});
       try {
         await send(p, value);
+        await p.room.locator('.chat-pending').getByText('Отправляем…', {exact:true}).waitFor();
+        assert.equal(await input.inputValue(), '');
+        await input.fill(next);
+        await p.page.waitForTimeout(5000);
+        assert.equal(await p.room.getByText('Отправляем…', {exact:true}).count(), 1);
+        assert.equal(await p.room.getByText('Проверить и повторить').count(), 0);
+        await p.page.screenshot({path: path.join(out, 'next-draft-while-sending.png')});
+        release();
         await p.room.getByText('В очереди · отправка не подтверждена', {exact: true}).waitFor();
         assert(committed, 'Сервер должен сохранить сообщение до потери ответа');
       } finally {
+        release();
         await p.page.unroute(delivery, interrupt);
       }
       await p.page.goto(p.origin + '/?conversation=' + cid);
-      await p.room.getByText(value, {exact: true}).waitFor();
+      await findItem(p, value).waitFor();
       await p.room
         .getByText('В очереди · отправка не подтверждена', {exact: true})
         .waitFor({state: 'hidden'});
@@ -189,14 +222,40 @@ async function main() {
         await p.ctx.request.get(p.origin + '/api/messenger/conversations/' + cid + '/messages')
       ).json();
       assert.equal(data.items.filter((m) => m.text === value).length, 1);
+      assert.equal(await input.inputValue(), next);
+      await input.clear();
     });
     await check('M12 · Документ и чтение адресатом', async () => {
       const name = 'Учебный протокол ' + stamp + '.txt';
       await p.room.getByRole('button', {name:'Добавить к сообщению', exact:true}).click();
       const fileChooser = p.page.waitForEvent('filechooser');
       await p.page.getByRole('dialog').getByRole('button', {name:'Прикрепить файл', exact:true}).click();
-      await (await fileChooser).setFiles({name, mimeType:'text/plain', buffer:Buffer.from('Учебный текст\n','utf8')});
-      await p.room.getByRole('button', {name: name + ' ×', exact: true}).waitFor();
+      let releaseUpload, continued;
+      const hold = new Promise(resolve => { releaseUpload = resolve; });
+      const upload = url => url.pathname === '/api/messenger/conversations/' + cid + '/attachments';
+      const delay = route => {
+        continued = hold.then(() => route.continue());
+        return continued;
+      };
+      await p.page.route(upload, delay);
+      try {
+        const started = p.page.waitForRequest(request => upload(new URL(request.url())) && request.method()==='POST');
+        await (await fileChooser).setFiles({name, mimeType:'text/plain', buffer:Buffer.from('Учебный текст\n','utf8')});
+        await started;
+        await p.room.getByRole('button', {name:'Отменить загрузку', exact:true}).waitFor();
+        assert(continued, 'The fixture must hold the pending upload');
+        await expectDraftProtected();
+      } finally {
+        releaseUpload();
+        await continued;
+        await p.page.unroute(upload, delay);
+      }
+      await p.room.getByRole('button', {name, exact:true}).click();
+      await p.page.getByRole('dialog').getByRole('link', {name:'Сохранить файл'}).waitFor();
+      await p.page.getByRole('dialog').getByRole('button', {name:'Закрыть', exact:true}).click();
+      await p.room.getByRole('button', {name: 'Убрать файл ' + name, exact:true}).click();
+      await p.room.getByRole('button', {name: 'Вернуть ' + name, exact:true}).click();
+      await p.room.getByRole('button', {name, exact:true}).waitFor();
       await p.room.getByRole('button', {name: 'Отправить сообщение', exact: true}).click();
       await l.room.locator('.chat-file').filter({hasText: name}).click();
       await l.page.getByRole('dialog').getByRole('link', {name: 'Сохранить файл'}).waitFor();
@@ -226,6 +285,20 @@ async function main() {
       });
       await p.room.getByRole('button', {name: 'Отменить запись', exact: true}).click();
       await p.room.getByText('Запись отменена.', {exact: true}).waitFor();
+      await startVoice();
+      await p.room.getByText('Идёт запись', {exact:true}).waitFor();
+      await p.page.waitForTimeout(1100);
+      await p.page.evaluate(() => {
+        Object.defineProperty(document, 'hidden', {configurable:true, value:true});
+        try {
+          document.dispatchEvent(new Event('visibilitychange'));
+        } finally {
+          delete document.hidden;
+        }
+      });
+      await p.room.getByText(/Запись остановлена при сворачивании\. Прослушайте/).waitFor();
+      await p.room.locator('.chat-compose-state audio').waitFor();
+      await p.room.getByRole('button', {name:'Отменить загрузку', exact:true}).click();
       await startVoice();
       await p.room.getByText('Идёт запись', {exact: true}).waitFor();
       await p.page.waitForTimeout(1100); // capture a non-empty known-length microphone sample
@@ -278,13 +351,22 @@ async function main() {
       const markedMessage = 'Начало ' + '📝 '.repeat(150) + variants.join(' и ') +
         ' подробности'.repeat(30) + (' ' + variants[0]).repeat(200) + ' · ' + stamp;
       await send(p, markedMessage);
-      await l.room.getByText(markedMessage, {exact: true}).waitFor();
+      await findItem(l, markedMessage).waitFor();
       await p.room.getByRole('button', {name: 'Действия с чатом'}).click();
       await p.page.getByRole('dialog').getByRole('button', {name: 'Убрать из моего списка'}).click();
       await p.page.getByRole('dialog').getByRole('button', {name: 'Убрать', exact: true}).click();
       await p.page.locator('.chat-room').waitFor({state: 'hidden'});
-      await p.page.getByRole('button', {name: 'Поиск по сообщениям', exact: true}).click();
+      const filter = p.page.getByRole('searchbox', {name:'Фильтр по названию чата'});
+      const phrase = 'strasse ёлка[.+]<em>';
+      await filter.fill(phrase);
+      await p.page.getByRole('button', {name: 'Искать в сообщениях', exact: true}).click();
       const query = p.page.getByRole('dialog');
+      await query.locator('button.chat-option').filter({hasText: variants[1]}).waitFor();
+      assert.equal(await query.getByRole('searchbox').inputValue(), phrase);
+      await query.getByRole('button', {name:'Закрыть', exact:true}).click();
+      assert.equal(await filter.inputValue(), phrase);
+      await filter.clear();
+      await p.page.getByRole('button', {name: 'Поиск по сообщениям', exact: true}).click();
       await query.getByText('Фильтры', {exact: true}).click();
       await query.getByLabel('Автор', {exact: true}).selectOption(String(p.me.id));
       await query.getByRole('searchbox').fill('strasse ёлка[.+]<em>');
@@ -324,16 +406,46 @@ async function main() {
       await query.getByRole('button', {name: 'Открыть начало дня'}).click();
       await query.getByText('За этот день сообщений нет.', {exact: true}).waitFor();
       await selectedDay.fill(date);
-      await query.getByRole('button', {name: 'Открыть начало дня'}).click();
+      // The search hit is still highlighted while the date jump resolves.
+      // Wait for this day's anchor before touching the replacement composer.
+      const [day] = await Promise.all([
+        p.page.waitForResponse(r => new URL(r.url()).pathname === '/api/messenger/conversations/' + cid + '/day'),
+        query.getByRole('button', {name: 'Открыть начало дня'}).click(),
+      ]);
+      assert.equal(day.status(), 200);
+      const {message_id: dayStart} = await day.json();
+      assert(Number.isSafeInteger(dayStart) && dayStart > 0);
       await query.waitFor({state: 'hidden'});
-      await p.room.locator('.chat-anchor').waitFor();
+      await p.room.locator('.chat-anchor[data-id="' + dayStart + '"]').waitFor();
       assert.equal(await composer.inputValue(), 'Черновик перед переходом к дате');
       await composer.fill('');
       let ops = await msgMenu(p, sample);
       await ops.getByRole('button', {name: 'Редактировать', exact: true}).click();
+      await ops.waitFor({state: 'hidden'});
+      const saveEdit = p.room.getByRole('button', {name:'Сохранить изменения', exact:true});
+      await saveEdit.waitFor();
+      assert.equal(await composer.inputValue(), sample);
       const changed = sample + ' · исправлено';
-      await send(p, changed);
-      await l.room.getByText(changed, {exact: true}).waitFor();
+      await composer.fill(changed);
+      const another = findItem(p, markedMessage);
+      await another.locator('.chat-body').click({button:'right'});
+      await query.getByRole('button', {name:'Ответить', exact:true}).click();
+      const message = 'Сначала сохраните или отмените правку.';
+      await query.getByText(message, {exact:true}).waitFor().catch(async error => {
+        const state = {dialog:await query.isVisible(), editing:await saveEdit.isVisible(),
+          draftPreserved:await composer.inputValue() === changed,
+          warning:await query.locator('[data-status]').allTextContents()};
+        throw new Error(error.message + ' ' + JSON.stringify(state));
+      });
+      await query.getByRole('button', {name:'Закрыть', exact:true}).click();
+      await another.locator('.chat-body').evaluate(body => {
+        const pointer = {bubbles:true, pointerType:'touch', isPrimary:true, pointerId:41, clientY:100};
+        for (const [type, clientX] of [['pointerdown',165],['pointermove',85],['pointerup',85]])
+          body.dispatchEvent(new PointerEvent(type, {...pointer, clientX}));
+      });
+      assert.equal(await composer.inputValue(), changed);
+      await saveEdit.click();
+      await findItem(l, changed).waitFor();
       const changedId = await findItem(l, changed).getAttribute('data-id');
       ops = await msgMenu(p, changed);
       await ops.getByRole('button', {name: 'Удалить для всех', exact: true}).click();
@@ -357,6 +469,23 @@ async function main() {
       await who.room.getByRole('button', {name:'К списку чатов', exact:true}).click();
       await who.page.locator('#tabs').waitFor();
     }
+    await check('Изменение звука не отменяет отключение предпросмотра на другом устройстве', async () => {
+      const url = p.origin + '/api/messenger/conversations/' + cid + '/preferences';
+      assert((await p.ctx.request.patch(url, {data:{notification_preview:true, sound:false}})).ok());
+      await toRoom(p, cid);
+      await p.room.getByRole('button', {name:'Действия с чатом'}).click();
+      const dialog = p.page.getByRole('dialog');
+      await dialog.getByRole('button', {name:'Уведомления', exact:true}).click();
+      assert(await dialog.getByLabel('Текст в уведомлениях Telegram и кабинета').isChecked());
+      assert((await p.ctx.request.patch(url, {data:{notification_preview:false}})).ok());
+      await dialog.getByLabel('Звук', {exact:true}).check();
+      const saved = p.page.waitForResponse(r => r.url() === url && r.request().method() === 'PATCH');
+      await dialog.getByRole('button', {name:'Сохранить', exact:true}).click();
+      const response = await saved;
+      assert.deepEqual(response.request().postDataJSON(), {sound:true});
+      assert.equal((await response.json()).notification_preview, false);
+      await dialog.waitFor({state:'hidden'});
+    });
     await check('B06 · Поручение, обсуждение, возврат с причиной и приёмка', async () => {
       await returnToChatList(l);
       await openAccountAction(l.page, 'switch');
@@ -404,11 +533,12 @@ async function main() {
       }
       const d = await card(l);
       await d.getByRole('button', {name: 'Обсудить задачу', exact: true}).click();
-      await l.room.getByText('В программу включить круглый стол?', {exact: true}).waitFor();
+      await findItem(l, 'В программу включить круглый стол?').waitFor();
       await send(l, 'Да, оставим на него полчаса.');
-      await p.room.getByText('Да, оставим на него полчаса.', {exact: true}).waitFor();
+      await findItem(p, 'Да, оставим на него полчаса.').waitFor();
       assert(await p.room.getByRole('button', {name: 'К задаче', exact: true}).isVisible());
       await p.room.getByRole('button', {name: 'Назад к задаче', exact: true}).click();
+      await p.page.getByRole('dialog').getByRole('button', {name:'Сдать задачу', exact:true}).click();
       await p.page
         .getByRole('dialog')
         .getByRole('button', {name: 'Отправить на проверку', exact: true})
@@ -441,6 +571,7 @@ async function main() {
       const corrected = await card(p);
       await corrected.getByText(reason, {exact: true}).waitFor();
       await p.page.screenshot({path: path.join(out, 'task-return-reason.png')});
+      await corrected.getByRole('button', {name: 'Сдать задачу', exact: true}).click();
       await corrected.getByRole('button', {name: 'Отправить на проверку', exact: true}).click();
       await corrected.getByText('Задача отправлена на проверку',{exact:true}).waitFor();
       await corrected.locator('#modalCloseX').click();
@@ -489,6 +620,7 @@ async function main() {
       await l.page.getByRole('dialog').getByRole('button', {name: 'Исключить', exact: true}).click();
       await p.room.waitFor({state: 'hidden', timeout: 22000});
       assert.equal(await p.page.getByText('Участие подтверждаю.', {exact: true}).count(), 0);
+      assert.equal(await p.page.locator('.chat-row[data-room="' + group.id + '"]').count(), 0);
     });
     await check('Фильтр по названию предлагает открыть соседний список чатов', async () => {
       await p.page.goto('about:blank');
@@ -505,9 +637,38 @@ async function main() {
       const query = p.page.getByRole('searchbox', {name:'Фильтр по названию чата'});
       await query.fill(title);
       await p.page.getByRole('button',{name:'Показать в архиве',exact:true}).click();
-      await p.page.locator('.chat-row[data-room="' + taskRoomId + '"]').waitFor();
+      const row = p.page.locator('.chat-row[data-room="' + taskRoomId + '"]');
+      await row.waitFor();
       assert.equal(await query.inputValue(), title);
-      assert.equal(await p.page.getByRole('button',{name:'Архив',exact:true}).getAttribute('aria-pressed'),'true');
+      const archive = p.page.getByRole('button', {name:'Архив', exact:true});
+      const inbox = p.page.getByRole('button', {name:'Входящие', exact:true});
+      assert.equal(await archive.getAttribute('aria-pressed'), 'true');
+      // Sample both endpoints in the click task, independent of the test machine's frame rate.
+      function entrySide(button, selector) {
+        return button.evaluate((control, target) => {
+          control.click();
+          const pane = document.querySelector(target);
+          const motion = pane.getAnimations().find(a => a.effect.getKeyframes().some(k => k.transform));
+          if (!motion) return 0;
+          motion.currentTime = 0;
+          const start = pane.getBoundingClientRect().left;
+          motion.finish();
+          return Math.sign(start - pane.getBoundingClientRect().left);
+        }, selector);
+      }
+      assert.equal(await entrySide(inbox, '.chat-rows'), 0, 'reduced motion');
+      await p.page.emulateMedia({reducedMotion:'no-preference'});
+      assert.equal(await entrySide(archive, '.chat-rows'), 1);
+      assert.equal(await entrySide(archive, '.chat-rows'), 0, 'already selected');
+      assert.equal(await entrySide(inbox, '.chat-rows'), -1);
+      assert.equal(await entrySide(archive, '.chat-rows'), 1);
+      assert.equal(await entrySide(row, '.chat-details'), 1);
+      const back = p.room.getByRole('button', {name:'К списку чатов', exact:true});
+      assert.equal(await entrySide(back, '.chat-list'), -1);
+      assert.equal(await p.room.count(), 0);
+      assert.equal(await query.inputValue(), title);
+      assert.equal(await row.evaluate(node => node === document.activeElement), true);
+      await p.page.emulateMedia({reducedMotion:'reduce'});
       await query.fill('несуществующее слово ' + stamp);
       await p.page.getByText('Совпадений по названию нет',{exact:true}).waitFor();
       assert((await p.ctx.request.patch(preferences, {data:{archived:false}})).ok());
@@ -515,6 +676,10 @@ async function main() {
     await check('M09/M10 · Офлайн-черновик, перезагрузка, смена учебной личности', async () => {
       // A newer message can bring a hidden DM back to the inbox. Hide its current sequence.
       await p.page.goto('about:blank');
+      // Wait off-screen so no background polling consumes the next window.
+      const recentRead = p.reads.at(-100);
+      const waitMs = recentRead ? recentRead + 60_000 - Date.now() : 0;
+      if (waitMs > 0) await new Promise(resolve => setTimeout(resolve, waitMs));
       const directory = p.origin + '/api/messenger/conversations';
       const hidden = await p.ctx.request.patch(directory + '/' + cid + '/preferences', {data: {hidden: true}});
       assert(hidden.ok(), 'Скрытие разговора, HTTP ' + hidden.status());
@@ -582,23 +747,36 @@ async function main() {
       assert(prefs.ok(), 'Настройки уведомлений, HTTP ' + prefs.status());
       const wake = () => p.page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
       async function pulse() {
-        const reply = p.page.waitForResponse((r) => new URL(r.url()).pathname === '/api/messenger/summary');
-        await wake();
-        return await reply;
+        // A response already in flight can refer to the state before the test
+        // message was sent. Wait for the new request triggered by this wake.
+        const [request] = await Promise.all([
+          p.page.waitForRequest(r => new URL(r.url()).pathname === '/api/messenger/summary'),
+          wake(),
+        ]);
+        const reply = await request.response();
+        assert(reply, 'Запрос сводки после возврата в кабинет прерван');
+        return reply;
       }
       async function notify(suffix) {
         await p.page.bringToFront();
         await p.page.goto(p.origin);
         await p.page.locator('[data-tab=tasks]').click();
         await p.page.locator('#taskList').waitFor();
-        await pulse();
+        const firstSummary = await pulse();
+        assert.equal(firstSummary.status(), 200, 'Сводка при открытии кабинета ' + suffix);
         const claimPath = p.origin + '/api/messenger/notifications/claim';
         let refusedClaim;
         if (suffix === 'B') {
-          await p.page.route(claimPath, route => route.fulfill({
-            status: 503, contentType: 'application/json', body: JSON.stringify({detail: 'Повторите запрос'})
-          }), {times: 1});
-          refusedClaim = p.page.waitForResponse(r => r.url() === claimPath && r.status() === 503);
+          // A scheduled pulse may claim the new message before the explicit
+          // wake below. Subscribe before sending to avoid missing that 503.
+          const intercepted = Promise.withResolvers();
+          refusedClaim = intercepted.promise;
+          await p.page.route(claimPath, async route => {
+            await route.fulfill({
+              status: 503, contentType: 'application/json', body: JSON.stringify({detail: 'Повторите запрос'})
+            });
+            intercepted.resolve();
+          }, {times: 1});
         }
         const fake = 'Пункт учебной повестки ' + stamp + ' ' + suffix;
         const response = await l.ctx.request.post(l.origin + base + '/messages', {
@@ -606,8 +784,17 @@ async function main() {
         });
         assert(response.ok());
         if (refusedClaim) {
-          await pulse();
-          await refusedClaim;
+          const summary = await pulse();
+          assert.equal(summary.status(),200,'Сводка после тестовой отправки');
+          const item = (await summary.json()).items.find(i=>i.id===cid);
+          const timer = AbortSignal.timeout(6000);
+          await Promise.race([refusedClaim, new Promise(resolve=>timer.addEventListener('abort',resolve,{once:true}))]);
+          if (timer.aborted) {
+            const state = await p.page.evaluate(()=>({focus:document.hasFocus(), visible:document.visibilityState,
+              tab:document.querySelector('#view')?.dataset.screen}));
+            throw new Error('Нет запроса уведомлений после сообщения ' + suffix + ' ' +
+              JSON.stringify({state,pending:item?.pending_inapp,unread:item?.notify_unread}));
+          }
         }
         const snapshot = await (await pulse()).json();
         const toast = p.page.locator('[data-messenger-private-toast]').filter({hasText:fake});

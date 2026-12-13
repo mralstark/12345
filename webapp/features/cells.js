@@ -6,7 +6,7 @@ import {
   api
 } from "../core/http.js";
 import {
-  canEdit, dateRu, esc, fail, isoToRuDate, ruDateToIso,
+  canEdit, dateRu, esc, fail,
   toast
 } from "../ui/format.js";
 import {
@@ -20,7 +20,7 @@ import {
 import {
   clearReportCell, openContextReport,
   returnToCell
-} from "./reports.js";
+} from "../core/report-navigation.js";
 import {
   iconLeader
 } from "./regions.js";
@@ -32,27 +32,12 @@ async function renderCells(gen) {
   if (needRegion(gen)) return;
   const data = await api('/cells?region_id=' + state.regionId);
 
-  // Раньше руководитель, счётчик состава и ближайшее мероприятие слипались
-  // в одну серую строку через «·» — взгляду не за что зацепиться. Бюджета
-  // тут больше нет вовсе: денег на ячейки не расписывают.
   const rows = data.items.length ? data.items.map((cell) =>
     '<button type="button" class="card cell" data-cell="' + cell.id + '">' +
     '<span class="cell__head"><span class="cell__name">' + esc(cell.name) + '</span>' +
     tabIcon('chevron') + '</span>' +
-
-    '<span class="cell__line">' +
-    '<span class="cell__chip' + (cell.leader_name ? '' : ' cell__chip--empty') + '">' +
-    esc(cell.leader_name ? cell.leader_name.trim()[0].toUpperCase() : '—') + '</span>' +
-    '<span class="' + (cell.leader_name ? '' : 'row__sub') + '">' +
-    esc(cell.leader_name || 'Руководитель не назначен') + '</span></span>' +
-    '<span class="cell__line row__sub">' + esc(cellStatusLabel(cell.formation_status)) + '</span>' +
-
-    '<span class="cell__line row__sub">' + iconPeople() + declChelovek(cell.members_total) + ' в составе</span>' +
-
-    (cell.next_event
-      ? '<span class="cell__line row__sub">' + iconCalendar() +
-        esc(cell.next_event.title) + ' — ' + dateRu(cell.next_event.date) + '</span>'
-      : '') +
+    '<span class="cell__line row__sub"><span>' + declChelovek(cell.members_total) + ' в составе</span>' +
+    (cell.leader_name ? '' : '<span class="cell__vacancy">Без руководителя</span>') + '</span>' +
     '</button>').join('') : '';
 
   setView('<div class="btn-row management-actions"><button type="button" class="btn btn--ghost" id="cellsReport">' +
@@ -73,16 +58,6 @@ async function renderCells(gen) {
 const cellStatuses = {registered:'Зарегистрированная ячейка', administration_support:'Поддержка администрации', forming:'В процессе формирования'};
 function cellStatusLabel(value) { return cellStatuses[value] || 'Статус не указан'; }
 
-function iconPeople() {
-  return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" class="cell__icon">' +
-    '<circle cx="9" cy="8" r="3.2"></circle><path d="M3 20a6 6 0 0 1 12 0M16 5.2a3.2 3.2 0 0 1 0 5.6M18 20a6 6 0 0 0-3-5.2"></path></svg>';
-}
-
-function iconCalendar() {
-  return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" class="cell__icon">' +
-    '<rect x="3" y="5" width="18" height="16" rx="2"></rect><path d="M3 10h18M8 3v4M16 3v4"></path></svg>';
-}
-
 function declChelovek(n) {
   const tail = n % 100 >= 11 && n % 100 <= 14 ? 0 : n % 10;
   return n + (tail === 1 ? ' человек' : (tail >= 2 && tail <= 4 ? ' человека' : ' человек'));
@@ -96,11 +71,11 @@ async function cellDetail(cellId, initialTab = 'members') {
   const checkpoint = pendingUiCheckpoint();
   const cell = await api('/cells/' + cellId);
   if (!isUiCheckpointCurrent(checkpoint)) return;
-  const editable = canEdit();
+  const editable = canEdit() && !state.me.impersonated_by && state.me.role !== 'cell_leader';
   // Назначение руководителя ячейки — только настоящему руководителю
   // отделения (и superuser), не руководителю самой ячейки, даже если тому
   // формально можно править название (см. api/routers/cells.py).
-  const canAssignCellLeader = state.me.role === 'leader' || state.me.role === 'superuser';
+  const canAssignCellLeader = editable && (state.me.role === 'leader' || state.me.role === 'superuser');
   let tab = initialTab;
   let editing = false;
 
@@ -175,7 +150,8 @@ async function cellDetail(cellId, initialTab = 'members') {
     const body = document.getElementById('cellBody');
     if (!body) return;
     body.innerHTML = head() + '<div class="field"><label for="cellFormationStatus">Статус ячейки</label>' +
-      (editable && state.me.role !== 'cell_leader' ? '<select id="cellFormationStatus"><option value="">Не указан</option>' + Object.entries(cellStatuses).map(([id,label]) => '<option value="' + id + '"' + (cell.formation_status === id ? ' selected' : '') + '>' + esc(label) + '</option>').join('') + '</select>' : '<p>' + esc(cellStatusLabel(cell.formation_status)) + '</p>') + '</div>' + tabsHtml() +
+      (editable ? '<select id="cellFormationStatus"><option value="">Не указан</option>' + Object.entries(cellStatuses).map(([id,label]) => '<option value="' + id + '"' + (cell.formation_status === id ? ' selected' : '') + '>' + esc(label) + '</option>').join('') + '</select>' : '<p>' + esc(cellStatusLabel(cell.formation_status)) + '</p>') + '</div>' +
+      (cell.next_event ? '<p class="row__sub">Ближайшее мероприятие · ' + esc(cell.next_event.title) + ' · ' + dateRu(cell.next_event.date) + '</p>' : '') + tabsHtml() +
       (tab === 'members' ? membersHtml()
         : tab === 'events' ? eventsHtml()
           : editing ? vkForm() : linksHtml());
@@ -285,16 +261,4 @@ function cellLeaderPicker(cell, onDone) {
     });
 }
 
-// Из какого кабинета смотрят «Задачи». В личном это почтовый ящик: работу
-// там получают, а не раздают. Сервер решает то же самое сам
-// (api/routers/tasks.py), это лишь говорит ему, откуда пришли.
-function syncDateInputs(textId, calendarId) {
-  const text = document.getElementById(textId), calendar = document.getElementById(calendarId);
-  calendar.addEventListener('change', () => { text.value = isoToRuDate(calendar.value); });
-  text.addEventListener('input', () => { calendar.value = ruDateToIso(text.value.trim()) || ''; });
-}
-
-export {
-  renderCells,
-  syncDateInputs
-};
+export { renderCells };

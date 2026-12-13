@@ -138,9 +138,13 @@ async def search_publications(
     terms = normalize(query).split()
     for item in result["items"]:
         if item["content_kind"] == "article":
-            preview = " ".join((item["article_title"] or "", item["article_summary"] or "", item["byline"] or ""))
+            # The summary is truncated to three lines in the article card.
+            preview = " ".join((item["article_title"] or "", item["byline"] or ""))
         else:
-            preview = (item["text"] or "")[:400]
+            # A long post is clamped by line count on the client. A match
+            # even near the start can be below the fold on a narrow phone.
+            body = item["text"] or ""
+            preview = body if len(body) <= 400 else ""
         visible_text = normalize(preview)
         item["search_excerpt"] = excerpts[item["id"]] if any(term not in visible_text for term in terms) else ""
     result.update(has_more=has_more, next_offset=offset + len(matches) if has_more else None)

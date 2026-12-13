@@ -11,16 +11,13 @@ import {
   toast
 } from "../ui/format.js";
 import {
-  STALE_RENDER, on, requestNavigation, screenScopeKey, setView, startRender,
+  STALE_RENDER, ensureWorkspace, on, requestNavigation, screenScopeKey, setView, startRender,
   viewGen
 } from "../core/navigation.js";
 import {
   closeModal, confirmAction,
   modal
 } from "../ui/dialogs.js";
-import {
-  ensureWorkspace
-} from "./finance.js";
 
 
 // --- Академия: утверждённые материалы ----------------------------------------
@@ -135,12 +132,19 @@ async function renderAcademy(gen) {
   const empty = section === 'library'
     ? '<div class="academy-empty">' + tabIcon('book') + '<h2>Книг пока нет</h2></div>'
     : '<div class="academy-empty">' + tabIcon('documents') + '<h2>Словарь пока пуст</h2></div>';
-  const bookRows = books.map((book) => '<article class="academy-book" data-academy-search-text="' + esc(book.title) + '">' +
-    '<span class="academy-book__icon" aria-hidden="true">' + tabIcon('book') + '</span>' +
-    '<div class="academy-book__main"><h2><button class="academy-book__title" type="button" data-academy-book="' + book.id + '">' + esc(book.title) + '</button></h2><p class="row__sub">PDF · ' +
-    esc(book.size_bytes < 1024 * 1024 ? Math.max(1, Math.ceil(book.size_bytes / 1024)) + ' КБ' : (book.size_bytes / (1024 * 1024)).toLocaleString('ru-RU', {maximumFractionDigits:1}) + ' МБ') + '<span data-book-recent="' + book.id + '"' + (book.id === recentlyOpenedBooks.get(scope) ? '' : ' hidden') + '> · Запрошено скачивание</span></p></div>' +
-    '<button type="button" class="btn btn--ghost btn-icon academy-book__download" data-academy-book="' + book.id +
-    '" aria-label="' + esc('Скачать PDF: ' + book.title) + '" title="Скачать PDF">' + tabIcon('download') + '</button></article>').join('');
+  const bookRows = books.map(book => {
+    const size = book.size_bytes < 1024 * 1024
+      ? Math.max(1, Math.ceil(book.size_bytes / 1024)) + ' КБ'
+      : (book.size_bytes / (1024 * 1024)).toLocaleString('ru-RU', {maximumFractionDigits:1}) + ' МБ';
+    const titleId = 'academyBookTitle-' + book.id;
+    return '<article class="academy-book" data-academy-search-text="' + esc(book.title) + '">' +
+      '<h2 aria-labelledby="' + titleId + '"><button class="academy-book__title" type="button" data-academy-book="' + book.id + '" aria-haspopup="dialog">' +
+      '<span class="academy-book__icon" aria-hidden="true">' + tabIcon('book') + '</span>' +
+      '<span class="academy-book__main"><span id="' + titleId + '">' + esc(book.title) + '</span>' +
+      '<span class="row__sub">Скачать PDF · ' + esc(size) + '<span data-book-recent="' + book.id + '"' +
+      (book.id === recentlyOpenedBooks.get(scope) ? '' : ' hidden') + '> · Запрошено скачивание</span></span></span>' +
+      '<span class="academy-book__download" aria-hidden="true">' + tabIcon('download') + '</span></button></h2></article>';
+  }).join('');
   const terms = vocabulary.map((item) => '<div class="academy-term" data-academy-search-text="' + esc(item.term + ' ' + item.definition) + '"><dt>' + esc(item.term) +
     '</dt><dd>' + esc(item.definition) + '</dd></div>').join('');
   let ballMaterials = '', course, courseModule;

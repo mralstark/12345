@@ -11,7 +11,7 @@ from httpx import ASGITransport, AsyncClient
 
 from api.main import app
 from config import APP_TIMEZONE
-from database.models import EVENT_STATUS_CANCELLED, ROLE_PARTICIPANT, Member, User
+from database.models import EVENT_STATUS_CANCELLED, ROLE_PARTICIPANT, Event, Member, User
 from tests.conftest import login
 from utils.tz import today
 
@@ -36,6 +36,61 @@ async def _make_event(client, region_id, title="Собрание отделен�
     )
     assert created.status_code == 200, created.text
     return created.json()
+
+
+async def test_nearest_event_link_month_and_continuation_respect_membership(client, session, world, participant):
+    day = today()
+    events = [Event(title=f"Встреча {index}", region_id=world["moscow"].id,
+                    date=day + timedelta(days=index)) for index in range(201)]
+    other = Event(title="Другой регион", region_id=world["tula"].id, date=day)
+    session.add_all([*events, other])
+    await session.commit()
+    login(participant)
+    path = "/api/events/mine"
+    first = (await client.get(path, params={"scope": "upcoming"})).json()
+    assert first["seen_cursor"] == 0
+    assert [row["id"] for row in first["items"]] == [item.id for item in events[:200]]
+    last = (await client.get(path, params={"scope": "upcoming", **first["next_page"]})).json()
+    assert [row["id"] for row in last["items"]] == [events[-1].id]
+    assert last["next_page"] is None
+    assert last["seen_cursor"] == events[-1].id
+    for event in (events[0], events[-1], other):
+        response = await client.get(path, params={"scope": "all", "event_id": event.id})
+        rows = response.json()["items"]
+        assert response.json()["seen_cursor"] == 0
+        assert [(row["id"], row["going"]) for row in rows] == ([] if event is other else [(event.id, None)])
+    window = {"scope": "all", "start_date": day, "end_date": day + timedelta(days=41)}
+    response = await client.get(path, params=window)
+    assert {row["id"] for row in response.json()["items"]} == {item.id for item in events[:42]}
+    for end in (day - timedelta(days=1), day + timedelta(days=42)):
+        assert (await client.get(path, params={**window, "end_date": end})).status_code == 422
+
+
+async def test_event_cursor_survives_deletion_and_acknowledges_only_complete_list(client, session, world, participant):
+    from datetime import time
+    region = world["moscow"].id
+    events = [Event(title=f"Встреча {index}", region_id=region, date=today(),
+                    time=time(12) if index else None) for index in range(201)]
+    session.add_all(events)
+    await session.commit()
+    queries = [(participant, "/api/events/mine", {}), (world["leader_moscow"], "/api/events", {"region_id":region})]
+    pages = []
+    for user, path, params in queries:
+        login(user)
+        first = (await client.get(path, params=params)).json()
+        assert not first["seen_cursor"]
+        assert first["items"][-1]["id"] == events[-1].id
+        pages.append(first["next_page"])
+    await session.delete(events[1])
+    new_event = Event(title="Позднее поступление", region_id=region, date=today(), time=time(10))
+    session.add(new_event)
+    await session.commit()
+    for (user, path, params), cursor in zip(queries, pages):
+        login(user)
+        last = (await client.get(path, params={**params, **cursor})).json()
+        assert [row["id"] for row in last["items"]] == [events[0].id]
+        assert last["seen_cursor"] == events[-1].id < new_event.id
+        assert last["next_page"] is None
 
 
 async def test_participant_sees_only_own_region_without_budget(client, world, participant):
