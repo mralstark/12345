@@ -1,8 +1,8 @@
 // One small displacement map shared by the dock and standalone controls.
 // Only the backdrop is refracted. Text, icons and the moving pill stay sharp.
 function prepareGlass() {
-  const map = document.querySelector('#glass-bend feImage');
-  if (!map || !window.SVGFEDisplacementMapElement ||
+  const filter = document.getElementById('glass-bend');
+  if (!filter || !window.SVGFEDisplacementMapElement ||
       !CSS.supports('backdrop-filter', 'blur(5px) url("#glass-bend")') ||
       document.documentElement.classList.contains('lightweight-glass')) return;
 
@@ -26,7 +26,14 @@ function prepareGlass() {
     }
   }
   context.putImageData(normals, 0, 0);
+  // An empty feImage can start a request for the document before it has a URL.
+  const map = document.createElementNS(filter.namespaceURI, 'feImage');
   map.setAttribute('href', canvas.toDataURL());
+  map.setAttribute('width', '100%');
+  map.setAttribute('height', '100%');
+  map.setAttribute('preserveAspectRatio', 'none');
+  map.setAttribute('result', 'normal');
+  filter.prepend(map);
   document.documentElement.style.setProperty('--glass-bend', 'url("#glass-bend")');
 }
 

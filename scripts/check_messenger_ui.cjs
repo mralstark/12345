@@ -155,6 +155,10 @@ async function main() {
       await replying.locator('.chat-reply-quote').waitFor({state:'detached'});
       const actions = await msgMenu(p, sample);
       await actions.getByRole('button', {name: '👍', exact: true}).click();
+      // The recipient may see the update before the sender finishes syncing.
+      // Finish both sides before the next scenario interrupts the sender's network.
+      await actions.waitFor({state: 'hidden'});
+      await findItem(p, sample).getByRole('button', {name: '👍 1', exact: true}).waitFor();
       await l.room.getByRole('button', {name: '👍 1', exact: true}).waitFor();
     });
     await check('M03/M09 · Потерянный ACK и перезагрузка', async () => {
