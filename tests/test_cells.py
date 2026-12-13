@@ -253,11 +253,6 @@ async def test_cell_leader_events_and_finance_scoped(client, session, world):
                       date=tz_today() + timedelta(days=17))
     regional_event = Event(region_id=region_id, cell_id=None, title="Региональный форум",
                            date=tz_today() + timedelta(days=19))
-    birthday = tz_today() + timedelta(days=2)
-    session.add_all([
-        Member(region_id=region_id, cell_id=cell_id, full_name="Участник ячейки", birth_date=birthday),
-        Member(region_id=region_id, cell_id=None, full_name="Другой участник", birth_date=birthday),
-    ])
     session.add_all([own_event, regional_event])
     await session.commit()
 
@@ -304,6 +299,11 @@ async def test_cell_leader_dashboard_scoped(client, session, world):
     научен сужению по ячейке и показывал баланс/мероприятия всего региона."""
     region_id = world["moscow"].id
     cell_id = world["mgimo"].id
+    birthday = (tz_today() + timedelta(days=2)).replace(year=2000)
+    session.add_all([
+        Member(region_id=region_id, cell_id=cell_id, full_name="Участник ячейки", birth_date=birthday),
+        Member(region_id=region_id, cell_id=None, full_name="Другой участник", birth_date=birthday),
+    ])
 
     # От сегодня, а не календарным числом: проверяется список предстоящих, а
     # записанная числом «будущая» дата однажды становится прошлым, и тест
