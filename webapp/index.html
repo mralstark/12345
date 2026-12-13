@@ -12,13 +12,13 @@
     .entry-shell{color-scheme:dark;background:#181818;color:#f6f6f6;font:16px/1.5 -apple-system,system-ui,Roboto,sans-serif}
     .entry-shell body{margin:0}.entry-shell [hidden],.entry-shell :is(.bottom-nav,.skip-link,.intro__bg,.intro__scrim,.intro__caption,.intro__greeting,.intro--hidden),.entry-shell #view>.loader{display:none!important}
     .entry-shell .intro__startup{padding:18vh 24px;text-align:center}.entry-shell main{max-width:28rem;margin:0 auto;padding:clamp(36px,12vh,110px) 16px}
-    .entry-shell:has(.browser-login){background:linear-gradient(160deg,#14141482,#14141482),#181818 url('/static/backgrounds/entry-graphite.webp') center/cover fixed}
-    .entry-shell .browser-login{background:#2b2b2bae;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);padding:clamp(20px,6vw,36px);border-radius:24px;box-shadow:0 12px 32px #0003}
+    .entry-shell:has(.browser-login){background:linear-gradient(160deg,#14141475,#14141475),#181818 url('/static/backgrounds/entry-graphite.webp') center/cover fixed}
+    .entry-shell .browser-login{background:#62626240;backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);padding:clamp(20px,6vw,36px);border-radius:24px;box-shadow:0 12px 32px #0003}
     .entry-shell .browser-login__brand{display:flex;align-items:center;gap:14px}.entry-shell .browser-login__brand img{width:50px;height:53px;object-fit:contain}
     .entry-shell h1{font:400 clamp(31px,6vw,42px)/1.08 EntryForum,Georgia,serif;margin:0}.entry-shell p{margin:16px 0}
-    .entry-shell .btn,.entry-shell a{font:inherit}.entry-shell .btn{display:flex;align-items:center;justify-content:center;width:100%;box-sizing:border-box;min-height:48px;background:#ffb873e3;color:#2a190d;border:0;border-radius:15px;font-weight:600;text-align:center;text-decoration:none;padding:10px 12px;cursor:pointer;margin-top:8px}
-    .entry-shell .btn:disabled{opacity:.55}.entry-shell .btn--ghost,.entry-shell .btn--vk{background:#ffffff1a;color:#f6f6f6}.entry-shell .public-join{display:inline-flex;align-items:center;min-height:44px;color:#ffca98;margin-top:5px;text-underline-offset:3px}.entry-shell :focus-visible{outline:2px solid #ffc088;outline-offset:3px}
-    @media (prefers-reduced-transparency:reduce),(prefers-contrast:more){.entry-shell:has(.browser-login){background:#181818}.entry-shell .browser-login{background:#2b2b2b;backdrop-filter:none;-webkit-backdrop-filter:none;box-shadow:none}}
+    .entry-shell .btn,.entry-shell a{font:inherit}.entry-shell .btn{display:flex;align-items:center;justify-content:center;width:100%;box-sizing:border-box;min-height:48px;background:#ffc588ad;color:#211307;border:0;border-radius:15px;font-weight:600;text-align:center;text-decoration:none;padding:10px 12px;cursor:pointer;margin-top:8px}
+    .entry-shell .btn:disabled{opacity:.55}.entry-shell .btn--ghost,.entry-shell .btn--vk{background:#ffffff14;color:#f6f6f6}.entry-shell .public-join{display:inline-flex;align-items:center;min-height:44px;color:#ffca98;margin-top:5px;text-underline-offset:3px}.entry-shell :focus-visible{outline:2px solid #ffc088;outline-offset:3px}
+    @media (prefers-reduced-transparency:reduce),(prefers-contrast:more){.entry-shell:has(.browser-login){background:#181818}.entry-shell .btn{background:#f4b578}.entry-shell .btn--ghost,.entry-shell .btn--vk{background:#383838}.entry-shell .browser-login{background:#2b2b2b;backdrop-filter:none;-webkit-backdrop-filter:none;box-shadow:none}}
   </style>
   <link data-workspace-style href="/static/styles.css" />
   <link data-workspace-style href="/static/ball.css" />
@@ -66,7 +66,14 @@
   <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
     <defs>
       <filter id="glass-bend" x="0%" y="0%" width="100%" height="100%" color-interpolation-filters="sRGB">
-        <feDisplacementMap in="SourceGraphic" in2="normal" scale="14" xChannelSelector="R" yChannelSelector="G" />
+        <feDisplacementMap in="SourceGraphic" in2="normal" scale="21" xChannelSelector="R" yChannelSelector="G" />
+      </filter>
+      <filter id="glass-tone" x="0%" y="0%" width="100%" height="100%" color-interpolation-filters="sRGB">
+        <feComponentTransfer>
+          <feFuncR type="table" tableValues="0 .25 .34 .39 .44"/>
+          <feFuncG type="table" tableValues="0 .25 .34 .39 .44"/>
+          <feFuncB type="table" tableValues="0 .25 .34 .39 .44"/>
+        </feComponentTransfer>
       </filter>
     </defs>
   </svg>

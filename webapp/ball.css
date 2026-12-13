@@ -115,7 +115,7 @@ body[data-liquid-glass] .ball-course {
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   :where(html:not(.lightweight-glass)) body[data-liquid-glass]:where(:not([data-glass-opaque="true"])) .ball-course {
     --course-panel-face: var(--liquid-panel);
-    --course-panel-frost: blur(5px) saturate(1.1);
+    --course-panel-frost: var(--glass-frost);
   }
 }
 
@@ -129,21 +129,23 @@ body[data-liquid-glass] .ball-course :is(.course-list, .course-answer:not(:empty
 }
 
 body[data-liquid-glass] .course-resume {
-  background: linear-gradient(var(--liquid-lens-face), var(--liquid-lens-face)), var(--liquid-glass-solid);
+  background: var(--accent-soft);
 }
 
 body[data-liquid-glass] .course-play {
-  color: var(--liquid-lens-ink);
-  background: linear-gradient(var(--liquid-lens-face), var(--liquid-lens-face)), var(--liquid-glass-solid);
+  color: var(--primary-ink);
+  background: var(--primary-fill);
+  -webkit-backdrop-filter: var(--glass-control-frost);
+  backdrop-filter: var(--glass-control-frost);
   box-shadow: var(--liquid-glass-bevel);
 }
 
 body[data-liquid-glass] :is(.course-playback button, .course-retry-frame) {
-  background: var(--liquid-glass-solid);
+  background: var(--liquid-glass-tint);
 }
 
 body[data-liquid-glass] :is(.course-playback, .course-marks) [aria-pressed='true'] {
-  background: linear-gradient(var(--liquid-lens-face), var(--liquid-lens-face)), var(--liquid-glass-solid);
+  background: var(--liquid-lens-face);
   color: var(--liquid-lens-ink);
 }
 

@@ -1,5 +1,5 @@
-// One small displacement map shared by the dock and standalone controls.
-// Only the backdrop is refracted. Text, icons and the moving pill stay sharp.
+// Share one static displacement map across panels, controls and sliding lenses.
+// Only the backdrop is refracted. Text and icons stay sharp.
 function prepareGlass() {
   const filter = document.getElementById('glass-bend');
   if (!filter || !window.SVGFEDisplacementMapElement ||
@@ -12,10 +12,10 @@ function prepareGlass() {
   const context = canvas.getContext('2d');
   if (!context) return;
   const normals = context.createImageData(size, size);
-  // Neutral in the centre. Sample up to 7 CSS pixels inward at the edges.
+  // Concentrate the bend near the perimeter. The centre stays optically flat.
   const axis = Array.from({length: size}, (_, i) => {
     const position = 2 * i / (size - 1) - 1;
-    return 127.5 * (1 - position ** 7);
+    return 127.5 * (1 - position ** 5);
   });
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
@@ -35,6 +35,8 @@ function prepareGlass() {
   map.setAttribute('result', 'normal');
   filter.prepend(map);
   document.documentElement.style.setProperty('--glass-bend', 'url("#glass-bend")');
+  // Preserve the texture in shadows but compress highlights under floating text.
+  document.documentElement.style.setProperty('--glass-tone', 'url("#glass-tone")');
 }
 
 try { prepareGlass(); } catch (_) { /* Privacy-restricted WebViews keep native blur. */ }

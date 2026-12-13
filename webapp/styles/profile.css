@@ -57,7 +57,7 @@
   inline-size: 30px;
   block-size: 30px;
   border-radius: 50%;
-  background: var(--button);
+  background: var(--primary-fill);
   color: var(--button-text);
 }
 .profile-avatar__edit .tab__icon { inline-size: 16px; block-size: 16px; stroke-width: 2; }

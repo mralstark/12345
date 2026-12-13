@@ -1,6 +1,6 @@
 /* Material accents on controls that have their own legacy backgrounds. */
-body[data-liquid-glass] :is(.funding-toolbar, .report-choice__value) {
-  background: var(--field-bg);
+.product-ui[data-liquid-glass] :is(.funding-toolbar, .report-choice__value) {
+  background: var(--liquid-glass-tint);
   color: var(--liquid-glass-ink);
 }
 
@@ -15,7 +15,7 @@ body[data-liquid-glass] :is(.funding-entry, .funding-pagination, .funding-histor
 }
 
 body[data-liquid-glass] .funding-warning {
-  background: linear-gradient(var(--liquid-lens-face), var(--liquid-lens-face)), var(--liquid-glass-solid);
+  background: var(--accent-soft);
   border-color: transparent;
 }
 

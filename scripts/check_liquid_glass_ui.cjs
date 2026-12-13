@@ -84,7 +84,8 @@ async function geometry(page, scene, modal = false) {
     if (document.documentElement.scrollWidth > viewport + 1) problems.push('Экран шире окна');
     if (document.querySelector('.topbar')) problems.push('Верхняя панель осталась в приложении');
     const surfaces = ['.bottom-nav', '.tabs__marker', '.glass-segments', '.segment-selection',
-      '.period-selector__stepper', '.card', '.modal', '.post', '.chat-list', '.chat-details', '.chat-bubble'];
+      '.period-selector__stepper', '.card', '.modal', '.post', '.chat-list', '.chat-details', '.chat-bubble',
+      '.chat-composer', '.chat-send', '.btn', '.btn-icon', '.management-shortcut', '.work-queue__item'];
     function checkSurface(node, pseudo) {
       const style = getComputedStyle(node, pseudo);
       if (pseudo && style.content === 'none') return;
@@ -223,7 +224,7 @@ async function geometry(page, scene, modal = false) {
   return { scene, ...result };
 }
 
-// Samples a solid base and a flat CSS overlay made of two equal gradient stops.
+// Check the extremes of the background visible through a translucent button.
 async function surface(page, selector, foregroundSelector = selector) {
   return page.evaluate(async ({ selector, foregroundSelector }) => {
     const element = document.querySelector(selector);
@@ -260,23 +261,30 @@ async function surface(page, selector, foregroundSelector = selector) {
     const solid = rgba(appearance.background);
     const stops = appearance.backgroundImage.match(/rgba?\([^)]*\)/g) || [];
     const flatOverlay = stops.length === 2 && stops[0] === stops[1] && appearance.backgroundImage.startsWith('linear-gradient(');
-    const background = flatOverlay ? over(rgba(stops[0]), solid) : solid.slice(0, 3);
-    const [light, dark] = [luminance(over(rgba(appearance.color), background)), luminance(background)].sort((a, b) => b - a);
+    const text = rgba(appearance.color);
+    const contrastAt = base => {
+      const behind = over(solid, [base,base,base]);
+      const bg = flatOverlay ? over(rgba(stops[0]), behind) : behind;
+      const foreground = luminance(over(text, bg)), backdrop = luminance(bg);
+      return {delta: foreground - backdrop, ratio: (Math.max(foreground, backdrop) + .05) / (Math.min(foreground, backdrop) + .05)};
+    };
+    const black = contrastAt(0), white = contrastAt(255);
+    const contrast = black.delta * white.delta <= 0 ? 1 : Math.min(black.ratio, white.ratio);
     return {
       theme: document.documentElement.dataset.theme,
       ...appearance,
       alpha: solid[3],
       flatOverlay,
-      contrast: Number(((light + 0.05) / (dark + 0.05)).toFixed(2)),
+      contrast: Number(contrast.toFixed(2)),
     };
   }, { selector, foregroundSelector });
 }
 
-async function readable(page, selector, foreground, expectsOverlay = false) {
+async function readable(page, selector, foreground, glassButton = false) {
   const styles = await surface(page, selector, foreground);
-  assert.equal(styles.alpha, 255, selector + ' — непрозрачная основа');
-  assert.equal(styles.flatOverlay, expectsOverlay, selector + ' — ожидаемый вид поверхности');
-  if (!expectsOverlay) assert.equal(styles.backgroundImage, 'none', selector);
+  if (glassButton) assert(styles.alpha > 0 && styles.alpha <= 205, selector + ' — сквозь кнопку должен быть виден фон');
+  else assert.equal(styles.alpha, 255, selector + ' — непрозрачная основа');
+  assert.equal(styles.backgroundImage, 'none', selector);
   assert(styles.contrast >= 4.5, selector + ' — контраст ' + styles.contrast);
   return styles;
 }
@@ -378,7 +386,7 @@ async function checkChat(page, output, width) {
   const result = await themes(page, async () => ({
     message: await readable(page, ownBubble, ownBubble + ' .chat-body'),
     composer: await readable(page, '.chat-composer textarea'),
-    send: await readable(page, '.chat-composer .chat-send:enabled'),
+    send: await readable(page, '.chat-composer .chat-send:enabled', undefined, true),
   }));
   await field.clear();
   assert.notEqual(result.dark.message.color, result.light.message.color, 'Тема меняет цвет реплики');
@@ -456,7 +464,7 @@ async function checkBall(page, output, width) {
     return bounds.height >= 43.5 && bounds.left >= parent.left - 1 && bounds.right <= parent.right + 1;
   });
   assert(fits, 'Кнопка видеокурса целиком помещается в обложке');
-  const fallbacks = await opaque(page, ['.course-cover']);
+  const fallbacks = await opaque(page, ['.course-cover', '.course-cover .course-play']);
   await page.screenshot({ path: path.join(output, 'participant-ball-' + width + '.png'), animations: 'disabled' });
   return { scene: 'participant-ball', viewport: width, themes: result, fallbacks };
 }
@@ -469,7 +477,8 @@ async function participantScreens(page, output, result, ball) {
   if (width === 320 || width === 390) {
     await page.screenshot({ path: path.join(output, 'participant-news-' + width + '.png'), animations: 'disabled' });
   }
-  result.push({ ...await geometry(page, 'participant-news'), fallbacks: await opaque(page, ['#tabs']) });
+  result.push({ ...await geometry(page, 'participant-news'), fallbacks: await opaque(page,
+    ['#tabs', '#tabs .tabs__marker', '.post', '.feed-filters', '.feed-filters .segment-selection']) });
   await goTo(page, 'tasks', '.tasks-search');
   result.push(await geometry(page, 'participant-tasks'));
   await goTo(page, 'character', '.academy-layout');
@@ -479,7 +488,9 @@ async function participantScreens(page, output, result, ball) {
   });
   assert(result.at(-1).actionCount > 0, 'Есть действия разделов Академии');
   await goTo(page, 'profile', '#pEdit');
-  result.push(await geometry(page, 'participant-profile'));
+  result.push({ ...await geometry(page, 'participant-profile'),
+    colors: await themes(page, () => readable(page, '#pEdit', undefined, true)),
+    fallbacks: await opaque(page, ['#pEdit']) });
   await goTo(page, 'myEvents', '#calRootMine .calendar__grid');
   result.push(await geometry(page, 'participant-events'));
   if (ball) result.push(await checkBall(page, output, width));
