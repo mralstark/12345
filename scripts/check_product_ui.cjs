@@ -741,7 +741,12 @@ async function scenario(browser, role, membership, width, variant = 'content', o
       assert.equal(catalogue.status(), 200);
       assert.deepEqual(catalogueReads().map(request => request.path), [booksPath]);
       assert.equal(await books.count(), 0, 'Catalogue rows must wait for the fresh account context');
-      assert.equal(await root.locator('.section-skeleton').count(), 1);
+      // Same cabinet as the feed. Keep the previous view visible but inert,
+      // exactly as for privateLoading. A scope change uses the skeleton.
+      assert.equal(await root.getAttribute('aria-busy'), 'true');
+      assert(await root.evaluate(node => node.inert));
+      assert(await root.locator('#feedRecent').isVisible());
+      assert.equal(await page.locator('.page-loading[role="status"]').count(), 1);
     } finally { release(); }
     await books.first().waitFor();
     evidence.contextGatesCatalogue = true;
