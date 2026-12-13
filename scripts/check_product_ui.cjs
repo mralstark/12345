@@ -156,7 +156,11 @@ async function scenario(browser, role, membership, width, variant = 'content', o
     hasTouch: Boolean(options.touchCheck || options.searchBack), isMobile: Boolean(options.touchCheck || options.searchBack) });
   await context.addInitScript(searchHost => {
     if (searchHost === 'browser') return;
-    window.Telegram = { WebApp: { initData: 'synthetic-only', ready() {}, expand() {}, onEvent() {},
+    window.Telegram = { WebApp: { initData: 'synthetic-only', ready() {}, expand() {},
+      onEvent(name, fn) { if (name === 'themeChanged') this.themeChanged = fn; },
+      setHeaderColor(color) { this.header = color; },
+      setBackgroundColor(color) { this.background = color; },
+      setBottomBarColor(color) { this.bottom = color; },
       isVersionAtLeast(version) { return searchHost === 'telegram' && Number(version) <= 8; }, openLink() {},
       BackButton: { isVisible: false, onClick(fn) {this.callback = fn;}, offClick() {}, show() { this.isVisible = true; }, hide() { this.isVisible = false; } },
     } };
@@ -483,6 +487,41 @@ async function scenario(browser, role, membership, width, variant = 'content', o
     return {dock: dockState, filter: filterState};
   }
 
+  async function checkSliderDrags() {
+    const device = await context.newCDPSession(page);
+    const touch = (type, point) => device.send('Input.dispatchTouchEvent', {type, touchPoints:point ? [point] : []});
+    const center = async selector => {
+      const {x, y, width, height} = await page.locator(selector).boundingBox();
+      return {x:x + width / 2, y:y + height / 2};
+    };
+    async function drag(from, to, marker, cancel) {
+      const start = await center(from), end = await center(to);
+      const half = {x:(start.x + end.x) / 2, y:start.y};
+      await touch('touchStart', start);
+      await touch('touchMove', half);
+      await page.waitForFunction(({marker, x}) => {
+        const box = document.querySelector(marker).getBoundingClientRect();
+        return Math.abs(box.left + box.width / 2 - x) < 4;
+      }, {marker, x:half.x}, {timeout:3000});
+      assert(await page.locator(from).evaluate(node => node.matches('[aria-current="page"],[aria-pressed="true"]')),
+        'The preview must leave the current screen or filter selected until release');
+      await touch('touchMove', end);
+      await touch(cancel ? 'touchCancel' : 'touchEnd');
+      await settleMotion();
+    }
+    try {
+      const all = '[data-task-filter="all"]', active = '[data-task-filter="active"]';
+      await drag(all, active, '.tasks-filters .segment-selection', true);
+      assert.equal(await page.locator(all).getAttribute('aria-pressed'), 'true');
+      assertSelectionGeometry(await selectionGeometry(page.locator('.tasks-filters'), '[aria-pressed="true"]', '.segment-selection'), 'Cancelled filter');
+      await drag(all, active, '.tasks-filters .segment-selection', false);
+      assert.equal(await page.locator(active).getAttribute('aria-pressed'), 'true');
+      await drag('#tabs [data-tab="tasks"]', '#tabs [data-tab="home"]', '#tabs .tabs__marker', false);
+      await page.locator('#view[data-screen="home"]').waitFor();
+      assertSelectionGeometry(await selectionGeometry(page.locator('#tabs'), '[aria-current="page"]', '.tabs__marker'), 'Dragged dock');
+    } finally { await device.detach(); }
+  }
+
   async function runHoverChecks() {
     const evidence = microProgress = { mode: 'hover', loadedAssets, buttons: [] };
     assert(await page.evaluate(() => matchMedia('(hover:hover)').matches), 'Use a hover-capable desktop context');
@@ -515,7 +554,7 @@ async function scenario(browser, role, membership, width, variant = 'content', o
     await inspect('#pCancel', 'ghost-cancel'); await inspect('#pSave', 'primary-save');
     await page.locator('#pCancel').click(); await page.locator('#pEditPhoto').click();
     await page.locator('#pAvatarDrop').click(); await page.locator('#confirmYes').waitFor();
-    await inspect('#confirmYes', 'danger-confirm', 'rgb(255, 181, 171)'); await page.locator('#confirmNo').click();
+    await inspect('#confirmYes', 'danger-confirm', 'rgb(255, 170, 167)'); await page.locator('#confirmNo').click();
     evidence.selection = await checkSelectionMaterials(false);
     await inspect('[data-task-filter="all"]','selected-task-filter');
     assert.equal(requests.filter(request => request.method === 'DELETE').length, 0, 'Hover must not delete the avatar');
@@ -689,6 +728,37 @@ async function scenario(browser, role, membership, width, variant = 'content', o
   }
 
   async function runMicroInteractions() {
+    if (options.themeSync) {
+      async function expectTheme(theme) {
+        const colors = await page.evaluate(() => {
+          const app = window.Telegram.WebApp;
+          return [document.documentElement.dataset.theme, document.querySelector('meta[name="theme-color"]').content,
+            app.header, app.background, app.bottom];
+        });
+        const color = theme === 'dark' ? '#0e1621' : '#f2f4f8';
+        assert.deepEqual(colors, [theme, color, color, color, color]);
+      }
+      const hostTheme = theme => page.evaluate(value => {
+        const host = window.Telegram.WebApp;
+        host.colorScheme = value;
+        host.themeChanged();
+      }, theme);
+      await expectTheme('dark');
+      await page.locator('.home-profile').tap();
+      await page.locator('#profileAppearance .segment-selection').waitFor();
+      await hostTheme('light');
+      await expectTheme('dark');
+      await page.locator('[data-appearance="system"]').tap();
+      await expectTheme('light');
+      await hostTheme('dark');
+      await expectTheme('dark');
+      await page.locator('[data-appearance="light"]').tap();
+      await expectTheme('light');
+      await page.reload({waitUntil:'domcontentloaded'});
+      await page.locator('#feedRecent').waitFor();
+      await expectTheme('light');
+      return {mode:options.mode, matchesHost:true, preservesExplicitChoice:true};
+    }
     if (options.academyLoading) return checkAcademyLoading();
     if (options.periodSlider) return checkPeriodSlider();
     if (options.browserAccountSwitch) {
@@ -960,6 +1030,7 @@ async function scenario(browser, role, membership, width, variant = 'content', o
       assert.equal(await page.locator('html').getAttribute('data-fixture-pointer-type'), 'touch',
         'The first tap must dispatch a trusted touch pointer event');
       await audit('touch-tasks');
+      if (browserEngine === 'chromium') await checkSliderDrags();
       return {mode:'touch',selection};
     }
     const motion = microProgress = { mode: options.mode };
@@ -1038,7 +1109,7 @@ async function scenario(browser, role, membership, width, variant = 'content', o
     motion.restoredTasksScroll = await page.evaluate(() => scrollY);
     assert(Math.abs(motion.restoredTasksScroll - motion.tasksScroll) <= 3, 'Tasks scroll position must survive a tab round trip: ' + JSON.stringify({expected:motion.tasksScroll,actual:motion.restoredTasksScroll}));
     await page.locator('[data-task="1"]').click();
-    await page.locator('#taskClose').waitFor();
+    await page.locator('#modal [data-task-status-actions]').waitFor({state:'attached'});
     motion.backgroundInertDuringModal = await page.locator('#view').evaluate(node => node.inert);
     assert(motion.backgroundInertDuringModal, 'Modal must isolate the background');
     await page.keyboard.press('Escape');
@@ -1287,6 +1358,7 @@ async function scenario(browser, role, membership, width, variant = 'content', o
       const shortcut = page.locator('[data-work-queue="myEvents"]');
       await shortcut.waitFor();
       const initial = await shortcut.elementHandle();
+      const profile = await page.locator('.home-profile').elementHandle();
       await shortcut.focus();
       const position = await shortcut.boundingBox();
       releaseHomeNews();
@@ -1296,6 +1368,9 @@ async function scenario(browser, role, membership, width, variant = 'content', o
       'Loading and retry states must keep the actual focused event shortcut mounted');
       assert(Math.abs((await shortcut.boundingBox()).y - position.y) <= 1,
         'The home shortcut must stay in the same position while news loads');
+      assert(await profile.evaluate(node => node === document.querySelector('.home-profile')),
+        'The first press on the home profile button must survive the news response');
+      await profile.dispose();
       await initial.dispose();
       assert.deepEqual(errors, [], name + ' JS errors');
       return { name, role, membership, width, variant, passed: true, errors, audits, loadedAssets };
@@ -1342,18 +1417,18 @@ async function scenario(browser, role, membership, width, variant = 'content', o
     if (!empty) {
       await page.locator('[data-task="1"]').focus();
       await page.keyboard.press('Enter');
-      await page.locator('#taskClose').waitFor();
+      await page.locator('#modal [data-task-status-actions]').waitFor({state:'attached'});
       await audit('task-modal');
       await page.keyboard.press('Escape');
       assert.equal(await page.locator('.modal-backdrop').count(), 0);
       await page.locator('[data-task="1"]').click();
-      await page.locator('#taskClose').waitFor();
+      await page.locator('#modal [data-task-status-actions]').waitFor({state:'attached'});
       await page.locator('[data-status="in_progress"]').click();
       await page.locator('[data-task="1"] .badge').filter({ hasText: 'В работе' }).waitFor();
       assert.equal(statusChanges, 1);
       assert.equal(taskUnread, false);
       if (await page.getByText('Задача в работе',{exact:true}).isVisible()) {
-        await page.locator('#taskClose').click();
+        await page.locator('#modalCloseX').click();
         await page.locator('#modal').waitFor({state:'hidden'});
       }
     }
@@ -1445,6 +1520,7 @@ async function scenario(browser, role, membership, width, variant = 'content', o
     if (microChecks) {
       for (const options of [
         { mode:'home-shortcut', width:320, homeShortcut:true },
+        { mode:'theme-telegram', width:390, searchBack:'telegram', themeSync:true },
         { mode:'private-loading', width:390, privateLoading:true },
         { mode:'cabinet-loading', role:'leader', width:390, cabinetLoading:true, reducedMotion:'no-preference' },
         { mode:'academy-loading-browser', width:390, searchBack:'browser', academyLoading:'verify' },

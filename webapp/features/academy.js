@@ -172,8 +172,10 @@ async function renderAcademy(gen) {
     '<div id="academySearchEmpty" class="academy-empty academy-result-empty" role="status" hidden><p>Ничего не найдено</p>' +
     '<button type="button" class="btn btn--ghost btn--small" id="academyResetSearch">Сбросить поиск</button></div></section>';
   function sectionButton([id,label,icon]) {
+    const short = id === 'ball' ? 'Бал' : label;
     return '<button type="button" class="chip' + (section === id ? ' chip--active' : '') + '" data-academy-section="' + id +
-      '" aria-controls="academyContent" aria-pressed="' + (section === id) + '"><span class="academy-section-icon">' + tabIcon(icon) + '</span><span>' + label + '</span></button>';
+      '" aria-controls="academyContent" aria-pressed="' + (section === id) + '" aria-label="' + esc(label) + '">' +
+      '<span class="academy-section-icon">' + tabIcon(icon) + '</span><span>' + esc(short) + '</span></button>';
   }
   function syncPreparationButton() {
     if (!preparationButtonContainer || !preparationButtonContainer.isConnected) return;

@@ -145,7 +145,7 @@ async function renderFeed(gen) {
   const personal = state.cabinetMode === 'personal';
   const emptyFeed = personal
     ? '<section class="card feed-empty"><span class="feed-empty__icon">' + tabIcon('news') + '</span>' +
-      '<h2 class="card__title">Новостей пока нет</h2><p class="row__sub">Здесь будут публикации Братства.</p>' +
+      '<h2 class="card__title">Новостей пока нет</h2>' +
       '<button class="btn" data-section-go="character">Академия</button></section>'
     : '<div class="empty">Новостей пока нет</div>';
   const createPost = data.can_post ? (data.items.length
@@ -159,9 +159,9 @@ async function renderFeed(gen) {
     (data.items.length ? '<button type="button" class="btn-icon" id="feedSearchToggle" aria-label="Поиск по ленте" title="Поиск по ленте" aria-controls="feedSearchBox">' + tabIcon('search') + '</button>' : '') +
     createPost + '</div></div>' : '') +
     (data.items.length ? '<div id="feedSearchBox" hidden><div class="field">' + tabIcon('search') + '<label class="sr-only" for="feedQuery">Поиск по ленте</label>' +
-      '<input type="search" id="feedQuery" maxlength="128" placeholder="Название или текст" autocomplete="off" enterkeyhint="search"' +
+      '<input type="search" id="feedQuery" maxlength="128" placeholder="Поиск по ленте" autocomplete="off" enterkeyhint="search"' +
       ' aria-describedby="feedSearchScope"></div>' +
-      '<p class="row__sub" id="feedSearchScope">По всем новостям и статьям</p>' +
+      '<p class="sr-only" id="feedSearchScope">По всем новостям и статьям</p>' +
       '</div><p id="feedMatchCount" class="row__sub" role="status"></p><div class="feed" id="feedRecent">' + posts + '</div>' +
       '<button type="button" class="btn btn--ghost" id="olderNews" title="Более ранние публикации" hidden>' +
       compactAction('Более ранние публикации', tabIcon('news'), 'Ранние публикации') +
@@ -391,6 +391,7 @@ async function renderFeed(gen) {
     toggle.setAttribute('aria-expanded', String(open));
     syncTelegramBack();
     toggle.setAttribute('aria-label', open ? 'Закрыть поиск' : 'Поиск по всем публикациям');
+    toggle.innerHTML = tabIcon(open ? 'close' : 'search');
     toggle.title = toggle.getAttribute('aria-label');
     if (!open) prefs.query = '';
     field.value = prefs.query;
@@ -456,8 +457,8 @@ function newsPostHtml(item, reactionSet) {
   const actions = '<div class="post__actions">' +
     '<button type="button" class="act' + (liked ? ' act--on' : '') + '" data-like="' + item.id + '" aria-label="Поддержать публикацию" aria-pressed="' + Boolean(liked) + '">' +
     iconLike(Boolean(liked)) + '<span class="sr-only">Поддержать публикацию</span><span>' + (likeCount || '') + '</span></button>' +
-    '<span class="act act--views">' + iconEye() + '<span>' + (item.views || 0) + '</span></span>' +
     (messengerOwner && item.id ? '<button type="button" class="act" data-announcement-chat aria-label="Открыть чат объявления" title="Чат объявления">' + tabIcon('messenger') + '</button>' : '') +
+    '<span class="act act--views">' + iconEye() + '<span class="sr-only">Просмотры </span><span>' + (item.views || 0) + '</span></span>' +
     '</div>';
 
   const isArticle = item.content_kind === 'article';
@@ -465,9 +466,9 @@ function newsPostHtml(item, reactionSet) {
   const excerpt = item.search_excerpt ? '<span class="post__search-excerpt">' + esc(item.search_excerpt) + '</span>' : '';
   const articleCard = '<button type="button" class="article-teaser" data-read-article="' + item.id + '">' +
     (articleCover ? '<img class="article-teaser__cover" src="' + esc(articleCover.url) + '" alt="" loading="lazy">' : '') +
-    '<span class="article-teaser__body"><span class="article-kicker">Статья</span><span class="article-teaser__title">' + esc(item.article_title || item.text) + '</span>' +
+    '<span class="article-teaser__body"><span class="article-teaser__title">' + esc(item.article_title || item.text) + '</span>' +
     (item.article_summary ? '<span class="article-teaser__summary">' + esc(item.article_summary) + '</span>' : '') +
-    '<span class="article-teaser__read">Читать статью <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16M14 6l6 6-6 6"/></svg></span></span></button>' +
+    '<span class="article-teaser__read">Читать статью' + tabIcon('arrowRight') + '</span></span></button>' +
     (excerpt ? '<button type="button" class="post__search-excerpt post__excerpt-link" data-read-excerpt="' + item.id + '"><span class="sr-only">Открыть найденный фрагмент. </span>' + esc(item.search_excerpt) + '</button>' : '');
   return '<div class="post' + (isArticle ? ' post--article' : '') + '" data-post="' + item.id + '">' +
     head +
@@ -516,10 +517,9 @@ function avatarHtml(url, name) {
 }
 
 function iconLike(filled) {
-  return '<svg viewBox="0 0 24 24" fill="' + (filled ? 'currentColor' : 'none') +
-    '" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">' +
-    '<path d="M7 21V10l4.5-7a2 2 0 0 1 2.9 2.4L13 9h5.4a2 2 0 0 1 2 2.5l-1.7 7A2.5 2.5 0 0 1 16.2 21z"/>' +
-    '<path d="M7 10H4v11h3"/></svg>';
+  return '<svg aria-hidden="true" viewBox="0 0 24 24" fill="' + (filled ? 'currentColor' : 'none') +
+    '" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">' +
+    '<path d="M12 20.5C9.4 18.4 2.4 13.9 2.4 8.6A5.2 5.2 0 0 1 12 5.8a5.2 5.2 0 0 1 9.6 2.8c0 5.3-7 9.8-9.6 11.9Z"/></svg>';
 }
 
 function iconEye() {

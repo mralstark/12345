@@ -1,13 +1,12 @@
 /* Material accents on controls that have their own legacy backgrounds. */
 body[data-liquid-glass] :is(.funding-toolbar, .report-choice__value) {
-  background: var(--liquid-glass-solid);
+  background: var(--field-bg);
   color: var(--liquid-glass-ink);
-  box-shadow: inset 0 0 0 1px var(--liquid-glass-edge);
 }
 
 body[data-liquid-glass] .funding-toolbar :is(input, select) {
-  background: var(--liquid-glass-solid);
-  border-color: var(--liquid-line-soft);
+  background: var(--field-bg);
+  border-color: transparent;
   color: var(--liquid-glass-ink);
 }
 
@@ -17,7 +16,7 @@ body[data-liquid-glass] :is(.funding-entry, .funding-pagination, .funding-histor
 
 body[data-liquid-glass] .funding-warning {
   background: linear-gradient(var(--liquid-lens-face), var(--liquid-lens-face)), var(--liquid-glass-solid);
-  border-color: var(--liquid-glass-edge);
+  border-color: transparent;
 }
 
 body[data-liquid-glass] :is(.funding-overrun :is(dt, dd), .funding-form-error) {
@@ -26,7 +25,6 @@ body[data-liquid-glass] :is(.funding-overrun :is(dt, dd), .funding-form-error) {
 
 body[data-liquid-glass] .management-shortcut {
   background-color: var(--liquid-glass-tint);
-  box-shadow: inset 0 0 0 1px var(--liquid-glass-edge);
 }
 
 /* Management screens share the same rhythm for controls, figures and lists. */
@@ -55,6 +53,10 @@ body[data-liquid-glass] .management-shortcut {
 
 @media (max-width: 520px) {
   .product-ui[data-liquid-glass] .management-shortcuts { inline-size: 100%; }
+  .product-ui[data-liquid-glass] .management-guide__context + .management-shortcuts {
+    inline-size: auto;
+    flex: 1 1 8rem;
+  }
   .product-ui[data-liquid-glass] .management-shortcuts > button {
     flex: 1 1 10rem;
     justify-content: center;
@@ -69,8 +71,8 @@ body[data-liquid-glass] .management-shortcut {
   margin: 0;
   padding-inline: 14px;
   background: var(--liquid-pale-face);
-  border: 1px solid var(--liquid-glass-edge);
-  border-radius: 999px;
+  border: 0;
+  border-radius: 15px;
   box-shadow: var(--control-bevel);
 }
 
@@ -96,6 +98,23 @@ body[data-liquid-glass] .management-shortcut {
 
 .product-ui[data-liquid-glass] .management-search > input:focus-visible { outline: none; }
 .product-ui[data-liquid-glass] .management-status-filters { margin: 0; }
+.product-ui .members-toolbar { display: flex; align-items: center; gap: 10px; }
+.product-ui .members-toolbar .management-search { flex: 1; }
+.product-ui .members-toolbar #addMember { flex: 0 0 46px; height: 46px; border-radius: 50%; }
+.product-ui .members-toolbar #addMember .tab__icon { width: 23px; height: 23px; }
+.product-ui[data-liquid-glass] .management-status-filters[data-glass-segments="member-status"] {
+  display: grid;
+  inline-size: 100%;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.7rem), 1fr));
+  gap: 2px;
+  padding: 3px;
+}
+.product-ui[data-liquid-glass] [data-glass-segments="member-status"] > button { padding-inline: 5px; }
+@media (min-width: 470px) and (max-width: 640px) {
+  .product-ui[data-liquid-glass] .management-status-filters[data-glass-segments="member-status"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
 
 .product-ui[data-liquid-glass] .glass-segments {
   position: relative;
@@ -107,7 +126,19 @@ body[data-liquid-glass] .management-shortcut {
   max-inline-size: 100%;
   border-radius: 17px;
   background: var(--liquid-glass-tint);
-  box-shadow: inset 0 0 0 1px var(--liquid-line-soft);
+}
+.product-ui[data-liquid-glass] .academy-sections.glass-segments {
+  inline-size: min(100%, 35rem);
+  gap: 3px;
+  padding: 2px;
+}
+.product-ui[data-liquid-glass] .academy-sections .chip {
+  flex: 1 1 auto;
+  gap: 6px;
+  padding-inline: clamp(7px, 2vw, 13px);
+}
+@media (max-width: 359px) {
+  .product-ui[data-liquid-glass] .academy-sections .academy-section-icon { display: none; }
 }
 
 .product-ui[data-liquid-glass] .glass-segments--ready > button[aria-pressed] {
@@ -119,10 +150,17 @@ body[data-liquid-glass] .management-shortcut {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
   transition: color var(--motion-control) var(--system-ease);
+  touch-action: pan-y pinch-zoom;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 .product-ui[data-liquid-glass] .glass-segments--ready > button[aria-pressed="true"] {
   color: var(--liquid-lens-ink);
+}
+.product-ui[data-liquid-glass] .glass-segments--ready > button[aria-pressed]:active {
+  background: transparent;
+  transform: none;
 }
 
 @media (hover: hover) {
@@ -135,19 +173,13 @@ body[data-liquid-glass] .management-shortcut {
   .product-ui[data-liquid-glass] .glass-segments--ready > button[aria-pressed] { transition: none; }
 }
 
-@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
-  .product-ui[data-liquid-glass] .glass-segments--ready > button[aria-pressed="true"] { color: var(--primary-ink); }
-}
-
-.product-ui[data-liquid-glass]:where(.lightweight-glass *, [data-glass-opaque="true"])
-  .glass-segments--ready > button[aria-pressed="true"] { color: var(--primary-ink); }
-
 @media (forced-colors: active) {
   .product-ui[data-liquid-glass] .glass-segments--ready { outline: 1px solid CanvasText; }
   .product-ui[data-liquid-glass] .glass-segments--ready > button[aria-pressed="true"] { color: Highlight; }
 }
 
 .product-ui[data-liquid-glass] .period-selector {
+  container: period / inline-size;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -160,12 +192,11 @@ body[data-liquid-glass] .management-shortcut {
   gap: 3px;
   margin: 0;
   padding: 3px;
-  border: 1px solid var(--liquid-line-soft);
+  border: 0;
   border-radius: 17px;
   background: var(--liquid-glass-tint);
 }
 
-.product-ui[data-liquid-glass] .period-selector__kinds.glass-segments--ready { box-shadow: none; }
 
 .product-ui[data-liquid-glass] .period-selector__kinds > .chip {
   flex: 1 1 auto;
@@ -174,8 +205,15 @@ body[data-liquid-glass] .management-shortcut {
   white-space: nowrap;
 }
 
+@container period (max-width: 20rem) {
+  .product-ui[data-liquid-glass] .period-selector__kinds {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 .product-ui[data-liquid-glass] .period-selector__kinds > .chip:not(.chip--active) {
-  color: var(--hint);
+  color: var(--text);
   background: transparent;
   border-color: transparent;
   box-shadow: none;
@@ -188,7 +226,7 @@ body[data-liquid-glass] .management-shortcut {
   gap: 4px;
   min-inline-size: min(100%, 14rem);
   padding: 1px;
-  border: 1px solid var(--liquid-line-soft);
+  border: 0;
   border-radius: 17px;
   background: var(--liquid-glass-tint);
 }
@@ -214,20 +252,19 @@ body[data-liquid-glass] .management-shortcut {
 .product-ui[data-liquid-glass] :is(#view,.page-ghost__page) .management-metrics {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 1px;
+  gap: 0;
   margin: 0;
   padding: 0;
   overflow: hidden;
-  background: var(--liquid-line-soft);
+  background: var(--liquid-panel);
 }
 
 .product-ui[data-liquid-glass] .management-metrics__item {
   display: grid;
-  align-content: center;
+  align-content: space-between;
   gap: 3px;
   min-inline-size: 0;
   padding: clamp(12px, 3vw, 20px);
-  background: var(--liquid-glass-solid);
 }
 
 .product-ui[data-liquid-glass] .management-metrics__item > .stat__label {
@@ -250,6 +287,7 @@ body[data-liquid-glass] .management-shortcut {
   gap: 12px;
   min-block-size: 48px;
 }
+.product-ui[data-liquid-glass] .management-member-row .row__sub { text-wrap: pretty; }
 
 .product-ui[data-liquid-glass] :is(.management-member-row, .dashboard-event, .management-event-row) > .tab__icon {
   flex: 0 0 18px;
@@ -417,8 +455,8 @@ body[data-liquid-glass] .event-rsvp--participant[data-event-status="cancelled"] 
 }
 
 body[data-liquid-glass] :is(.register-card, .browser-login) .btn--vk {
-  background-color: var(--liquid-glass-solid);
-  border-color: var(--liquid-glass-edge);
+  background-color: var(--control-fill);
+  border-color: transparent;
   color: var(--liquid-glass-ink);
 }
 

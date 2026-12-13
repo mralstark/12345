@@ -21,6 +21,7 @@ import {
   taskForm
 } from "../features/tasks.js";
 import "../ui/glass-segments.js";
+import { profileAvatar } from "../features/profile.js";
 
 
 // --- Номер рендера экрана -------------------------------------------------
@@ -435,23 +436,29 @@ function setView(html, gen, {skeleton = false} = {}) {
   const hasOwnHeading = ['profile', 'person', 'academyManage', 'reports', 'messenger'].includes(state.tab);
   const sectionTitle = section?.label || (state.tab === 'funding' ? 'Финансирование' : '');
   const homeActions = state.me && state.cabinetMode === 'personal' && state.tab === 'home' ? workQueueHtml() : '';
+  const profileLink = homeActions && state.me.has_personal_cabinet
+    ? '<button class="home-profile" type="button" title="Профиль" data-section-go="profile"><span class="sr-only">Открыть профиль </span>' +
+      profileAvatar(null, state.me.full_name) + '</button>'
+    : '';
   const header = skeleton && !homeActions ? '' : (sectionTitle && !hasOwnHeading
-    ? '<header class="screen-heading"><h1>' + esc(sectionTitle) + '</h1></header>' : '') + managementGuide();
+    ? '<header class="screen-heading"><h1>' + esc(sectionTitle) + '</h1>' + profileLink + '</header>' : '') + managementGuide();
   const currentHomeActions = homeActions && !screenChanged && node.querySelector(':scope > .work-queue');
   const template = currentHomeActions && document.createElement('template');
-  if (template) template.innerHTML = homeActions;
-  if (currentHomeActions && currentHomeActions.isEqualNode(template.content.firstElementChild)) {
-    // Keep an already focused or pressed home button mounted while the
-    // independent news response replaces the rest of the screen.
-    for (const child of [...node.childNodes]) if (child !== currentHomeActions) child.remove();
-    currentHomeActions.insertAdjacentHTML('beforebegin', header);
+  if (template) template.innerHTML = header + homeActions;
+  const keepHomeHeader = currentHomeActions && currentHomeActions.isEqualNode(template.content.lastElementChild) &&
+    currentHomeActions.previousElementSibling?.isEqualNode(template.content.firstElementChild);
+  if (keepHomeHeader) {
+    // Neither the profile button nor the shortcuts should disappear under a
+    // finger or lose keyboard focus when the independent feed request settles.
+    while (currentHomeActions.nextSibling) currentHomeActions.nextSibling.remove();
     currentHomeActions.insertAdjacentHTML('afterend', html);
   } else {
     node.innerHTML = header + homeActions + html;
     if (homeActions) wireWorkQueue();
   }
   associateFieldLabels(node);
-  on('[data-section-go]', 'click', event => goSection(event.currentTarget.dataset.sectionGo), node);
+  on(keepHomeHeader ? '[data-section-go]:not(.home-profile)' : '[data-section-go]',
+    'click', event => goSection(event.currentTarget.dataset.sectionGo), node);
   const managementBack = node.querySelector('#backToManagement');
   if (managementBack) managementBack.onclick = returnFromRegion;
   const startMotion = ghost ? beginPageTransition(node, ghost, from) : null;

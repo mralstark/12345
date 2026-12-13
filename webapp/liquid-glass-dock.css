@@ -5,28 +5,28 @@ body[data-liquid-glass] {
 }
 
 body[data-liquid-glass] #tabs.bottom-nav {
-  --liquid-dock-face: rgb(24 15 11 / 43%);
+  --liquid-dock-face: rgb(31 48 67 / 85%);
   left: var(--glass-edge-left);
   right: var(--glass-edge-right);
   max-width: 366px;
   gap: 4px;
   padding: .375rem 6px;
-  border-color: transparent;
+  border: 0;
   border-radius: 30px;
   overflow: visible;
   background: var(--liquid-glass-solid, var(--work-surface));
-  box-shadow: inset 0 0 0 1px var(--liquid-glass-edge), var(--liquid-glass-bevel);
+  box-shadow: var(--liquid-glass-bevel);
 }
 
 [data-theme="light"] body[data-liquid-glass] #tabs.bottom-nav {
-  --liquid-dock-face: rgb(255 240 225 / 55%);
+  --liquid-dock-face: rgb(253 254 255 / 79%);
 }
 
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   body[data-liquid-glass] #tabs.bottom-nav {
     background: var(--liquid-dock-face);
-    -webkit-backdrop-filter: blur(8px) saturate(1.25);
-    backdrop-filter: blur(8px) saturate(1.25);
+    -webkit-backdrop-filter: blur(18px) saturate(1.25);
+    backdrop-filter: blur(18px) saturate(1.25);
   }
 }
 
@@ -39,7 +39,9 @@ body[data-liquid-glass] #tabs .tab {
   border-radius: 24px;
   color: var(--liquid-glass-ink, var(--text));
   background: transparent;
-  touch-action: manipulation;
+  touch-action: pan-y pinch-zoom;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 body[data-liquid-glass] #tabs .tab__icon { width: 23px; height: 23px; }
@@ -56,7 +58,7 @@ body[data-liquid-glass] .segment-selection {
   border-radius: 22px;
   background-color: var(--liquid-lens-face);
   background-image: radial-gradient(ellipse at 42% 0%, var(--liquid-lens-glint) 0%, transparent 62%);
-  box-shadow: inset 0 0 0 1px var(--liquid-lens-rim), 0 3px 12px rgb(23 14 10 / 25%);
+  box-shadow: 0 3px 9px rgb(11 22 34 / 9%);
 }
 
 body[data-liquid-glass] #tabs .tabs__marker::before,
@@ -66,7 +68,6 @@ body[data-liquid-glass] .segment-selection::before {
   inset: 0;
   border-radius: inherit;
   background: radial-gradient(ellipse at 35% 0%, var(--liquid-lens-glint), transparent 58%);
-  box-shadow: inset 0 0 0 1px var(--liquid-lens-rim), inset 0 0 6px var(--liquid-lens-rim);
   opacity: 0;
   transition: opacity var(--motion-control) var(--system-ease);
 }
@@ -74,17 +75,38 @@ body[data-liquid-glass] .segment-selection::before {
 body[data-liquid-glass] #tabs .tabs__marker[data-traveling]::before,
 body[data-liquid-glass] .segment-selection[data-traveling]::before { opacity: 1; }
 
-.section-account {
-  margin-block: 0 14px;
-  padding-block-end: 10px;
-  border-bottom: 1px solid var(--liquid-line-soft);
+.product-ui[data-liquid-glass] .more-list--sections {
+  gap: 0;
+  border-radius: 18px;
+  background: var(--control-fill);
 }
-.section-account:last-child {
-  margin-block: 14px 0;
-  padding-block: 10px 0;
-  border-bottom: 0;
-  border-top: 1px solid var(--liquid-line-soft);
+.product-ui[data-liquid-glass] .more-list--sections:not(:has(> button:not([hidden]))) { display: none; }
+.product-ui[data-liquid-glass] .modal .more-search { background: var(--control-fill); border: none; }
+.product-ui[data-liquid-glass] .modal .more-search input { margin: 0; min-height: 46px; }
+.product-ui[data-liquid-glass] .more-list--sections > button.more-list__item {
+  margin: 0;
+  min-block-size: 52px;
+  padding: 8px 12px;
+  background: none;
+  border: 0;
+  box-shadow: none;
+  font-size: 1rem;
+  font-weight: 500;
 }
+.product-ui[data-liquid-glass] .more-list--sections > .more-list__item > :is(.cabinet__icon,.tab__icon) {
+  color: var(--glass-sky);
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  width: 31px;
+  height: 31px;
+  padding: 5px;
+  border-radius: 9px;
+}
+.product-ui[data-liquid-glass] .more-list--sections > :is([data-account-action="profile"],[data-more="character"],[data-more="reports"]) > .tab__icon { color: var(--glass-violet); }
+.product-ui[data-liquid-glass] .more-list--sections > :is([data-more="finance"],[data-more="funding"],[data-more="cells"]) > .tab__icon { color: var(--glass-mint); }
+.product-ui[data-liquid-glass] .more-list--sections > :is([data-more="events"],[data-more="myEvents"],[data-more="applications"],[data-action]) > .tab__icon { color: var(--accent); }
+.product-ui[data-liquid-glass] .more-list--sections > [data-account-action="logout"] :is(.tab__icon,.more-list__label) { color: var(--danger); }
+.product-ui[data-liquid-glass] .more-list--sections .more-list__item:is([aria-current],:active) { background-color: var(--local-selection); }
+.product-ui[data-liquid-glass] .more-list--sections .more-list__item:focus-visible { outline-offset: -2px; }
 .section-account__context {
   display: flex;
   align-items: center;
@@ -101,10 +123,11 @@ body[data-liquid-glass] #tabs .tab__badge {
   left: auto;
   margin: 0;
   padding-inline: 4px;
-  line-height: max(14px, .73rem);
-  color: var(--liquid-glass-ink, var(--text));
-  background: var(--liquid-glass-solid, var(--work-surface));
-  box-shadow: inset 0 0 0 1px var(--liquid-glass-edge);
+  min-width: 17px;
+  line-height: max(17px, .82rem);
+  color: var(--button-text);
+  background: var(--button);
+  box-shadow: none;
   font-variant-numeric: tabular-nums;
 }
 
@@ -122,14 +145,14 @@ body[data-liquid-glass] #tabs .tab:focus-visible {
 }
 
 @media (hover: hover) {
-  body[data-liquid-glass] #tabs .tab:hover {
+  body[data-liquid-glass] #tabs .tab:not(.tab--active):hover {
     background-color: color-mix(in srgb, currentColor 11%, transparent);
   }
 }
 
-body[data-liquid-glass] #tabs .tab:active {
-  background-color: color-mix(in srgb, currentColor 18%, transparent);
-  transform: none;
+body[data-liquid-glass] #tabs .tab:active { transform: none; }
+body[data-liquid-glass] #tabs .tab:not(.tab--active):active {
+  background-color: color-mix(in srgb, currentColor 12%, transparent);
 }
 
 body[data-liquid-glass] .more-list--sections .more-list__item:not([hidden]) {
@@ -171,6 +194,7 @@ body[data-liquid-glass] .more-list--cabinets .cabinet-row__check { inline-size: 
 
 @media (min-width: 1100px) {
   body[data-liquid-glass][data-cabinet-mode] { --rail-width: 68px; }
+  body[data-liquid-glass] #tabs .tab { touch-action: pan-x pinch-zoom; }
   body[data-liquid-glass][data-cabinet-mode] #tabs.bottom-nav:not([hidden]) {
     left: max(16px, env(safe-area-inset-left, 0px));
     right: auto;
@@ -186,7 +210,6 @@ body[data-liquid-glass] .more-list--cabinets .cabinet-row__check { inline-size: 
   }
   body[data-liquid-glass] #tabs .tabs__marker,
   body[data-liquid-glass] .segment-selection { background: var(--liquid-lens-solid); }
-  body[data-liquid-glass] #tabs .tab--active { color: var(--primary-ink); }
 }
 
 .lightweight-glass body[data-liquid-glass] #tabs.bottom-nav,
@@ -200,7 +223,6 @@ body[data-liquid-glass]:where(.lightweight-glass *, [data-glass-opaque="true"]) 
 body[data-liquid-glass]:where(.lightweight-glass *, [data-glass-opaque="true"]) .segment-selection {
   background: var(--liquid-lens-solid);
 }
-body[data-liquid-glass]:where(.lightweight-glass *, [data-glass-opaque="true"]) #tabs .tab--active { color: var(--primary-ink); }
 
 @media (prefers-reduced-motion: reduce), (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
   body[data-liquid-glass] #tabs .tabs__marker[data-traveling],

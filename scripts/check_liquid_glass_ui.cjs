@@ -83,6 +83,25 @@ async function geometry(page, scene, modal = false) {
 
     if (document.documentElement.scrollWidth > viewport + 1) problems.push('Экран шире окна');
     if (document.querySelector('.topbar')) problems.push('Верхняя панель осталась в приложении');
+    const surfaces = ['.bottom-nav', '.tabs__marker', '.glass-segments', '.segment-selection',
+      '.period-selector__stepper', '.card', '.modal', '.post', '.chat-list', '.chat-details', '.chat-bubble'];
+    function checkSurface(node, pseudo) {
+      const style = getComputedStyle(node, pseudo);
+      if (pseudo && style.content === 'none') return;
+      const solidEdge = ['Top', 'Right', 'Bottom', 'Left'].some(side =>
+        parseFloat(style['border' + side + 'Width']) > 0 &&
+        !['transparent', 'rgba(0, 0, 0, 0)'].includes(style['border' + side + 'Color']));
+      if (solidEdge || style.boxShadow.includes('inset')) {
+        problems.push('Контур панели или ползунка: ' + node.className + (pseudo || ''));
+      }
+    }
+    if (!matchMedia('(forced-colors: active)').matches) {
+      for (const node of document.querySelectorAll(surfaces.join(','))) {
+        if (!visible(node) || node.closest('[inert]')) continue;
+        checkSurface(node, null);
+        if (node.matches('.tabs__marker, .segment-selection')) checkSurface(node, '::before');
+      }
+    }
     const actions = ':is(#view, #modalRoot) :is(button.btn, button.chip, a.btn, a.chip, button.management-shortcut, button.duty__act)';
     const sectionActions = '#modalRoot .more-list--sections button.more-list__item';
     for (const button of document.querySelectorAll(actions + ', ' + sectionActions)) {
@@ -307,10 +326,24 @@ async function themes(page, measure) {
   return result;
 }
 
-async function actionColors(page, selector) {
+async function actionColors(page, selector, material = selector) {
   const result = await themes(page, async () => {
-    const { color, background, backgroundImage } = await surface(page, selector);
-    return { text: color, background, highlight: backgroundImage };
+    const action = await surface(page, selector);
+    const face = material === selector ? action : await surface(page, material, selector);
+    if (material !== selector) {
+      const body = page.locator('body');
+      const previous = await body.getAttribute('data-glass-opaque');
+      await body.evaluate(node => node.setAttribute('data-glass-opaque', 'true'));
+      try {
+        await readable(page, material, selector);
+      } finally {
+        await body.evaluate((node, value) => {
+          if (value === null) node.removeAttribute('data-glass-opaque');
+          else node.setAttribute('data-glass-opaque', value);
+        }, previous);
+      }
+    }
+    return { text: action.color, background: face.background, highlight: face.backgroundImage };
   });
   assert.notEqual(result.dark.text, result.light.text, selector + ' — тема меняет цвет надписи');
   assert.notEqual(result.dark.background, result.light.background, selector + ' — тема меняет фон действия');
@@ -442,7 +475,7 @@ async function participantScreens(page, output, result, ball) {
   await goTo(page, 'character', '.academy-layout');
   result.push({
     ...await geometry(page, 'participant-academy'),
-    colors: await actionColors(page, '.academy-layout .chip--active'),
+    colors: await actionColors(page, '.academy-sections .chip--active', '.academy-sections .segment-selection'),
   });
   assert(result.at(-1).actionCount > 0, 'Есть действия разделов Академии');
   await goTo(page, 'profile', '#pEdit');

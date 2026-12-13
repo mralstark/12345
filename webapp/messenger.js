@@ -13,11 +13,17 @@
     compose: 'M13 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-7 M12 14l-3 1 1-3 9-9 2 2z',
     search: 'M20 20l-5-5 M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0',
     back: 'M15 5l-7 7 7 7',
-    more: 'M5 12h.01 M12 12h.01 M19 12h.01',
+    more: 'M5 12h.1 M12 12h.1 M19 12h.1',
+    pin: 'm14 3 7 7-3 1-4 4-1 5-9-9 5-1 4-4z M8.5 15.5 3 21',
+    reply: 'M9 5 3 11l6 6v-4h3q6 0 9 6c0-7-3-10-9-10H9z',
+    copy: 'M9 8h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2ZM4 16V5a2 2 0 0 1 2-2h9',
+    link: 'M9 15l6-6M7 11l-2 2a4.25 4.25 0 0 0 6 6l2-2M11 7l2-2a4.25 4.25 0 0 1 6 6l-2 2',
+    trash: 'M4 6h16M9 6V3h6v3m-9 0 1 15h10l1-15m-8 4v7m4-7v7',
+    flag: 'M5 21V4c6-4 8 4 14 0v10c-6 4-8-4-14 0',
     send: 'M20.2 3.2a.95.95 0 0 1 1.15 1.18l-4.1 15.03a1 1 0 0 1-1.6.46l-4.1-3.78-3.06 2.45a.7.7 0 0 1-1.14-.57l.14-4.47-4.67-1.9a.9.9 0 0 1 .04-1.68L20.2 3.2Zm-3.19 4.3-7.49 5.03 1.98.81 5.51-5.84Z',
     check: 'm5 12 4 4L19 6',
     checks: 'm3 12 4 4L17 6m-5 9 2 2L22 9',
-    file: 'M8 13l6-6a2 2 0 0 1 3 3l-7 7a4 4 0 0 1-6-6l9-9',
+    file: 'm20 11-8.5 8.5a5.3 5.3 0 0 1-7.5-7.5l9-9a3.6 3.6 0 0 1 5 5l-9 9a1.8 1.8 0 0 1-2.5-2.5L15 6',
     mic: 'M9 10V6a3 3 0 0 1 6 0v4a3 3 0 0 1-6 0 M5 10a7 7 0 0 0 14 0 M12 17v4 M9 21h6',
     close: 'M6 6l12 12 M18 6L6 18',
     down: 'M5 9l7 7 7-7',
@@ -33,8 +39,10 @@
     return node;
   }
   function initials(name) {
-    return name.trim().split(/\s+/).slice(0, 2).map(part => part[0] || '').join('').toLocaleUpperCase('ru');
+    return name.trim().split(/\s+/).slice(0, 2).map(part => Array.from(part)[0] || '').join('').toLocaleUpperCase('ru');
   }
+  const inboxTime = new Intl.DateTimeFormat('ru-RU', {hour: '2-digit', minute: '2-digit'});
+  const inboxDate = new Intl.DateTimeFormat('ru-RU', {day: 'numeric', month: 'short'});
   function markedText(text, ranges, excerpt = false) {
     if (!excerpt && !ranges?.length) return text;
     // The search API returns Unicode character positions, including for emoji.
@@ -61,6 +69,7 @@
     svg.setAttribute('aria-hidden', 'true');
     const path = document.createElementNS(svg.namespaceURI, 'path');
     path.setAttribute('d', icons[name]);
+    if (name === 'more') path.setAttribute('stroke-width', '3.2');
     svg.append(path);
     return svg;
   }
@@ -186,6 +195,15 @@
         }
         return ids;
       },
+      indicators() {
+        const labels = new Map();
+        for (const [id, draft] of Object.entries(read().rooms)) {
+          if (draft.pending) labels.set(Number(id), 'В очереди');
+          else if (draft.text?.trim() || draft.selection || draft.files?.length || draft.edit || draft.reply)
+            labels.set(Number(id), 'Черновик');
+        }
+        return labels;
+      },
       reconcile(ids) {
         const data = read();
         this.ids().forEach((id) => {
@@ -232,8 +250,10 @@
       button('Настройки чатов', directorySettings, {icon: 'settings', iconOnly: true})
     );
     listHead.append(title, tools);
-    const filter = input('search', 'Найти чат');
+    const filter = input('search', 'Поиск чатов');
     filter.setAttribute('aria-label', 'Фильтр по названию чата');
+    const searchField = el('div', 'chat-directory-search');
+    searchField.append(icon('search'), filter);
     const group = el('div', 'chat-switch');
     group.dataset.glassSegments = 'chat-list';
     group.setAttribute('role', 'group');
@@ -245,7 +265,7 @@
       rows = el('div', 'chat-rows'),
       details = el('section', 'chat-details');
     details.setAttribute('aria-label', 'Разговор');
-    list.append(listHead, filter, group, listStatus, rows);
+    list.append(listHead, searchField, group, listStatus, rows);
     root.append(list, details);
     function valid() {
       return !signal.aborted && root.isConnected && ctx.current();
@@ -308,6 +328,8 @@
           if (!archive) rows.append(button('Начать разговор', newChat, {icon: 'compose'}));
         }
       }
+      const indicators = draftStore.indicators();
+      const today = new Date().toDateString();
       for (const r of matches) {
         const row = button('', () => openRoom(r), {className: 'chat-row'});
         row.dataset.room = r.id;
@@ -316,30 +338,25 @@
           caption = el('span', 'chat-row-body');
         const avatar = el('span', 'chat-avatar', initials(name));
         avatar.setAttribute('aria-hidden', 'true');
-        const subtitle = [
-          r.pinned ? 'Закреплён' : '',
-          r.state === 'pending'
-            ? 'Приглашение'
-            : r.awaiting_acceptance
-              ? 'Ожидает принятия'
-              : r.last_preview || kinds[r.kind]
-        ]
-          .filter(Boolean)
-          .join(' · ');
-        caption.append(el('strong', '', name), el('small', '', subtitle));
+        avatar.classList.add('chat-avatar--' + r.id % 4);
+        const subtitle = el('small');
+        if (r.state === 'pending') subtitle.textContent = 'Приглашение';
+        else if (r.awaiting_acceptance) subtitle.textContent = 'Ожидает принятия';
+        else if (r.can_write && r.id !== room?.id && indicators.has(r.id)) {
+          subtitle.classList.add('chat-draft');
+          subtitle.textContent = indicators.get(r.id);
+        } else {
+          subtitle.textContent = (r.preview && r.last_preview) || kinds[r.kind];
+        }
+        const heading = el('strong', '', name);
+        heading.title = name;
+        caption.append(heading, subtitle);
         row.append(avatar, caption);
         const meta = el('span', 'chat-row-side');
         const when = r.last_activity_at && new Date(r.last_activity_at);
         if (when && Number.isFinite(when.getTime())) {
-          const today = when.toDateString() === new Date().toDateString();
-          const t = el(
-            'time',
-            'chat-row-time',
-            new Intl.DateTimeFormat(
-              'ru-RU',
-              today ? {hour: '2-digit', minute: '2-digit'} : {day: 'numeric', month: 'short'}
-            ).format(when)
-          );
+          const format = when.toDateString() === today ? inboxTime : inboxDate;
+          const t = el('time', 'chat-row-time', format.format(when));
           t.dateTime = when.toISOString();
           meta.append(t);
         }
@@ -347,6 +364,10 @@
           const n = el('span', 'chat-badge', r.unread > 99 ? '99+' : r.unread);
           n.setAttribute('aria-label', 'Непрочитанных ' + r.unread);
           meta.append(n);
+        }
+        if (r.pinned) {
+          if (!r.unread) meta.append(icon('pin'));
+          meta.append(el('span', 'sr-only', 'Закреплён'));
         }
         if (meta.childElementCount) row.append(meta);
         rows.append(row);
