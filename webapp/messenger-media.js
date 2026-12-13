@@ -121,7 +121,13 @@
       return true;
     }
     function stop() {
-      if (activeRecorder?.state === 'recording') activeRecorder.stop();
+      // The WebView can suspend queued onstop callbacks while backgrounded.
+      // Release the physical microphone synchronously, keeping the recorded chunks.
+      try {
+        if (activeRecorder?.state === 'recording') activeRecorder.stop();
+      } finally {
+        releaseStreams();
+      }
     }
     function upload(file, kind, progress, extraSignal) {
       return new Promise((resolve, reject) => {

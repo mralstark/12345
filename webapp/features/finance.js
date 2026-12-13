@@ -11,7 +11,7 @@ import {
   toast
 } from "../ui/format.js";
 import {
-  on, requestNavigation, screenScopeKey, setView, startRender,
+  ensureWorkspace, on, requestNavigation, screenScopeKey, setView, startRender,
   viewGen
 } from "../core/navigation.js";
 import {
@@ -25,18 +25,13 @@ import {
 import {
   clearReportJournal, openContextReport,
   returnToJournal
-} from "./reports.js";
+} from "../core/report-navigation.js";
 import {
   timeRu
 } from "./feed.js";
 
 
 // --- Финансы --------------------------------------------------------------
-
-function ensureWorkspace(name, ready) {
-  if (ready()) return Promise.resolve();
-  return window.CabinetModules ? window.CabinetModules.ensure(name) : Promise.reject(new Error('Workspace unavailable'));
-}
 
 function periodControls(period, prefix, label = '') {
   const kinds = [['month', 'Месяц'], ['semester', 'Семестр'], ['year', 'Год'], ['all', 'Всё время']];
@@ -108,7 +103,7 @@ async function renderFinance(gen) {
   if (needRegion(gen)) return;
   const regionId = state.regionId, period = {...state.financePeriod};
   const query = 'region_id=' + regionId + '&period=' + period.kind + '&offset=' + period.offset;
-  const editable = canEdit(), withFunding = state.me.funding_enabled && !state.me.cell;
+  const editable = canEdit() && !state.me.impersonated_by, withFunding = state.me.funding_enabled && !state.me.cell;
   const current = () => gen === viewGen && state.tab === 'finance';
   const previousFocus = document.activeElement;
   setView('<div class="btn-row management-actions finance-actions">' + (editable ? '<button type="button" class="btn" id="addTx">' +
@@ -244,23 +239,31 @@ function categoryOptionsHtml(categories, type) {
 
 async function transactionForm(initialType = 'expense', tx = null) {
   const checkpoint = pendingUiCheckpoint();
+  const regionId = state.regionId, scope = screenScopeKey();
+  const region = state.me.regions.find(item => item.id === regionId);
+  if (!region || !canEdit() || state.me.impersonated_by || (tx?.region_id != null && tx.region_id !== regionId)) {
+    toast('Проверьте выбранное отделение и права на запись.');
+    return;
+  }
+  const account = [region.name, state.me.cell?.name].filter(Boolean).join(' · ');
   const [categories, events] = await Promise.all([
-    api('/finance/categories?region_id=' + state.regionId),
-    api('/events?region_id=' + state.regionId + '&scope=all'),
+    api('/finance/categories?region_id=' + regionId),
+    api('/events?region_id=' + regionId + '&scope=all'),
   ]);
-  if (!isUiCheckpointCurrent(checkpoint)) return;
+  if (!isUiCheckpointCurrent(checkpoint) || screenScopeKey() !== scope) return;
 
   modal(tx ? 'Исправить операцию' : 'Новая операция',
     '<div class="field"><label for="txType">Тип</label><select id="txType">' +
     '<option value="expense">Расход</option><option value="income">Доход</option></select></div>' +
-    '<div class="field"><label for="txAmount">Сумма, ₽</label><input id="txAmount" inputmode="decimal" placeholder="2500" maxlength="32" aria-describedby="txAmountError" /><p id="txAmountError" class="field-error" role="alert" hidden></p></div>' +
+    '<div class="field"><label for="txAmount">Сумма, ₽ <span class="management-region" id="txRegion">· ' + esc(account) + '</span></label>' +
+    '<input id="txAmount" inputmode="decimal" maxlength="32" aria-describedby="txAmountError" /><p id="txAmountError" class="field-error" role="alert" hidden></p></div>' +
     '<div class="field"><label for="txCategory">Категория</label><select id="txCategory">' + categoryOptionsHtml(categories.items, 'expense') + '</select></div>' +
     '<div class="field"><label for="txEvent">Мероприятие (необязательно)</label><select id="txEvent"><option value="">—</option>' +
     events.items.map((e) => '<option value="' + e.id + '">' + esc(e.title) + ' · ' + dateShort(e.date) + '</option>').join('') +
     '</select></div>' +
     '<div class="field"><label for="txDate">Дата</label><input id="txDate" type="date" value="' + todayIsoLocal() + '" /></div>' +
     '<div class="field"><label for="txComment">Комментарий</label><input id="txComment" maxlength="255" /></div>' +
-    '<div class="btn-row"><button class="btn" id="txSave">Записать расход</button>' +
+    '<div class="btn-row transaction-actions"><button class="btn" id="txSave" aria-describedby="txRegion">Записать расход</button>' +
     '<button class="btn btn--ghost" id="txClose">Отмена</button></div>' +
     (tx?.revision ? '<details class="inline-help" id="txHistory"><summary>История исправлений · ' + tx.revision + '</summary><div data-tx-history-list></div><div role="status" data-tx-history-status></div></details>' : '') +
     (tx ? '<details class="inline-help"><summary>Другие действия</summary><button class="btn btn--danger" id="txDelete">Удалить операцию</button></details>' : ''),
@@ -273,8 +276,13 @@ async function transactionForm(initialType = 'expense', tx = null) {
       const saveButton = document.getElementById('txSave');
       typeSelect.value = initialType === 'income' ? 'income' : 'expense';
       categorySelect.innerHTML = categoryOptionsHtml(categories.items, typeSelect.value);
-      const label = () => tx ? 'Сохранить исправление' : typeSelect.value === 'income' ? 'Записать доход' : 'Записать расход';
-      saveButton.textContent = label();
+      function updateAction() {
+        const action = (tx ? 'Сохранить ' : 'Записать ') + (typeSelect.value === 'income' ? 'доход' : 'расход');
+        let total = '';
+        try { total = ' · ' + money(parseRubles(amountField.value, false)); }
+        catch { /* Report incomplete or invalid amounts only on submission. */ }
+        saveButton.textContent = action + total;
+      }
       if (tx) {
         amountField.value = (tx.amount / 100).toFixed(2).replace('.',',');
         const eventSelect = formDialog.querySelector('#txEvent');
@@ -323,7 +331,7 @@ async function transactionForm(initialType = 'expense', tx = null) {
           };
         }
         formDialog.querySelector('#txDelete').onclick = () => confirmAction({title:'Удалить операцию?',
-          body:[money(tx.amount),dateRu(tx.date),tx.category_name || 'Без категории'].join(' · '),confirmLabel:'Удалить операцию'}, async () => {
+          body:[account,tx.type === 'income' ? 'Доход' : 'Расход',money(tx.amount),dateRu(tx.date),tx.category_name || 'Без категории'].join(' · '),confirmLabel:'Удалить операцию'}, async () => {
           try {
             await api('/finance/transactions/' + tx.id + '?revision=' + (tx.revision || 0),{method:'DELETE'});
             if (formGeneration === viewGen && state.tab === 'finance') startRender(renderFinance);
@@ -343,18 +351,23 @@ async function transactionForm(initialType = 'expense', tx = null) {
       sheet.requestDismiss = () => { if (!saveButton.disabled) dismiss(); };
       document.getElementById('txClose').onclick = sheet.requestDismiss;
       let submittedBody = '', submissionKey = null;
-      amountField.oninput = () => { amountField.removeAttribute('aria-invalid'); amountError.hidden = true; };
+      updateAction();
+      amountField.oninput = () => { amountField.removeAttribute('aria-invalid'); amountError.hidden = true; updateAction(); };
       typeSelect.onchange = () => {
         categorySelect.innerHTML = categoryOptionsHtml(categories.items, typeSelect.value);
-        saveButton.textContent = label();
+        updateAction();
       };
       submitOnce(saveButton, 'Сохраняю…', async () => {
+        if (scope !== screenScopeKey() || state.regionId !== regionId || !canEdit() || state.me.impersonated_by) {
+          toast('Кабинет изменился. Откройте операцию заново.');
+          return;
+        }
         let amount;
         try { amount = parseRubles(amountField.value, false); }
         catch (error) { amountError.textContent = error.message; amountError.hidden = false; amountField.setAttribute('aria-invalid', 'true'); amountField.focus(); return; }
         try {
           const payload = {
-            region_id: state.regionId, amount, type: typeSelect.value,
+            region_id: regionId, amount, type: typeSelect.value,
             category_id: categorySelect.value ? Number(categorySelect.value) : null,
             event_id: document.getElementById('txEvent').value ? Number(document.getElementById('txEvent').value) : null,
             date: document.getElementById('txDate').value || null,
@@ -456,6 +469,6 @@ async function categoriesModal() {
 }
 
 export {
-  bindPeriod, ensureWorkspace, periodControls, renderFinance, renderFunding,
+  bindPeriod, periodControls, renderFinance, renderFunding,
   transactionForm
 };

@@ -884,6 +884,7 @@ async function scenario(browser, role, membership, width, variant = 'content', o
         assert(browserAccountRequests.some(request => request.path === statusPath && request.actor === '1' && request.sessionActor === 1));
 
         await setBrowserAccount(2);
+        await dialog.getByRole('button', {name:'Сдать задачу'}).click();
         const submit = dialog.getByRole('button', {name:'Отправить на проверку'});
         const [staleWrite] = await Promise.all([page.waitForRequest(byPath(statusPath)), submit.click()]);
         assert.equal(await staleWrite.headerValue('x-cabinet-actor'), '1');
@@ -978,7 +979,7 @@ async function scenario(browser, role, membership, width, variant = 'content', o
       const dialog = page.getByRole('dialog');
       const badge = dialog.locator('[data-task-card-status]');
       const take = dialog.getByRole('button',{name:'Взять в работу'});
-      const submit = dialog.getByRole('button',{name:'Отправить на проверку'});
+      const submit = dialog.getByRole('button',{name:'Сдать задачу'});
       const back = () => page.evaluate(() => window.Telegram.WebApp.BackButton.callback());
       let releaseStatus;
       taskStatusGate = new Promise(resolve => { releaseStatus = resolve; });
@@ -1011,6 +1012,7 @@ async function scenario(browser, role, membership, width, variant = 'content', o
       assert.equal(statusChanges, 1);
       failTaskStatus = true;
       await submit.click();
+      await dialog.getByRole('button',{name:'Отправить на проверку'}).click();
       await dialog.getByRole('alert').getByText('Не удалось сохранить статус. Повторите попытку.').waitFor();
       assert.equal(await badge.textContent(), 'В работе');
       await dialog.getByRole('button',{name:'Повторить отправку'}).click();
@@ -1287,6 +1289,21 @@ async function scenario(browser, role, membership, width, variant = 'content', o
     await goTab('profile');
     await page.locator('#pEdit').waitFor();
     await settleMotion();
+    // Slow frame sampling on software-rendered Chromium can enable the
+    // performance fallback. Verify it, then measure the full glass mode.
+    if (glassChecks && !options.reducedTransparency && await page.locator('html.lightweight-glass').count()) {
+      const simple = page.locator('[data-display-setting="simple"]');
+      assert.equal(await simple.getAttribute('aria-checked'),'true');
+      assert.equal(await page.locator('#tabs').evaluate(el => {
+        const paint = getComputedStyle(el,'::before');
+        return paint.backdropFilter || paint.webkitBackdropFilter || 'none';
+      }), 'none');
+      await simple.click();
+      assert.equal(await simple.getAttribute('aria-checked'),'false');
+      assert.equal(await page.locator('html.lightweight-glass').count(),0);
+      await settleMotion();
+      motion.recoveredFullGlass = true;
+    }
     await page.keyboard.press('Tab');
     await page.locator('#pEdit').focus();
     motion.focus = await page.locator('#pEdit').evaluate(node => { const s = getComputedStyle(node); return { visible: node.matches(':focus-visible'), outline: s.outlineStyle, width: s.outlineWidth }; });

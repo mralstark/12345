@@ -21,11 +21,10 @@ import {
 } from "../ui/dialogs.js";
 import {
   ensureWorkspace
-} from "./finance.js";
-import {
-  newsDrafts,
-  photoViewer
-} from "./people.js";
+} from "../core/navigation.js";
+import { photoViewer } from "../ui/photo-viewer.js";
+
+const newsDrafts = new Map();
 
 
 
@@ -313,7 +312,7 @@ async function renderFeed(gen) {
       loadedThrough = Number(params.get('offset')) + found.items.length;
       results.query = prefs.query.trim();
       const fragment = document.createElement('template');
-      fragment.innerHTML = fresh.map(item => newsPostHtml(item, results.reaction_set)).join('');
+      fragment.innerHTML = fresh.map(item => newsPostHtml(item, results.reaction_set, results.query)).join('');
       const newNodes = Array.from(fragment.content.children);
       archive.append(fragment.content);
       observeResults(newNodes);
@@ -328,7 +327,9 @@ async function renderFeed(gen) {
       if (!results.items.length) {
         root.querySelector('#feedEmptyTitle').textContent = prefs.filter === 'articles'
           ? (prefs.query.trim() ? 'Статей по этому запросу нет' : 'Статей пока нет') : 'Ничего не найдено';
-        root.querySelector('#feedSearchReset').hidden = !prefs.query.trim();
+        const reset = root.querySelector('#feedSearchReset');
+        reset.hidden = !prefs.query.trim();
+        reset.textContent = prefs.filter === 'articles' ? 'Искать во всех' : 'Очистить запрос';
       }
       const mark = restoring;
       if (mark && nextOffset !== null && loadedThrough < mark.through && nextOffset > Number(params.get('offset'))) {
@@ -355,7 +356,11 @@ async function renderFeed(gen) {
     cancelSearch();
     if (!returning) { restoring = null; delete prefs.bookmark; }
     loadedThrough = 0;
-    root.querySelector('#feedSearchScope').textContent = prefs.filter === 'articles' ? 'По всем статьям' : 'По всем новостям и статьям';
+    const articlesOnly = prefs.filter === 'articles';
+    root.querySelector('#feedSearchScope').textContent = articlesOnly ? 'По всем статьям' : 'По всем новостям и статьям';
+    field.placeholder = articlesOnly ? 'Поиск по статьям' : 'Поиск по ленте';
+    toggle.title = prefs.searching ? 'Закрыть поиск' : articlesOnly ? 'Поиск по статьям' : 'Поиск по всем публикациям';
+    toggle.setAttribute('aria-label', toggle.title);
     filters.forEach(button => {
       const selected = button.dataset.feedFilter === prefs.filter;
       button.classList.toggle('chip--active', selected);
@@ -390,9 +395,7 @@ async function renderFeed(gen) {
     box.hidden = !open;
     toggle.setAttribute('aria-expanded', String(open));
     syncTelegramBack();
-    toggle.setAttribute('aria-label', open ? 'Закрыть поиск' : 'Поиск по всем публикациям');
     toggle.innerHTML = tabIcon(open ? 'close' : 'search');
-    toggle.title = toggle.getAttribute('aria-label');
     if (!open) prefs.query = '';
     field.value = prefs.query;
     syncSearchClear();
@@ -416,6 +419,12 @@ async function renderFeed(gen) {
     }
   };
   root.querySelector('#feedSearchReset').onclick = () => {
+    if (prefs.filter === 'articles') {
+      prefs.filter = 'all';
+      filterFeed(true);
+      field.focus({preventScroll:true});
+      return;
+    }
     field.value = ''; prefs.query = ''; syncSearchClear(); filterFeed(true); field.focus();
   };
   more.onclick = () => { if (nextOffset !== null && !more.disabled) searchArchive(true); };
@@ -431,7 +440,23 @@ async function renderFeed(gen) {
   if (recentMark && !archiveMode()) requestAnimationFrame(restoreChronology);
 }
 
-function newsPostHtml(item, reactionSet) {
+function highlightedExcerpt(value, query) {
+  // Match plain text only. Escape both the match and the surrounding text.
+  const normalize = s => s.toLowerCase().replaceAll('ё', 'е');
+  const terms = normalize(query).split(/\s+/).filter(Boolean);
+  const source = normalize(value);
+  let html = '', start = 0;
+  for (let i = 0; i < source.length;) {
+    const term = terms.find(t => source.startsWith(t, i));
+    if (!term) { i++; continue; }
+    html += esc(value.slice(start, i)) + '<mark>' + esc(value.slice(i, i + term.length)) + '</mark>';
+    i += term.length;
+    start = i;
+  }
+  return html + esc(value.slice(start));
+}
+
+function newsPostHtml(item, reactionSet, query = '') {
   const reactions = item.reactions || [];
   const liked = reactions.find((r) => r.emoji === '❤️' && r.mine);
   const likeCount = reactions.reduce((sum, r) => sum + r.count, 0);
@@ -463,16 +488,16 @@ function newsPostHtml(item, reactionSet) {
 
   const isArticle = item.content_kind === 'article';
   const articleCover = (item.photos || []).find((p) => p.id === item.cover_photo_id);
-  const excerpt = item.search_excerpt ? '<span class="post__search-excerpt">' + esc(item.search_excerpt) + '</span>' : '';
+  const excerpt = item.search_excerpt ? highlightedExcerpt(item.search_excerpt, query) : '';
   const articleCard = '<button type="button" class="article-teaser" data-read-article="' + item.id + '">' +
     (articleCover ? '<img class="article-teaser__cover" src="' + esc(articleCover.url) + '" alt="" loading="lazy">' : '') +
     '<span class="article-teaser__body"><span class="article-teaser__title">' + esc(item.article_title || item.text) + '</span>' +
     (item.article_summary ? '<span class="article-teaser__summary">' + esc(item.article_summary) + '</span>' : '') +
     '<span class="article-teaser__read">Читать статью' + tabIcon('arrowRight') + '</span></span></button>' +
-    (excerpt ? '<button type="button" class="post__search-excerpt post__excerpt-link" data-read-excerpt="' + item.id + '"><span class="sr-only">Открыть найденный фрагмент. </span>' + esc(item.search_excerpt) + '</button>' : '');
+    (excerpt ? '<button type="button" class="post__search-excerpt post__excerpt-link" data-read-excerpt="' + item.id + '"><span class="sr-only">Открыть найденный фрагмент. </span>' + excerpt + '</button>' : '');
   return '<div class="post' + (isArticle ? ' post--article' : '') + '" data-post="' + item.id + '">' +
     head +
-    (isArticle ? articleCard : (excerpt ? '<div class="post__body">' + excerpt + '</div>' : '') +
+    (isArticle ? articleCard : (excerpt ? '<div class="post__body post__search-excerpt">' + excerpt + '</div>' : '') +
       (item.article_title ? '<h2 class="post__title">' + esc(item.article_title) + '</h2>' : '') +
       (item.text ? postTextHtml(item) : '') + newsPhotosHtml(item)) +
     actions +
@@ -777,7 +802,7 @@ function backFromPerson() {
 }
 
 export {
-  acknowledgeSection, articleUI, avatarHtml, backFromPerson, newsPostHtml, openLinkedPost,
+  acknowledgeSection, articleUI, avatarHtml, backFromPerson, newsPostHtml, newsDrafts, openLinkedPost,
   refreshMedia, rememberNewsPhotoSize, renderHome, renderNews, renewVisibleMedia,
   timeRu
 };

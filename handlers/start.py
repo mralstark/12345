@@ -207,8 +207,15 @@ async def confirm_browser_login(callback: CallbackQuery) -> None:
         return
     async with async_session() as session:
         user = await resolve_user(session, callback.from_user.id, callback.from_user.full_name)
-        if user is None or not user.is_active:
-            await callback.answer("Сначала создайте и подтвердите личный кабинет", show_alert=True)
+        if user is None:
+            if await has_pending_application(session, callback.from_user.id):
+                await callback.answer("Заявка на кабинет уже на рассмотрении.", show_alert=True)
+                return
+            await callback.answer()
+            await callback.message.answer(WELCOME_TEXT, reply_markup=register_welcome_keyboard(), parse_mode="HTML")
+            return
+        if not user.is_active:
+            await callback.answer("Кабинет неактивен. Обратитесь к руководителю региона.", show_alert=True)
             return
         ok = await approve(callback.data.removeprefix("weblogin:"), user)
     await callback.answer("Вход подтверждён. Вернитесь в браузер." if ok else

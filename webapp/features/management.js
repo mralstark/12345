@@ -171,17 +171,24 @@ async function renderMembers(gen) {
   const activeControl = previousSearch && view().contains(document.activeElement) ? document.activeElement : null;
   const focusedMember = activeControl?.dataset.member;
   const focusedStatus = activeControl?.dataset.status;
+  const restoreFilterFocus = activeControl?.closest('.member-filter__compact');
   const restoreAddFocus = activeControl?.id === 'addMember';
   const selection = restoreSearchFocus
     ? [previousSearch.selectionStart, previousSearch.selectionEnd, previousSearch.selectionDirection] : null;
   clearTimeout(state.membersSearchTimer);
 
-  const chips = '<div class="chips management-status-filters" data-glass-segments="member-status" role="group" aria-label="Статус участника">' +
-    '<button class="chip' + (filter.status === '' ? ' chip--active' : '') + '" aria-pressed="' + !filter.status + '" data-status="">Все · ' + data.total + '</button>' +
-    data.counts.map((row) =>
-      '<button class="chip' + (filter.status === row.status ? ' chip--active' : '') +
-      '" aria-pressed="' + (filter.status === row.status) + '" data-status="' + esc(row.status) + '">' + esc(row.label) + ' · ' + row.count + '</button>').join('') +
-    '</div>';
+  const options = [{status:'', label:'Все', count:data.total}, ...data.counts];
+  const selected = options.find(row => row.status === filter.status) || options[0];
+  const optionText = row => esc(row.label) + ' · ' + row.count;
+  const chips = '<div class="member-filter">' +
+    '<div class="chips management-status-filters" data-glass-segments="member-status" role="group" aria-label="Статус участника">' +
+    options.map(row => '<button type="button" class="chip' + (row === selected ? ' chip--active' : '') +
+      '" aria-pressed="' + (row === selected) + '" data-status="' + esc(row.status) + '">' + optionText(row) + '</button>').join('') +
+    '</div><div class="member-filter__compact">' +
+    '<button type="button" id="memberFilter" class="btn btn--ghost" aria-haspopup="dialog"><span class="sr-only">Статус участника. </span>' +
+    optionText(selected) + tabIcon('chevron') + '</button>' +
+    (filter.status ? '<button type="button" class="btn-icon" id="memberFilterClear" aria-label="Сбросить статус" title="Сбросить статус">' + tabIcon('close') + '</button>' : '') +
+    '</div></div>';
 
   const rows = data.items.length ? data.items.map((member) =>
     '<button type="button" class="row row--clickable management-member-row" data-member="' + member.id + '">' +
@@ -195,7 +202,7 @@ async function renderMembers(gen) {
       ? '<div class="empty" role="status">Никого не найдено</div><button type="button" class="btn btn--ghost btn--block" id="membersReset">Показать весь состав</button>'
       : '<div class="empty">В составе пока нет участников</div>');
 
-  const editable = canEdit();
+  const editable = canEdit() && !state.me.impersonated_by;
   setView(
     '<div class="members-toolbar">' +
     '<div class="field management-search"><label for="memberSearch" class="sr-only">Поиск по ФИО</label>' + tabIcon('search') +
@@ -204,7 +211,7 @@ async function renderMembers(gen) {
       tabIcon('plus') + '</button>' : '') + '</div>' +
     (data.new_purchases ? '<button type="button" class="btn btn--ghost" id="membersNewPurchases">Новые покупки · ' + data.new_purchases + '</button>' : '') +
     chips +
-    '<div class="card card--rows">' + rows + '</div>'
+    '<div class="card card--rows management-member-list">' + rows + '</div>'
   , gen);
 
   if (editable) document.getElementById('addMember').onclick = () => memberForm(null).catch(fail);
@@ -229,12 +236,30 @@ async function renderMembers(gen) {
   // Characters typed while an earlier request was pending belong to the
   // current input, not to the older result. Search them without losing text.
   if (search.value.trim() !== requestedQuery) queueSearch();
-  on('[data-status]', 'click', (event) => {
+  function chooseStatus(status) {
     clearTimeout(state.membersSearchTimer);
     filter.q = search.value.trim();
-    filter.status = event.currentTarget.dataset.status;
+    filter.status = status;
     startRender(renderMembers);
-  }, view());
+  }
+  on('[data-status]', 'click', event => chooseStatus(event.currentTarget.dataset.status), view());
+  const picker = document.getElementById('memberFilter');
+  on('#memberFilterClear', 'click', () => chooseStatus(''), view());
+  picker.onclick = () => {
+    clearTimeout(state.membersSearchTimer);
+    modal('Статус участника', '<div class="more-list">' +
+      options.map((row, index) => '<button type="button" class="more-list__item" data-member-filter="' + index +
+        '" aria-pressed="' + (selected === row) + '">' + optionText(row) + (selected === row ? tabIcon('check') : '') + '</button>').join('') +
+      '</div>', root => on('[data-member-filter]', 'click', event => {
+        const row = options[Number(event.currentTarget.dataset.memberFilter)];
+        closeModal(true);
+        picker.focus({preventScroll:true});
+        chooseStatus(row.status);
+      }, root), () => {
+        closeModal();
+        if (search.value.trim() !== requestedQuery) queueSearch();
+      });
+  };
   const reset = view().querySelector('#membersReset');
   if (reset) reset.onclick = () => {
     clearTimeout(state.membersSearchTimer);
@@ -251,7 +276,10 @@ async function renderMembers(gen) {
       view().querySelector('[data-member], #membersReset');
     target?.focus({preventScroll:true});
   } else if (restoreAddFocus) document.getElementById('addMember')?.focus({preventScroll:true});
-  else if (focusedStatus !== undefined) view().querySelector('[data-status][aria-pressed="true"]')?.focus({preventScroll:true});
+  else if (restoreFilterFocus || focusedStatus !== undefined) {
+    const target = picker.getClientRects().length ? picker : view().querySelector('[data-status][aria-pressed="true"]');
+    target?.focus({preventScroll:true});
+  }
 }
 
 function memberEducationLine(member) {
@@ -269,11 +297,30 @@ function memberEducationLine(member) {
 
 async function memberForm(member) {
   const checkpoint = pendingUiCheckpoint();
+  const regionId = state.regionId;
+  const region = state.me.regions.find(row => row.id === regionId);
+  if (!region || (member?.region_id != null && member.region_id !== regionId)) {
+    toast('Откройте состав нужного региона заново.');
+    return;
+  }
+  let cellData;
+  try {
+    cellData = await api('/cells/options?region_id=' + regionId);
+  } catch (error) {
+    if (!isUiCheckpointCurrent(checkpoint) || state.regionId !== regionId) return;
+    if (error.status === 401) toast('Срок входа истёк. Войдите в кабинет заново.');
+    else if (error.status === 403) toast('Нет доступа к составу региона. Выберите доступное отделение.');
+    else toast('Не удалось загрузить ячейки. Откройте карточку ещё раз.');
+    return;
+  }
+  if (!isUiCheckpointCurrent(checkpoint) || state.regionId !== regionId) return;
   const statuses = state.me.dictionaries.member_statuses;
-  const editable = canEdit();
-  const cellData = await api('/register/cells?region_id=' + state.regionId);
-  if (!isUiCheckpointCurrent(checkpoint)) return;
+  const editable = canEdit() && !state.me.impersonated_by;
+  const fixedCell = state.me.cell;
+  const cellId = fixedCell?.id ?? member?.cell_id;
+  const unavailable = cellId != null && !cellData.items.some(row => row.id === cellId);
   modal(member ? member.full_name : 'Новый человек',
+    '<p class="management-region">' + esc(region.name) + '</p>' +
     '<div class="field"><label>ФИО</label><input id="mName" value="' + esc(member ? member.full_name : '') + '" ' + (editable ? '' : 'disabled') + ' /></div>' +
     '<div class="field"><label>Статус</label><select id="mStatus" ' + (editable ? '' : 'disabled') + '>' +
     statuses.map((s) => '<option value="' + s.value + '"' + (member && member.status === s.value ? ' selected' : '') + '>' + esc(s.label) + '</option>').join('') +
@@ -284,13 +331,14 @@ async function memberForm(member) {
     '<div class="field" id="mActivistJoinedField"><label>Вступление в Академисты</label><input id="mActivistJoined" placeholder="20.02.2000" inputmode="numeric" value="' + esc(member ? isoToRuDate(member.activist_joined_at) : '') + '" ' + (editable ? '' : 'disabled') + ' /></div>' +
     '<div class="field" id="mMemberInductedField" hidden><label>Посвящение в Братство</label><input id="mMemberInducted" placeholder="20.02.2000" inputmode="numeric" value="' + esc(member ? isoToRuDate(member.member_inducted_at) : '') + '" ' + (editable ? '' : 'disabled') + ' /></div>' +
     '<div class="field" id="mAlumniGraduatedField" hidden><label>Выпуск из студенческого Братства</label><input id="mAlumniGraduated" placeholder="20.02.2000" inputmode="numeric" value="' + esc(member ? isoToRuDate(member.alumni_graduated_at) : '') + '" ' + (editable ? '' : 'disabled') + ' /></div>' +
-    '<div class="field"><label>Ячейка Братства</label><select id="mCell" ' + (editable ? '' : 'disabled') + '>' +
-    '<option value="">Региональное отделение</option>' +
-    cellData.items.map((c) => '<option value="' + c.id + '"' + (member && member.cell_id === c.id ? ' selected' : '') + '>' + esc(c.name) + '</option>').join('') +
+    '<div class="field"><label>Ячейка Братства</label><select id="mCell" ' + (editable && !fixedCell ? '' : 'disabled') + '>' +
+    (unavailable ? '<option value="' + esc(cellId) + '" selected disabled>Прежняя ячейка недоступна</option>' : '') +
+    (fixedCell ? '' : '<option value="">Региональное отделение</option>') +
+    cellData.items.map(c => '<option value="' + c.id + '"' + (cellId === c.id ? ' selected' : '') + '>' + esc(c.name) + '</option>').join('') +
     '</select><div class="row__sub">Принадлежность к ячейке не зависит от места учёбы.</div></div>' +
     // ВУЗ — глобальный каталог: человек может учиться в другом городе.
     '<div class="field"><label>ВУЗ</label><input id="mUniversityInput" placeholder="Начните вводить название" autocomplete="off" value="' +
-      esc(member && member.university_name ? member.university_name : '') + '" ' + (editable ? '' : 'disabled') + ' />' +
+      esc(member && member.university_name ? member.university_name : '') + '" ' + (editable && !fixedCell ? '' : 'disabled') + ' />' +
       '<div id="mUniversitySuggestions" class="chips" style="margin-top:var(--space-8)"></div>' +
       '</div>' +
     '<div class="field"><label>Факультет</label><input id="mFaculty" value="' + esc(member ? member.faculty || '' : '') + '" ' + (editable ? '' : 'disabled') + ' /></div>' +
@@ -312,7 +360,7 @@ async function memberForm(member) {
     '<div class="btn-row">' +
     (editable ? '<button class="btn" id="mSave">Сохранить</button>' : '') +
     (member ? '<button class="btn btn--ghost" id="mTask" hidden>Поставить задачу</button>' : '') +
-    (member && member.status === 'activist' && state.me.can_manage_preparation ? '<button class="btn btn--ghost" id="mPreparation" title="Подготовка к менторству">' +
+    (member && member.status === 'activist' && state.me.can_manage_preparation && !state.me.impersonated_by ? '<button class="btn btn--ghost" id="mPreparation" title="Подготовка к менторству">' +
       compactAction('Подготовка к менторству', tabIcon('book')) + '</button>' : '') +
     (member ? '<button class="btn btn--ghost" id="mPurchases">Покупки' +
       (member.has_unseen_purchases ? ' <span class="dot dot--alert"></span>' : '') + '</button>' : '') +
@@ -343,7 +391,7 @@ async function memberForm(member) {
       let leaveCard = action => Promise.resolve().then(() => action()).catch(fail);
       const prepButton = document.getElementById('mPreparation');
       if (prepButton) prepButton.onclick = () => leaveCard(() => prepInvite(member.id));
-      if (member) {
+      if (member && !state.me.impersonated_by) {
         const taskButton = document.getElementById('mTask');
         api('/tasks/assignees?personal=false').then((people) => {
           const person = people.items.find((p) => p.member_id === member.id);
@@ -481,7 +529,7 @@ async function memberForm(member) {
           saving(true);
           try {
             const created = await api('/universities', {
-              method: 'POST', body: { name: uniName, region_id: state.regionId },
+              method: 'POST', body: { name: uniName, region_id: regionId },
             });
             universityId = created.id;
           } catch (error) { saving(false); fail(error, saveMember); return; }
@@ -523,7 +571,7 @@ async function memberForm(member) {
         try {
           saving(true);
           if (member) await api('/members/' + member.id, { method: 'PATCH', body: payload });
-          else await api('/members', { method: 'POST', body: Object.assign({ region_id: state.regionId }, payload) });
+          else await api('/members', { method: 'POST', body: Object.assign({ region_id: regionId }, payload) });
           if (!isCurrentDialog(memberDialog)) return;
           closeModal();
           toast('Сохранено');

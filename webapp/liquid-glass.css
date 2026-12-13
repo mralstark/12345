@@ -159,6 +159,24 @@ html[data-theme="light"] { background-color: #f2f2f2; }
   margin-bottom: 14px;
 }
 .product-ui[data-liquid-glass] .screen-heading h1 { font-size: clamp(2rem, 3.2vw, 2.4rem); }
+/* Quiet the texture behind dense lists without changing the lens or dock. */
+@media (prefers-contrast: no-preference) and (forced-colors: none) and (prefers-reduced-transparency: no-preference) {
+  html:not([data-theme="light"],.lightweight-glass) body[data-liquid-glass]:not([data-glass-opaque="true"])
+    :is(.management-metrics, .analytics-comparison, .management-member-list, .task-list) {
+    --liquid-panel: rgb(65 65 65 / 38%);
+  }
+}
+.product-ui[data-liquid-glass] .screen-heading:has(.screen-region) {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: 3px 14px;
+}
+.screen-region {
+  max-width: 100%;
+  font: 500 .9rem/1.35 var(--font-reading);
+  color: var(--hint);
+  overflow-wrap: anywhere;
+}
 .home-profile {
   flex: none;
   border: none;
@@ -182,7 +200,7 @@ html[data-theme="light"] { background-color: #f2f2f2; }
 }
 .home-profile:active { opacity: .8; }
 .product-ui[data-liquid-glass] .view[data-screen="home"] .work-queue {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.75rem), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10.75rem), 1fr));
   gap: 9px;
   margin-block: 0;
 }

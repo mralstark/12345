@@ -68,7 +68,7 @@ class ProfilePatch(BaseModel):
     about: str | None = Field(default=None, max_length=600)
     # Показывать ли номер телефона остальным членам Братства в профиле.
     # Ник в телеграме такого выключателя не имеет: написать можно всем.
-    show_phone: bool | None = None
+    show_phone: bool = False
     expected: dict[str, str | int | bool | None] | None = Field(default=None, max_length=15)
 
     @field_validator("birth_date")
@@ -105,6 +105,10 @@ async def _own_member(user: User, session: AsyncSession, *, lock: bool = False) 
 def _check_profile_baseline(member: Member, data: dict, expected: dict) -> None:
     # Graduation clears both stored study fields. A university selection is regional.
     required = set(data) | {"id"}
+    # Do not publish a newly edited number using a visibility choice made
+    # in another session, or share a number the user did not review.
+    if "phone" in data or "show_phone" in data:
+        required.update(("phone", "show_phone"))
     if "university_id" in data:
         required.add("region_id")
     if "education_level" in data or "course" in data:

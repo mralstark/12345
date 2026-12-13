@@ -89,7 +89,9 @@ async function renderProfile(gen) {
     '<div class="profile-identity">' + profileHeadHtml(profile, shortName(profile.full_name), true) +
       '<div class="profile-actions">' +
       '<button class="btn" id="pEdit" type="button" aria-label="Изменить профиль">' + tabIcon('edit') + 'Изменить</button>' +
-      '<button class="btn btn--ghost" type="button" data-section-go="shop">' + tabIcon('shop') + 'Магазин</button>' +
+      (state.me?.can_set_reminders
+        ? '<button class="btn btn--ghost" id="profileReminders" type="button" aria-haspopup="dialog">' +
+          tabIcon('bell') + 'Напоминания</button>' : '') +
       '</div></div>' +
     '<div id="profileTabBody" class="ptab-body profile-details">' + myAboutHtml(profile) + '</div>'
   , gen);
@@ -105,7 +107,7 @@ async function renderProfile(gen) {
   document.getElementById('pEdit').onclick = () => edit();
   const body = document.getElementById('profileTabBody');
   wirePreferences(body);
-  const reminders = body.querySelector('#profileReminders');
+  const reminders = document.getElementById('profileReminders');
   if (reminders) reminders.onclick = openReminders;
   body.querySelectorAll('[data-edit-contact]').forEach(button => {
     button.onclick = () => edit(button.dataset.editContact);
@@ -141,13 +143,14 @@ function myAboutHtml(profile) {
   return section('Контакты', '<div class="card card--rows">' +
     contactRow('Telegram', 'pTelegram', profile.telegram_username) +
     contactRow('Телефон', 'pPhone', profile.phone) +
-    '</div><div class="card__note">Контакты видны руководству.</div>') +
+    '</div><div class="card__note">' + (profile.show_phone
+      ? 'В карточке участникам видны Telegram и номер.'
+      : 'Участникам виден Telegram. Номер доступен руководству.') + '</div>') +
     (profile.education?.length ? section('Учёба', '<div class="card card--rows">' + rowsHtml(profile.education) + '</div>') : '') +
     section('Оформление', '<div class="chips profile-theme" id="profileAppearance" data-glass-segments="appearance" ' +
       'role="group" aria-label="Тема оформления">' + appearance + '</div>' + preferenceRows()) +
-    (state.me?.can_set_reminders
-      ? '<button type="button" class="profile-setting profile-login" id="profileReminders" aria-haspopup="dialog">' +
-        tabIcon('bell') + '<span>Напоминания</span>' + tabIcon('chevron') + '</button>' : '') +
+    '<button type="button" class="profile-setting profile-login" data-section-go="shop">' +
+      tabIcon('shop') + '<span>Магазин</span>' + tabIcon('chevron') + '</button>' +
     (state.authOptions?.vk || state.authOptions?.vk_mini
       ? '<button type="button" class="profile-setting profile-login" id="profileLoginSettings" aria-haspopup="dialog">' +
         tabIcon('key') + '<span>Способы входа</span>' + tabIcon('chevron') + '</button>' : '');
@@ -190,7 +193,7 @@ function rememberProfileDraft(draft) {
   } catch (_) { /* The in-memory draft also works when storage is disabled. */ }
 }
 const profileColumns = {
-  pPhone:['phone'], pTelegram:['telegram_username'], pBirth:['birth_date'],
+  pPhone:['phone','show_phone'], pShowPhone:['phone','show_phone'], pTelegram:['telegram_username'], pBirth:['birth_date'],
   pUniversityInput:['university_id','region_id'], pFaculty:['faculty'],
   pCourse:['course','graduated_university','education_level'], pEducationLevel:['education_level','graduated_university'],
   pWorkplace:['workplace'],
@@ -218,7 +221,11 @@ async function renderProfileForm(gen, focusField) {
     '<header class="screen-heading"><h1>Профиль</h1></header>' +
     '<div class="card profile-form">' +
     '<div class="field"><label>Телефон</label><input id="pPhone" type="tel" autocomplete="tel" value="' + esc(profile.phone || '') + '" /></div>' +
-    '<div class="field"><label>Telegram</label><input id="pTelegram" autocapitalize="none" spellcheck="false" placeholder="@username" value="' + esc(profile.telegram_username || '') + '" /></div>' +
+    '<div class="field"><label for="pShowPhone">Кому виден номер</label>' +
+      '<select id="pShowPhone"><option value="private">Руководству</option>' +
+      '<option value="shared"' + (profile.show_phone ? ' selected' : '') + '>Также участникам</option></select></div>' +
+    '<div class="field"><label for="pTelegram">Telegram</label><input id="pTelegram" aria-describedby="pTelegramHelp" autocapitalize="none" spellcheck="false" placeholder="@username" value="' + esc(profile.telegram_username || '') + '" />' +
+      '<span id="pTelegramHelp" class="field-hint">Имя пользователя видно в карточке участника.</span></div>' +
     // Ручной ввод, а не календарь: нативное поле с датой рисуется системным
     // шрифтом, со своей кнопкой и своей минимальной шириной — на телефоне оно
     // вылезало за край карточки. Во всём остальном приложении дату вводят
@@ -394,6 +401,8 @@ function wireProfileFields(profile, gen, draft, initial) {
       note.dataset.profileConflict = id;
       let saved = initial[id];
       if (field.tagName === 'SELECT') saved = Array.from(field.options).find(option=>option.value===saved)?.textContent || '—';
+      if (id === 'pPhone') saved = (saved || 'не указан') + ' · ' + (profile.show_phone ? 'виден участникам' : 'только руководству');
+      if (id === 'pShowPhone') saved += ' · ' + (profile.phone || 'номер не указан');
       if (id === 'pCourse' && field.value === 'graduated' && profile.education_level_label) saved += ' · ' + profile.education_level_label;
       if (id === 'pEducationLevel' && profile.graduated_university) saved = 'Вуз окончен';
       if (id === 'pUniversityInput' && profile.region_name) saved = (saved || '—') + ' · ' + profile.region_name;
@@ -460,6 +469,7 @@ function wireProfileFields(profile, gen, draft, initial) {
     }
     const patches = {
       pPhone: {phone: document.getElementById('pPhone').value.trim() || null},
+      pShowPhone: {show_phone: document.getElementById('pShowPhone').value === 'shared'},
       pTelegram: {telegram_username: document.getElementById('pTelegram').value.trim() || null},
       pBirth: {birth_date: ruDateToIso(birthRaw)},
       pUniversityInput: {university_id: uniName ? draft.university : null},

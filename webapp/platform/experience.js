@@ -5,15 +5,14 @@ const root = document.documentElement;
 const key = 'academist.display.v1';
 let saved;
 try { saved = JSON.parse(localStorage.getItem(key)); } catch (_) {}
-const firstVisit = !saved?.visited;
 const prefs = {
-  labels: saved?.labels === true,
+  labels: saved?.labels !== false,
   simple: saved?.simple === true,
+  keepGlass: saved?.keepGlass === true,
   tactile: saved?.tactile !== false,
 };
-let captions = firstVisit || prefs.labels;
 const lowPower = Boolean(navigator.deviceMemory && navigator.deviceMemory <= 2);
-let autoSimple = lowPower;
+let autoSimple = lowPower && !prefs.keepGlass;
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 
 function remember() {
@@ -21,13 +20,9 @@ function remember() {
 }
 function apply() {
   root.classList.toggle('lightweight-glass', autoSimple || prefs.simple);
-  root.toggleAttribute('data-dock-captions', captions);
+  root.toggleAttribute('data-dock-captions', prefs.labels);
 }
 apply();
-
-export function personalStart() {
-  if (firstVisit) remember();
-}
 
 export function canVibrate() {
   return Boolean(tg?.initData && tg.HapticFeedback && (!tg.isVersionAtLeast || tg.isVersionAtLeast('6.1')));
@@ -55,7 +50,7 @@ export function preferenceRows() {
       '" data-display-setting="' + id + '"><span>' + name + '</span><span class="display-toggle" aria-hidden="true"></span></button>';
   }
   return '<div class="card card--rows display-preferences">' +
-    row('labels','Подписи вкладок',captions) +
+    row('labels','Подписи вкладок',prefs.labels) +
     row('simple','Упростить эффекты',autoSimple || prefs.simple) +
     (canVibrate() ? row('tactile','Виброотклик',prefs.tactile) : '') + '</div>';
 }
@@ -65,9 +60,11 @@ export function wirePreferences(body) {
     const name = button.dataset.displaySetting;
     button.onclick = () => {
       const value = button.getAttribute('aria-checked') !== 'true';
-      if (name === 'labels') captions = value;
       if (name === 'simple') {
         autoSimple = false;
+        // A deliberate return to full effects must survive the next frame
+        // sample and the next launch. OS accessibility preferences still win.
+        prefs.keepGlass = !value;
         slowSamples = 0;
       }
       prefs[name] = value;
@@ -83,11 +80,11 @@ export function wirePreferences(body) {
 // required before simplifying the material, never the navigation itself.
 let slowSamples = 0, samples = 0, measuring = false;
 export function sampleTransition() {
-  if (measuring || samples >= 6 || reduced.matches || document.hidden || autoSimple || prefs.simple) return;
+  if (measuring || samples >= 6 || reduced.matches || document.hidden || autoSimple || prefs.simple || prefs.keepGlass) return;
   measuring = true;
   let previous, elapsed = 0, slow = 0, frames = 0;
   function tick(now) {
-    if (document.hidden || reduced.matches || prefs.simple || (previous && now - previous > 250)) {
+    if (document.hidden || reduced.matches || prefs.simple || prefs.keepGlass || (previous && now - previous > 250)) {
       measuring = false;
       return;
     }

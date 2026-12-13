@@ -4,7 +4,7 @@ import { feedback } from '../platform/experience.js';
 import { isCurrentDialog, modal } from '../ui/dialogs.js';
 
 const categories = [
-  ['events', 'События за сутки'],
+  ['events', 'Напомнить о встрече'],
   ['tasks', 'Сроки и просрочки задач'],
   ['birthdays', 'Дни рождения'],
 ];
@@ -15,11 +15,13 @@ export function openReminders() {
   modal('Напоминания в Telegram',
     '<div class="card card--rows display-preferences" hidden></div>' +
     '<div class="hint" role="status">Загружаем настройки…</div>' +
+    '<p class="card__note" data-reminder-note hidden>Подтверждения записи продолжат приходить.</p>' +
     '<button type="button" class="btn" hidden>Обновить</button>', root => {
       const dialog = root.querySelector('#modal');
       const rows = dialog.querySelector('.display-preferences');
       const status = dialog.querySelector('[role="status"]');
       const retry = dialog.querySelector('.btn');
+      const note = dialog.querySelector('[data-reminder-note]');
       const current = () => isCurrentDialog(dialog) && state.me?.id === actor;
       let busy = false;
 
@@ -52,12 +54,14 @@ export function openReminders() {
             row.onclick = () => sync(row);
           }
           status.textContent = '';
+          note.hidden = settings.events !== false;
           rows.hidden = false;
           if (button) feedback();
         } catch (_) {
           if (!current()) return;
           // A lost response can mean a saved change. Reload before allowing another toggle.
           rows.hidden = true;
+          note.hidden = true;
           status.classList.remove('sr-only');
           status.textContent = button ? 'Не удалось подтвердить изменение.' : 'Настройки недоступны.';
           retry.hidden = false;

@@ -18,6 +18,15 @@ class ClientRelease(StaticFiles):
             if Path(name).suffix in {".js", ".css", ".html", ".mjs"}:
                 self.sources[name] = (directory / name).read_bytes()
         template = self.sources["index.html"].decode("utf-8")
+        # Keep the browser entry lightweight. The authenticated workspace
+        # needs the whole cascade, in source order, without a burst of GETs.
+        links = list(re.finditer(r'<link data-workspace-style href="/static/([\w./-]+\.css)"\s*/>', template))
+        if links:
+            parts = [self.sources[link[1]] for link in links]
+            self.sources["workspace.css"] = b"\n".join(parts)
+            for link in reversed(links[1:]):
+                template = template[:link.start()] + template[link.end():]
+            template = template.replace(links[0][0], '<link data-workspace-style href="/static/workspace.css" />', 1)
         self.html = re.sub(r'/static/([\w./-]+\.(?:m?js|css))(?=["\'])',
                            lambda match: self.url(match[1]), template)
         self.html = self.html.replace('data-cabinet-release=""',

@@ -46,11 +46,51 @@ async function start(browser, account, width, scale=1) {
   return {context,page,errors,firstMs,jsMs};
 }
 
+async function checkProfileControls(page, picture) {
+  const edit = page.locator('#pEdit');
+  await edit.click();
+  const visibility = page.locator('#pShowPhone');
+  const original = await visibility.inputValue();
+  await page.locator('#pCancel').focus();
+  await page.keyboard.press('Tab');
+  await page.waitForFunction(() => {
+    const save = document.querySelector('#pSave');
+    const r = save.getBoundingClientRect();
+    return document.activeElement === save && r.top >= 0 &&
+      r.bottom <= document.querySelector('#tabs').getBoundingClientRect().top &&
+      document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)?.closest('button') === save;
+  });
+  await picture(page, 'profile-save-focus');
+  for (const value of [original === 'private' ? 'shared' : 'private', original]) {
+    await visibility.selectOption(value);
+    const saved = page.waitForResponse(r => r.url() === origin + '/api/profile/me' && r.request().method() === 'PATCH');
+    await page.locator('#pSave').click();
+    const response = await saved;
+    assert.equal(response.status(),200);
+    const change = response.request().postDataJSON();
+    assert.equal(change.show_phone, value === 'shared');
+    assert(Object.hasOwn(change.expected, 'phone') && Object.hasOwn(change.expected, 'show_phone'));
+    await edit.click();
+    assert.equal(await visibility.inputValue(), value);
+  }
+  await page.locator('#pCancel').click();
+  await page.locator('[data-section-go="shop"]').click();
+  await page.locator('#view[data-screen="shop"] .ozon-grid').waitFor();
+  const cover = page.locator('[data-token-photos]').first();
+  if (await cover.isVisible()) {
+    await cover.click();
+    await page.locator('.viewer').waitFor();
+    await page.keyboard.press('Escape');
+    await page.locator('.viewer').waitFor({state:'detached'});
+  }
+  return {saveAboveDock:true, privacyRoundTrip:true, shop:true};
+}
+
 async function checkReminders(page, picture) {
   const endpoint = origin + '/api/me/notifications';
   const open = page.locator('#profileReminders');
   const dialog = page.getByRole('dialog', {name:'Напоминания в Telegram'});
-  const event = dialog.getByRole('switch', {name:'События за сутки'});
+    const event = dialog.getByRole('switch', {name:'Напомнить о встрече'});
   const tasks = dialog.getByRole('switch', {name:'Сроки и просрочки задач'});
   const request = method => page.waitForResponse(item =>
     item.url() === endpoint && item.request().method() === method);
@@ -245,15 +285,20 @@ async function main() {
         try {
           await picture(page,role+'-entry');
           if(role==='participant') {
+            const resources = await page.evaluate(() => performance.getEntriesByType('resource').map(e => new URL(e.name).pathname));
+            assert.equal(resources.filter(p => p === '/static/workspace.css').length,1);
+            assert(!resources.some(p => /\/features\/(management|reports|regions|finance|cells)\.js$/.test(p)),
+              'The personal feed must not require the management module graph');
             await destination(page,'tasks','Задачи');
             await page.getByText('Подготовить вопросы к встрече',{exact:true}).click();
             await page.getByRole('button',{name:'Взять в работу'}).waitFor();
             await picture(page,'participant-task');
             await page.getByRole('button',{name:'Закрыть',exact:true}).last().click();
             await destination(page,'character','Академия');
-            await page.getByRole('button',{name:'Как подготовиться к встрече',exact:true}).waitFor();
+            const book=page.getByRole('button',{name:/Как подготовиться к встрече.*Скачать PDF/});
+            await book.waitFor();
             const file=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/downloads/prepare');
-            await page.getByRole('button',{name:/Скачать PDF/}).click();
+            await book.click();
             assert.equal((await file).status(),200);
             const signed=await page.getByRole('link',{name:'Скачать файл'}).getAttribute('href');
             const pdf=await context.request.get(signed);
@@ -263,6 +308,7 @@ async function main() {
             await page.getByRole('button',{name:'Изменить профиль'}).waitFor();
             await picture(page,'participant-profile');
             results.reminders = await checkReminders(page, picture);
+            results.profile = await checkProfileControls(page, picture);
           } else if(['leader','federal','coordinator','cell-leader','superuser'].includes(role)){
             await openAccountAction(page, 'switch');
             const sheet=page.getByRole('dialog'); await sheet.waitFor();

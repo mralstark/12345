@@ -32,6 +32,10 @@ def create_tables(conn, structure_only=False):
         table for table in Base.metadata.tables.values() if table.name.startswith("messaging_")
     ]
     Base.metadata.create_all(conn, tables=tables, checkfirst=True)
+    columns = inspect(conn).get_columns("messaging_memberships")
+    if not any(column["name"] == "preview_only" for column in columns):
+        # NULL keeps the previous all-or-nothing choice intact on existing accounts.
+        conn.execute(text("ALTER TABLE messaging_memberships ADD COLUMN preview_only VARCHAR(12)"))
 
 
 async def migrate(*, structure_only=False):

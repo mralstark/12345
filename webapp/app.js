@@ -17,7 +17,7 @@ import {
 } from "./ui/format.js";
 import { createGlassSlider, moveGlassSlider } from "./ui/glass-slider.js";
 import { checkGlassPress } from "./ui/glass-press.js";
-import { personalStart, sampleTransition } from "./platform/experience.js";
+import { sampleTransition } from "./platform/experience.js";
 import "./ui/glass-optics.js";
 import {
   cabinetSections, displayedScreenKey, finishPageTransition,
@@ -29,28 +29,7 @@ import {
   closeModal, confirmAction, modal, onModalClose, pushBackLayer,
   submitOnce
 } from "./ui/dialogs.js";
-import {
-  renderFinance,
-  renderFunding
-} from "./features/finance.js";
-import {
-  renderEvents,
-  renderParticipantEvents
-} from "./features/events.js";
-import {
-  renderCells
-} from "./features/cells.js";
-import {
-  renderTasks
-} from "./features/tasks.js";
-import {
-  rememberReportOrigin, renderAnalytics,
-  renderReports
-} from "./features/reports.js";
-import {
-  renderApplicationsTab,
-  renderRegionsTab
-} from "./features/regions.js";
+import { rememberReportOrigin } from "./core/report-navigation.js";
 import {
   profileDraftKey, rememberProfileDraft,
   renderProfile
@@ -59,10 +38,6 @@ import {
   articleUI, openLinkedPost, refreshMedia, rememberNewsPhotoSize, renderHome, renderNews,
   renewVisibleMedia
 } from "./features/feed.js";
-import {
-  renderBureau,
-  renderPersonPage
-} from "./features/people.js";
 
 
 // Load infrequent screens only on entry; a slow import cannot reopen a screen the user left.
@@ -74,6 +49,23 @@ function deferredScreen(load, name) {
 }
 const management = () => import('./features/management.js');
 const academy = () => import('./features/academy.js');
+const finance = () => import('./features/finance.js');
+const events = () => import('./features/events.js');
+const reports = () => import('./features/reports.js');
+const regions = () => import('./features/regions.js');
+const people = () => import('./features/people.js');
+const renderFinance = deferredScreen(finance, 'renderFinance');
+const renderFunding = deferredScreen(finance, 'renderFunding');
+const renderEvents = deferredScreen(events, 'renderEvents');
+const renderParticipantEvents = deferredScreen(events, 'renderParticipantEvents');
+const renderCells = deferredScreen(() => import('./features/cells.js'), 'renderCells');
+const renderTasks = deferredScreen(() => import('./features/tasks.js'), 'renderTasks');
+const renderAnalytics = deferredScreen(reports, 'renderAnalytics');
+const renderReports = deferredScreen(reports, 'renderReports');
+const renderApplicationsTab = deferredScreen(regions, 'renderApplicationsTab');
+const renderRegionsTab = deferredScreen(regions, 'renderRegionsTab');
+const renderBureau = deferredScreen(people, 'renderBureau');
+const renderPersonPage = deferredScreen(people, 'renderPersonPage');
 const renderAcademy = deferredScreen(academy, 'renderAcademy');
 const renderBallManagement = deferredScreen(academy, 'renderBallManagement');
 const renderDashboard = deferredScreen(management, 'renderDashboard');
@@ -236,6 +228,7 @@ const TAB_ICON_PATHS = {
   key: '<circle cx="7.5" cy="7.5" r="4.5"/><path d="m10.7 10.7 9 9m-5.5-5.5 2-2m.7 4.7 2-2"/>',
   link: '<path d="M10 13a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1.5 1.5M14 11a4 4 0 0 0-5.7 0l-3 3a4 4 0 1 0 5.7 5.7l1.5-1.5"/>',
   repeat: '<path d="M20 6v5h-5m5 0a8 8 0 1 0-2 7"/>',
+  switchCabinet: '<path d="M3 7h17m-4-4 4 4-4 4M21 17H4m4-4-4 4 4 4"/>',
   check: '<path d="m5 12 4 4L19 6"/>',
   chevron: '<path d="m9 5 7 7-7 7"/>',
   book: '<path d="M3 4c4-1 6 0 9 2 3-2 5-3 9-2v15c-4-1-6 0-9 2-3-2-5-3-9-2zM12 6v15"/>',
@@ -293,7 +286,7 @@ const TAB_ICONS = {
   plus: 'plus', upload: 'upload', edit: 'edit', search: 'search', arrowLeft: 'arrowLeft', chevron: 'chevron',
   book: 'book', download: 'download', filter: 'filter', close: 'close', trash: 'trash', more: 'more',
   arrowRight: 'arrowRight', key: 'key', link: 'link', academy: 'academy',
-  repeat: 'repeat', check: 'check', logout: 'logout', pin: 'pin',
+  repeat: 'repeat', switchCabinet: 'switchCabinet', check: 'check', logout: 'logout', pin: 'pin',
 };
 
 function tabIcon(id) {
@@ -307,7 +300,7 @@ function tabIcon(id) {
 // теряется: на «Ещё» загорается точка.
 const NAV_SLOTS = 5;
 function navigationCapacity() {
-  return innerWidth < 430 && parseFloat(getComputedStyle(document.documentElement).fontSize) >= 20 ? 3 : NAV_SLOTS;
+  return innerWidth < 320 ? 3 : NAV_SLOTS;
 }
 
 const dock = document.getElementById('tabs');
@@ -372,8 +365,7 @@ function renderTabs() {
   const capacity = navigationCapacity();
   const visible = items.slice(0, capacity - 1);
   const hidden = items.slice(capacity - 1);
-  const caption = label => state.cabinetMode === 'personal'
-    ? '<span aria-hidden="true" class="tab__caption">' + label + '</span>' : '';
+  const caption = label => '<span aria-hidden="true" class="tab__caption">' + label + '</span>';
 
   let html = visible.map((item) => {
     const label = esc(item.label);
@@ -449,6 +441,13 @@ const sectionHelp = {
 };
 function goSection(id, scrollOnReselect = false) {
   requestNavigation(() => {
+    // The permanent Tasks destination exits the one-off arrivals queue.
+    // Links from the home shortcut, messenger and reports retain their intent.
+    if (scrollOnReselect && id === 'tasks' && state.taskQueue) {
+      state.taskQueue = null;
+      state.tasksRequestedBox = null;
+      if (state.tab === id) { renderTab(); return; }
+    }
     if (state.tab === id) {
       if (scrollOnReselect && displayedScreenKey === screenKey() && window.scrollY > 0) {
         window.scrollTo({top:0, behavior:motionPreference.matches ? 'instant' : 'smooth'});
@@ -458,7 +457,7 @@ function goSection(id, scrollOnReselect = false) {
     if (id === 'reports') rememberReportOrigin(state.tab);
     sampleTransition();
     state.tab = id; renderTabs(); renderTab();
-  });
+  }, scrollOnReselect);
 }
 function moreSheet(items, extraItems) {
   const additional = new Set(extraItems.map(item => item.id));
@@ -468,7 +467,7 @@ function moreSheet(items, extraItems) {
   const canOpenProfile = state.cabinetMode === 'personal' && state.me?.has_personal_cabinet;
   const canManageLogin = state.authOptions?.vk || state.authOptions?.vk_mini;
   const actions = [];
-  const has = id => items.some(item => item.id === id);
+  const has = id => !state.me.impersonated_by && items.some(item => item.id === id);
   if (has('finance') && canEdit()) actions.push(
     {id:'expense', label:'Записать расход', section:'finance', kind:'expense', control:'addTx', terms:'добавить внести оплатить расход расходы'},
     {id:'income', label:'Записать доход', section:'finance', kind:'income', control:'addTx', terms:'добавить внести поступление деньги доходы'});
@@ -481,7 +480,7 @@ function moreSheet(items, extraItems) {
     '<button type="button" class="more-list__item" data-account-action="' + action + '" ' + attrs + '>' +
     icon + '<span class="more-list__label" title="' + esc(label) + '">' + esc(label) + '</span>' + suffix + '</button>';
   const cabinetAction = current && cabinets.length > 1
-    ? accountRow('switch', current.short, cabinetIcon(current.kind), tail(otherCabinetAlerts(cabinets)),
+    ? accountRow('switch', current.short, tabIcon('switchCabinet'), tail(otherCabinetAlerts(cabinets)),
       'aria-haspopup="dialog" aria-description="Сменить кабинет" title="' + esc(current.label + '. Сменить кабинет') + '"')
     : '';
   const cabinetContext = current && !cabinetAction && state.cabinetMode !== 'personal'
@@ -530,7 +529,7 @@ function moreSheet(items, extraItems) {
       on('[data-account-action="login"]', 'click', loginSettings, root);
       on('[data-account-action="logout"]', 'click', logoutBrowser, root);
       on('[data-account-action="profile"]', 'click', () => { closeModal(true); goSection('profile', true); }, root);
-      on('[data-more]', 'click', event => { const id = event.currentTarget.dataset.more; closeModal(true); goSection(id); }, root);
+      on('[data-more]', 'click', event => { const id = event.currentTarget.dataset.more; closeModal(true); goSection(id, id === 'tasks'); }, root);
       on('[data-action]', 'click', event => {
         const action = actions.find(item => item.id === event.currentTarget.dataset.action);
         if (!action) return;
@@ -1047,9 +1046,8 @@ function workQueueHtml() {
     items.map(([id, label, count]) => {
       const number = Number(count);
       const description = personal && number > 0 ? ' aria-description="Новых: ' + number + '"' : '';
-      const caption = personal && id === 'tasks' ? 'Задачи' : label;
       return '<button type="button" class="work-queue__item" data-work-queue="' + id + '"' + description + '>' +
-        tabIcon(id) + '<span>' + caption + '</span>' +
+        tabIcon(id) + '<span>' + label + '</span>' +
         (number > 0 ? '<strong>' + (personal && number > 99 ? '99+' : number) + '</strong>' : '') + tabIcon('chevron') + '</button>';
     }).join('') + '</nav>';
 }
@@ -1262,7 +1260,6 @@ async function boot() {
   // аналитика: приложение начиналось с работы, а не с человека. В кабинет
   // управления теперь заходят сами, переключателем в шапке.
   if (state.me.has_personal_cabinet) {
-    personalStart();
     state.cabinetMode = 'personal';
     state.tab = 'home';
   } else if (hasOwnCabinet()) {

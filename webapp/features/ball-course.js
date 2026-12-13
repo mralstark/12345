@@ -1,6 +1,6 @@
 import { tabIcon } from '../app.js';
 import { api } from '../core/http.js';
-import { compactAction, esc } from '../ui/format.js';
+import { esc } from '../ui/format.js';
 import { closeModal, syncTelegramBack } from '../ui/dialogs.js';
 import { bindMedia, player, still } from './ball-course-media.js';
 
@@ -12,21 +12,25 @@ function button(action, label, value = '', cls = 'btn btn--ghost') {
   return '<button class="' + cls + '" type="button" data-course-action="' + action + '" data-value="' +
     esc(value) + '">' + esc(label) + '</button>';
 }
+const bookmark = '<svg aria-hidden="true" class="course-bookmark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">' +
+  '<path d="M6 4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v17l-6-4-6 4z"/></svg>';
 const practiceMarks = {
-  practiced: {icon:'check', labels:['Отметить репетицию','Отрепетировано'], short:['Отметить','Готово']},
-  review: {icon:'repeat', labels:['Хочу повторить','В повторении'], short:['Повторить','Повторить']},
+  practiced: {icon:'<span class="course-tick" aria-hidden="true">' + tabIcon('check') + '</span>',
+    labels:['Пройдено','Пройдено'], titles:['Отметить фрагмент как пройденный','Снять отметку о прохождении']},
+  review: {icon:bookmark, labels:['На повтор','В списке'],
+    titles:['Добавить в список «Хочу повторить»','Убрать из списка «Хочу повторить»']},
 };
 function practiceButton(action) {
-  const {icon, labels, short} = practiceMarks[action];
-  return '<button class="btn btn--ghost" type="button" data-course-action="' + action + '" title="' + esc(labels[0]) + '">' +
-    compactAction(labels[0], tabIcon(icon), short[0]) + '</button>';
+  const {icon, labels} = practiceMarks[action];
+  return '<button class="btn btn--ghost" type="button" data-course-action="' + action + '">' +
+    icon + '<span class="course-mark-label">' + labels[0] + '</span></button>';
 }
-function row(action, id, label, hint, image = '', marker = '') {
+function row(action, id, label, hint, image = '') {
   return '<button type="button" class="course-row" data-course-action="' + action + '" data-value="' + esc(id) + '">' +
     (image ? '<span class="course-thumb">' + still(image, '') + '</span>' : '') +
     '<span class="course-row-copy"><strong>' + esc(label) + '</strong>' +
-    (hint ? '<small>' + esc(hint) + '</small>' : '') + '</span>' +
-    (marker ? '<span class="course-mark">' + esc(marker) + '</span>' : '') + tabIcon('chevron') + '</button>';
+    (hint ? '<small>' + esc(hint) + '</small>' : '') +
+    (action === 'chapter' ? '<span class="course-mark"></span>' : '') + '</span>' + tabIcon('chevron') + '</button>';
 }
 function back(label) {
   return '<button type="button" class="course-back" data-course-action="back" data-course-back title="' + esc(label) + '">' +
@@ -258,8 +262,7 @@ export function openCourse(root, course, isCurrent, leaveCourse) {
   }
   function danceOverview() {
     const steps = dance.chapters.map(item => row('chapter',item.id,item.title,
-      time(item.start) + ' – ' + time(item.end), '',
-      matches('practiced',dance.id,item.id) ? 'Пройдено' : matches('review',dance.id,item.id) ? 'Повторить' : '')).join('');
+      time(item.start) + ' – ' + time(item.end))).join('');
     const passed = dance.questions.filter(item => matches('completed',dance.id,item.id)).length;
     const quiz = dance.questions.length ? '<h3>Самопроверка</h3><div class="course-list">' +
       row('start-quiz','',passed === dance.questions.length ? 'Повторить карточки' : 'Проверить движения',
@@ -280,29 +283,46 @@ export function openCourse(root, course, isCurrent, leaveCourse) {
         label:chapterPosition === null ? 'Смотреть фрагмент' : 'Продолжить просмотр',
         start:chapter.clip ? 0 : chapter.start,end:chapter.clip ? 0 : chapter.end,resumeAt:chapterPosition,fragment:true}) +
       '<div class="course-practice" role="group" aria-label="Действия с фрагментом">' +
-      '<div class="course-marks">' + practiceButton('practiced') + practiceButton('review') + '</div>' +
-      '<div class="course-mark-status" role="status"></div><div class="course-next">' + next + '</div></div>' +
+      '<div class="course-marks">' + practiceButton('review') + '</div>' +
       '<div class="course-instruction"><p>' + esc(chapter.tip) + '</p><h3>На репетиции</h3><p>' + esc(chapter.practice) + '</p></div>' +
-      (related ? button('related','Проверить себя',related.id,'btn btn--ghost course-check') : '');
+      '<div class="course-marks">' + practiceButton('practiced') +
+      (related ? button('related','Проверить себя',related.id,'btn btn--ghost course-check') : '') + '</div>' +
+      '<div class="course-mark-status" role="status"></div><div class="course-next">' + next + '</div></div>';
   }
   function updateMarks() {
-    if (!live() || screen !== 'chapter') return;
-    for (const [action,{labels,short}] of Object.entries(practiceMarks)) {
+    if (!live()) return;
+    if (screen === 'dance') {
+      // The save may finish after the participant has returned to the dance list.
+      root.querySelectorAll('[data-course-action="chapter"]').forEach(control => {
+        const id = control.dataset.value;
+        const practiced = matches('practiced', dance.id, id);
+        const review = matches('review', dance.id, id);
+        control.querySelector('.course-mark').innerHTML =
+          (practiced ? '<span>Пройдено</span>' : '') +
+          (review ? bookmark + '<span class="sr-only">В списке «Хочу повторить»</span>' : '');
+      });
+      return;
+    }
+    if (screen !== 'chapter') return;
+    for (const [action,{labels,titles}] of Object.entries(practiceMarks)) {
       const control = root.querySelector('[data-course-action="' + action + '"]');
       if (!control) continue;
       const pressed = matches(action,dance.id,chapter.id);
       control.setAttribute('aria-pressed',String(pressed));
       const index = Number(pressed);
-      control.querySelector('.compact-action__label').textContent = labels[index];
-      control.querySelector('.compact-action__short').textContent = short[index];
-      control.title = labels[index];
+      control.querySelector('.course-mark-label').textContent = labels[index];
+      control.title = titles[index];
     }
   }
   function showMarkStatus() {
     if (screen !== 'chapter') return;
     const mark = markSaves.get(markKey(dance.id, chapter.id));
     const status = root.querySelector('.course-mark-status');
-    root.querySelectorAll('.course-marks button, .course-practice .course-next button, .course-check')
+    if (mark) {
+      const controls = root.querySelector('[data-course-action="' + mark.action + '"]').closest('.course-marks');
+      if (controls.nextElementSibling !== status) controls.after(status);
+    }
+    root.querySelectorAll('.course-marks button, .course-practice .course-next button')
       .forEach(button => { button.disabled = Boolean(mark?.saving); });
     if (mark?.saving) status.textContent = 'Сохраняем отметку…';
     else if (mark?.error) {

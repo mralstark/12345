@@ -271,6 +271,70 @@ async def test_realtime_reauths_session_and_delivers_committed_change(client, wo
     assert (await task).status_code == 401
 
 
+@pytest.mark.parametrize("in_list,notifications", [(False, False), (True, False), (False, True), (True, True)])
+async def test_split_preview_does_not_expose_disabled_channel(client, world, in_list, notifications):
+    address = await group(client, world)
+    sent = await client.post(
+        address + "/messages", json={"client_message_id": "preview-test", "text": "Учебный текст"}
+    )
+    assert sent.status_code == 200
+    login(world["coordinator"])
+    selected = {"list_preview": in_list, "notification_preview": notifications}
+    response = await client.patch(address + "/preferences", json=selected)
+    assert response.status_code == 200, response.text
+    room = response.json()
+    assert all(room[key] is enabled for key, enabled in selected.items())
+    assert room["preview"] is (in_list and notifications)
+    assert room["last_preview"] == ("Учебный текст" if in_list else "")
+    summary = (await client.get(BASE + "/summary")).json()
+    assert summary["items"][0]["preview"] == ("Учебный текст" if notifications else "")
+    async with async_session() as s:
+        ticket = await claim(s)
+    provider = AsyncMock(return_value=True)
+    await deliver(ticket, provider=provider)
+    assert ("Учебный текст" in provider.await_args.args[1]) is notifications
+    legacy = await client.patch(address + "/preferences", json={"preview": False})
+    assert not legacy.json()["list_preview"] and not legacy.json()["notification_preview"]
+
+
+async def test_sound_change_keeps_preview_disabled_on_other_device(client, world):
+    address = await group(client, world)
+    login(world["coordinator"])
+    url = address + "/preferences"
+    assert (await client.patch(url, json={"preview": True})).status_code == 200
+    assert (await client.patch(url, json={"notification_preview": False})).status_code == 200
+    result = await client.patch(url, json={"sound": True})
+    assert result.status_code == 200
+    updated = result.json()
+    assert updated["sound"] and updated["list_preview"]
+    assert not updated["notification_preview"] and not updated["preview"]
+
+
+async def test_quote_reveals_author_and_file_type_only_while_visible(client, world):
+    address = await group(client, world)
+    file = await upload(client, address, "отчёт.txt", b"sample")
+    sent = await client.post(
+        address + "/messages",
+        json={"client_message_id": "quote-file", "attachment_ids": [file.json()["id"]]},
+    )
+    mid = sent.json()["id"]
+    login(world["coordinator"])
+    reply = await client.post(
+        address + "/messages",
+        json={"client_message_id": "reply-file", "text": "Да", "reply_to_id": mid},
+    )
+    quote = reply.json()["reply"]
+    assert quote["author_name"] == world["leader_moscow"].full_name
+    assert quote["attachment"]["mime_type"] == "text/plain"
+    login(world["leader_moscow"])
+    removed = await client.request("DELETE", address + f"/messages/{mid}", json={"version": 1})
+    assert removed.status_code == 200
+    login(world["coordinator"])
+    page = (await client.get(address + "/messages?start_unread=true")).json()
+    assert page["items"][-1]["reply"] == {"id": mid, "deleted": True, "text": ""}
+    assert page["first_unread"] is None
+
+
 async def test_muted_revoked_and_leased_external_notifications(client, world):
     address = await group(client, world)
     recipient = world["coordinator"]

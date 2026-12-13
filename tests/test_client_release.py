@@ -7,6 +7,26 @@ from starlette.routing import Mount
 from api.client_release import ClientRelease
 
 
+async def test_workspace_styles_share_one_versioned_request(tmp_path: Path):
+    (tmp_path / 'index.html').write_text(
+        '<link rel="stylesheet" href="/static/entry.css" />'
+        '<link data-workspace-style href="/static/z.css" />'
+        '<link data-workspace-style href="/static/a.css" />', encoding='utf8')
+    (tmp_path / 'entry.css').write_bytes(b'body{}')
+    (tmp_path / 'z.css').write_bytes(b'.z{}')
+    (tmp_path / 'a.css').write_bytes(b'.a{}')
+    release = ClientRelease(tmp_path)
+    assert release.html.count('data-workspace-style') == 1
+    assert release.url('entry.css') in release.html
+    assert release.url('workspace.css') in release.html
+    app = Starlette(routes=[Mount('/static', app=release)])
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as client:
+        reply = await client.get(release.url('workspace.css'))
+        assert reply.status_code == 200 and reply.content == b'.z{}\n.a{}'
+        assert 'immutable' in reply.headers['cache-control']
+        assert (await client.get('/static/workspace.css?v=stale')).status_code == 409
+
+
 async def test_nested_imports_share_one_immutable_release(tmp_path: Path):
     (tmp_path / 'features').mkdir()
     (tmp_path / 'index.html').write_text('<script data-cabinet-release="" data-app="/static/app.js"></script>', encoding='utf8')

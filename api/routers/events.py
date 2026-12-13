@@ -5,11 +5,12 @@ from datetime import time as time_
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import select, update
+from sqlalchemy import and_, case, func, select, tuple_, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.auth import get_current_user, get_db
+from api.calendar_window import calendar_window
 from api.routers.cells import validate_region_cell
 from api.serializers import event_dict, event_public_dict, event_task_dict, member_dict
 from config import APP_TIMEZONE
@@ -115,10 +116,53 @@ async def _own_member(user: User, session: AsyncSession) -> Member:
 def _scope_filter(stmt, scope: str, today: date_):
     """scope: upcoming — от сегодня вперёд, past — прошедшие, all — все."""
     if scope == "upcoming":
-        return stmt.where(Event.date >= today).order_by(Event.date, Event.id)
+        return stmt.where(Event.date >= today).order_by(Event.date, Event.time.asc().nulls_last(), Event.id)
     if scope == "past":
-        return stmt.where(Event.date < today).order_by(Event.date.desc(), Event.id.desc())
-    return stmt.order_by(Event.date.desc(), Event.id.desc())
+        stmt = stmt.where(Event.date < today)
+    return stmt.order_by(Event.date.desc(), Event.time.desc().nulls_first(), Event.id.desc())
+
+
+def _event_cursor(after_date: date_ | None = None, after_time: time_ | None = None,
+                  after_id: int | None = Query(None, ge=1, le=2**63 - 1),
+                  through_id: int | None = Query(None, ge=1, le=2**63 - 1)):
+    if all(value is None for value in (after_date, after_time, after_id, through_id)):
+        return None
+    if not after_date or not after_id or not through_id or after_id > through_id or (after_time and after_time.tzinfo):
+        raise HTTPException(422, "Проверьте позицию в списке мероприятий")
+    return after_date, after_time, after_id, through_id
+
+
+async def _event_page(session, stmt, scope, cursor, *, acknowledge, offset):
+    # Page by the same chronological keys as _scope_filter. Exclude new arrivals
+    # from subsequent pages and acknowledge only a complete, unfiltered list.
+    if cursor and offset:
+        raise HTTPException(422, "Укажите только одну позицию списка")
+    if cursor:
+        stmt = stmt.where(Event.id <= cursor[3])
+    planned = and_(Event.status == EVENT_STATUS_PLANNED, Event.date >= tz_today())
+    ceiling, seen = (await session.execute(stmt.order_by(None).with_only_columns(
+        func.max(Event.id), func.max(case((planned, Event.id))),
+    ))).one()
+    if not ceiling:
+        return [], None, 0
+    stmt = stmt.where(Event.id <= ceiling)
+    if cursor:
+        day, clock, event_id, _ = cursor
+        key = tuple_(Event.date, Event.time.is_(None), func.coalesce(Event.time, time_()), Event.id)
+        edge = tuple_(day, clock is None, clock or time_(), event_id)
+        stmt = stmt.where(key > edge if scope == "upcoming" else key < edge)
+    # Older clients may resume a numeric offset. Such a page cannot certify
+    # that the previous range was complete after edits or removals.
+    page = (await session.execute(stmt.offset(offset).limit(201))).all()
+    if len(page) <= 200:
+        return page, None, (seen or 0) if acknowledge and not offset else 0
+    if offset:
+        return page[:200], {"offset": offset + 200}, 0
+    last = page[199][0]
+    next_page = {"after_date": last.date.isoformat(), "after_id": last.id, "through_id": ceiling}
+    if last.time is not None:
+        next_page["after_time"] = last.time.isoformat()
+    return page[:200], next_page, 0
 
 
 @router.get("")
@@ -126,6 +170,10 @@ async def list_events(
     region_id: int,
     scope: str = Query(default="upcoming", max_length=16),
     status: str | None = Query(default=None, max_length=16),
+    start_date: date_ | None = None,
+    end_date: date_ | None = None,
+    cursor: tuple | None = Depends(_event_cursor),
+    offset: int = Query(0, ge=0, le=2**31 - 1),
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
 ) -> dict:
@@ -142,7 +190,11 @@ async def list_events(
     if status:
         stmt = stmt.where(Event.status == status)
 
-    rows = (await session.execute(stmt.limit(200))).all()
+    if calendar_window(start_date, end_date):
+        stmt = stmt.where(Event.date.between(start_date, end_date))
+    rows, continuation, seen = await _event_page(
+        session, stmt, scope, cursor, acknowledge=start_date is None and not status, offset=offset,
+    )
     budgeted_ids = [event.id for event, _ in rows if event.planned_budget is not None]
     facts = await get_event_facts(session, budgeted_ids, cell.id if cell else None)
     items = [
@@ -153,8 +205,9 @@ async def list_events(
         for event, responsible in rows
     ]
 
-    return {"items": items,
-            "seen_cursor": max((e["id"] for e in items if e["status"] == "planned" and e["date"] >= tz_today().isoformat()), default=0),
+    return {"items": items, "time_zone": APP_TIMEZONE,
+            "next_page": continuation,
+            "seen_cursor": seen,
             "statuses": [{"value": k, "label": v} for k, v in EVENT_STATUS_LABELS.items()]}
 
 
@@ -162,6 +215,10 @@ async def list_events(
 async def list_my_events(
     scope: str = Query(default="upcoming", max_length=16),
     event_id: int | None = Query(default=None, ge=1),
+    start_date: date_ | None = None,
+    end_date: date_ | None = None,
+    cursor: tuple | None = Depends(_event_cursor),
+    offset: int = Query(0, ge=0, le=2**31 - 1),
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
 ) -> dict:
@@ -174,7 +231,12 @@ async def list_my_events(
     if event_id is not None:
         stmt = stmt.where(Event.id == event_id)
     stmt = _scope_filter(stmt, scope, tz_today())
-    events = list((await session.execute(stmt.limit(200))).scalars().all())
+    if calendar_window(start_date, end_date):
+        stmt = stmt.where(Event.date.between(start_date, end_date))
+    rows, continuation, seen = await _event_page(
+        session, stmt, scope, cursor, acknowledge=start_date is None and event_id is None, offset=offset,
+    )
+    events = [row[0] for row in rows]
 
     going_result = await session.execute(
         select(EventAttendance.event_id, EventAttendance.attended).where(
@@ -221,7 +283,7 @@ async def list_my_events(
             )
         )
     return {"items": items, "time_zone": APP_TIMEZONE,
-            "seen_cursor": max((e["id"] for e in items if e["status"] == "planned" and e["date"] >= tz_today().isoformat()), default=0)}
+            "next_page": continuation, "seen_cursor": seen}
 
 
 @router.get("/{event_id}")

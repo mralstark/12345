@@ -379,7 +379,7 @@ async function checkChat(page, output, width) {
   const modal = await openTaskChat(page, output, width);
   const field = page.getByLabel('Текст сообщения', { exact: true });
   const send = page.getByRole('button', { name: 'Отправить сообщение', exact: true });
-  const message = page.locator('li.chat-message--own').filter({
+  const message = page.locator('li.chat-message--own[data-id]').filter({
     has: page.getByText(chatText, { exact: true }),
   }).first();
   if (!(await message.count())) {
@@ -389,6 +389,9 @@ async function checkChat(page, output, width) {
   await message.waitFor();
   const ownBubble = 'li.chat-message--own[data-id="' + await message.getAttribute('data-id') + '"] .chat-bubble';
   await field.fill('Черновик для проверки кнопки');
+  // The committed message can render before its receipt has unlocked sending.
+  await page.locator('.chat-composer .chat-send:enabled').waitFor();
+  assert.equal(await field.inputValue(), 'Черновик для проверки кнопки');
   const result = await themes(page, async () => ({
     message: await readable(page, ownBubble, ownBubble + ' .chat-body'),
     composer: await readable(page, '.chat-composer textarea'),

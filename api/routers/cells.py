@@ -155,6 +155,24 @@ async def list_cells(
     return {"items": [i for i in items if i["members_total"] > 0 or i["formation_status"] is not None]}
 
 
+@router.get("/options")
+async def member_cell_options(
+    region_id: int,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+) -> dict:
+    """Include active empty cells so a leader can assign their first member."""
+    await require_view(session, user, region_id)
+    own_cell = await actor_cell(session, user)
+    stmt = select(UniversityCell.id, UniversityCell.name).where(
+        UniversityCell.region_id == region_id, UniversityCell.is_active.is_(True),
+    )
+    if own_cell is not None:
+        stmt = stmt.where(UniversityCell.id == own_cell.id)
+    rows = await session.execute(stmt.order_by(UniversityCell.name, UniversityCell.id))
+    return {"items": [{"id": row.id, "name": row.name} for row in rows]}
+
+
 @router.get("/{cell_id}")
 async def get_cell(
     cell_id: int,

@@ -73,7 +73,7 @@ body[data-liquid-glass] #tabs .tab__caption { display: none; }
   [data-dock-captions] body[data-liquid-glass] #tabs .tab__caption {
     display: block;
     max-width: 100%;
-    font: 550 clamp(10px,2.85vw,.72rem)/1.22 var(--font-reading);
+    font: 550 clamp(11px,2.85vw,.75rem)/1.22 var(--font-reading);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -266,11 +266,30 @@ body[data-liquid-glass] .more-list--cabinets .cabinet-row__check { inline-size: 
 @media (min-width: 1100px) {
   body[data-liquid-glass][data-cabinet-mode] { --rail-width: 68px; }
   body[data-liquid-glass] #tabs .tab { touch-action: pan-x pinch-zoom; }
+  [data-dock-captions] body[data-liquid-glass][data-cabinet-mode] { --rail-width: max(86px, 5.2rem); }
+  [data-dock-captions] body[data-liquid-glass] #tabs .tab:has(.tab__caption) {
+    flex-direction: column;
+    min-height: 58px;
+    gap: 3px;
+    text-align: center;
+  }
+  [data-dock-captions] body[data-liquid-glass] #tabs .tab__caption {
+    display: block;
+    max-width: 100%;
+    font: 550 .75rem/1.2 var(--font-reading);
+    white-space: nowrap;
+  }
   body[data-liquid-glass][data-cabinet-mode] #tabs.bottom-nav:not([hidden]) {
     left: max(16px, env(safe-area-inset-left, 0px));
     right: auto;
     border-radius: 28px;
   }
+}
+
+@media (max-width: 349px) {
+  [data-dock-captions] body[data-liquid-glass] #tabs.bottom-nav { gap: 2px; padding-inline: 5px; }
+  [data-dock-captions] body[data-liquid-glass] #tabs [data-tab="analytics"] .tab__caption { font-size: 10.5px; }
+  [data-dock-captions] body[data-liquid-glass] #tabs .tab__badge { top: -3px; right: -1px; }
 }
 
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {

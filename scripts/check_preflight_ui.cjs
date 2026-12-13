@@ -12,8 +12,10 @@ module.exports = async function check({page, context, settleMotion, goTab, origi
     if (signal) signals.push([request.method(), signal]);
   });
   await page.route('**/api/events/mine?*', route => {
-    if (++reads === 1) return route.abort('internetdisconnected');
-    return route.fulfill({json:{items:[event], time_zone:'Europe/Moscow'}});
+    const query = new URL(route.request().url()).searchParams;
+    if (query.get('scope') === 'upcoming' && ++reads === 1) return route.abort('internetdisconnected');
+    const id = query.get('event_id');
+    return route.fulfill({json:{items:id && Number(id) !== event.id ? [] : [event], time_zone:'Europe/Moscow'}});
   });
   await page.route('**/api/events/25/rsvp', route => {
     writes++;
@@ -27,6 +29,14 @@ module.exports = async function check({page, context, settleMotion, goTab, origi
     await page.locator('#modal').waitFor({state:'detached'});
   };
   assert.equal(await page.locator('#tabs .tab__caption:visible').count(), 5);
+  await page.setViewportSize({width:320,height:680});
+  await page.evaluate(() => {document.documentElement.style.fontSize = '125%'; window.dispatchEvent(new Event('resize'));});
+  await settleMotion();
+  assert.equal(await page.locator('#tabs .tab__caption:visible').count(), 5);
+  assert(await page.locator('#tabs [data-tab="tasks"]').isVisible());
+  assert(await page.locator('#tabs [data-tab="myEvents"]').isVisible());
+  await page.evaluate(() => {document.documentElement.style.fontSize = '';});
+  await page.setViewportSize({width:390,height:940});
   await settleMotion();
   await context.setOffline(true);
   await page.locator('.connection-status').waitFor();
@@ -65,7 +75,7 @@ module.exports = async function check({page, context, settleMotion, goTab, origi
   assert.equal(await page.locator('#modalTitle').innerText(),event.title);
   assert.equal(new URL(page.url()).searchParams.has('event'),false);
   assert.equal(writes,0);
-  assert.equal(await page.locator('#tabs .tab__caption:visible').count(),0);
+  assert.equal(await page.locator('#tabs .tab__caption:visible').count(),5);
   await page.locator('#rsvpYes').tap();
   await page.waitForFunction(() => window.feedbackCalls.includes('success'));
   assert.equal(event.going,true);
@@ -74,17 +84,50 @@ module.exports = async function check({page, context, settleMotion, goTab, origi
   await page.locator('[data-display-setting="tactile"]').tap();
   const before = await calls();
   await page.locator('[data-display-setting="labels"]').tap();
+  assert.equal(await page.locator('#tabs .tab__caption:visible').count(),0);
+  await page.locator('[data-display-setting="labels"]').tap();
   await page.locator('[data-display-setting="simple"]').tap();
   await goTab('home');
   await page.locator('#feedRecent').waitFor();
   assert.deepEqual(await calls(),before);
+  const phrase = 'выпускники';
+  const searches = [];
+  await page.route('**/api/news/search?*', route => {
+    const params = new URL(route.request().url()).searchParams;
+    searches.push([params.get('query'),params.get('kind')]);
+    const item = {id:105, content_kind:'post', text:'Текст\n'.repeat(8) + phrase + ' ' + 'строка '.repeat(60),
+      byline:'Тест', created_at:'2026-11-28T10:00:00Z', search_excerpt:'Выпускники <тест>', photos:[], reactions:[]};
+    return route.fulfill({json:{items:params.get('kind') === 'articles' ? [] : [item], has_more:false}});
+  });
+  await page.locator('[data-feed-filter="articles"]').click();
+  await page.getByRole('button',{name:'Поиск по статьям'}).click();
+  await page.locator('#feedQuery').fill(phrase);
+  await page.getByRole('button',{name:'Искать во всех'}).click();
+  await page.locator('#feedArchive .post__search-excerpt mark').waitFor();
+  assert.equal(await page.locator('#feedArchive .post__search-excerpt').innerText(),'Выпускники <тест>');
+  assert.deepEqual(searches.slice(-2),[[phrase,'articles'],[phrase,'all']]);
+  assert.equal(await page.locator('#feedQuery').inputValue(), phrase);
   await page.goto(new URL('/?event=26',origin).href);
   await page.locator('[data-my-event="25"]').waitFor();
   await settleMotion();
   assert.equal(await page.locator('#modal').count(),0);
   assert.equal(await page.locator('#tabs .tab__caption:visible').count(),5);
+  await page.setViewportSize({width:1366,height:768});
+  assert.equal(await page.locator('#tabs .tab__caption:visible').count(),5);
   assert(await page.evaluate(() => document.documentElement.classList.contains('lightweight-glass')));
   assert.equal(writes,1);
+  // A failed ES module can remain rejected until navigation to a fresh document.
+  await goTab('profile');
+  await page.route('**/features/shop.js', route => route.fulfill({status:429,body:''}));
+  await page.locator('[data-section-go="shop"]').click();
+  await page.locator('#retryModule').waitFor();
+  await page.unroute('**/features/shop.js');
+  await Promise.all([page.waitForEvent('domcontentloaded'),page.locator('#retryModule').click()]);
+  await page.locator('#feedRecent').waitFor();
+  await goTab('profile');
+  await page.locator('[data-section-go="shop"]').click();
+  await page.locator('.shop-header').waitFor();
+  assert.equal(writes,1);
   return {mode:'preflight',reads,writes,manualOnlyRsvp:true,selection:true,confirmedHaptic:true,
-    recoversRead:true,keyboardActions:true,preferencesPersist:true};
+    recoversRead:true,keyboardActions:true,preferencesPersist:true,searchScope:true,moduleRetry:true};
 };

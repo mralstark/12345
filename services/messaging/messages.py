@@ -45,13 +45,6 @@ async def render(session, actor, rows, floors):
     if not rows:
         return []
     ids = [row.id for row in rows]
-    authors = dict(
-        (
-            await session.execute(
-                select(User.id, User.full_name).where(User.id.in_({row.author_id for row in rows}))
-            )
-        ).all()
-    )
     attachments, mentions, counts, mine = (
         defaultdict(list),
         defaultdict(list),
@@ -98,6 +91,25 @@ async def render(session, actor, rows, floors):
                 select(Message).where(Message.id.in_(reply_ids), reply_scope)
             )
         }
+    quoted = [row for row in replies.values() if row.deleted_at is None]
+    authors = dict(
+        (
+            await session.execute(
+                select(User.id, User.full_name).where(
+                    User.id.in_({row.author_id for row in [*rows, *quoted]})
+                )
+            )
+        ).all()
+    )
+    quote_files = {}
+    without_text = [row.id for row in quoted if not row.body]
+    if without_text:
+        for mid, kind, mime in await session.execute(
+            select(Attachment.message_id, Attachment.kind, Attachment.mime_type)
+            .where(Attachment.message_id.in_(without_text))
+            .order_by(Attachment.id)
+        ):
+            quote_files.setdefault(mid, {"kind": kind, "mime_type": mime})
     linked = {row.linked_news_id for row in rows if row.linked_news_id}
     published = (
         set(
@@ -111,20 +123,30 @@ async def render(session, actor, rows, floors):
         else set()
     )
     peers = {}
-    for cid, delivered, seen in await session.execute(
+    # A member joining without history can acknowledge later messages, but their
+    # cursor says nothing about messages before their own history boundary.
+    for mid, delivered, seen in await session.execute(
         select(
-            Membership.conversation_id,
+            Message.id,
             func.max(Membership.delivered_cursor),
             func.max(Membership.read_cursor),
         )
+        .join(
+            Membership,
+            and_(
+                Membership.conversation_id == Message.conversation_id,
+                Membership.since_seq <= Message.seq,
+            ),
+        )
         .where(
-            Membership.conversation_id.in_(floors),
+            Message.id.in_(ids),
             Membership.state == "active",
             Membership.user_id != actor.id,
+            Membership.user_id != Message.author_id,
         )
-        .group_by(Membership.conversation_id)
+        .group_by(Message.id)
     ):
-        peers[cid] = (delivered, seen)
+        peers[mid] = (delivered, seen)
     results = []
     for row in rows:
         gone = row.deleted_at is not None
@@ -133,10 +155,13 @@ async def render(session, actor, rows, floors):
         if quote and quote.conversation_id == row.conversation_id and not gone:
             reply = {
                 "id": quote.id,
-                "text": (quote.body or "")[:160],
+                "text": "" if quote.deleted_at else (quote.body or "")[:160],
                 "deleted": quote.deleted_at is not None,
             }
-        delivered, seen = peers.get(row.conversation_id, (0, 0))
+            if not quote.deleted_at:
+                reply["author_name"] = authors.get(quote.author_id, "Участник")
+                reply["attachment"] = quote_files.get(quote.id)
+        delivered, seen = peers.get(row.id, (0, 0))
         result = {
             "id": row.id,
             "conversation_id": row.conversation_id,
@@ -173,12 +198,29 @@ async def render(session, actor, rows, floors):
     return results
 
 
-async def history(session, actor, conversation_id, before=None, after=None, around=None, limit=40):
-    _, m = await access(session, actor, conversation_id)
+async def history(
+    session, actor, conversation_id, before=None, after=None, around=None, limit=40,
+    start_unread=False,
+):
+    conversation, m = await access(session, actor, conversation_id)
     size = page_size(limit)
     query = select(Message).where(
         Message.conversation_id == conversation_id, Message.seq >= m.since_seq
     )
+    first_unread = None
+    if start_unread:
+        first_unread = await session.scalar(
+            query.with_only_columns(Message.seq)
+            .where(
+                Message.seq > m.read_cursor,
+                Message.author_id.is_distinct_from(actor.id),
+                Message.deleted_at.is_(None),
+            )
+            .order_by(Message.seq)
+            .limit(1)
+        )
+        if first_unread is not None and conversation.latest_seq - first_unread >= size:
+            after = first_unread - 1
     if around is not None:
         seq = await session.scalar(
             select(Message.seq).where(
@@ -209,6 +251,7 @@ async def history(session, actor, conversation_id, before=None, after=None, arou
         "items": await render(session, actor, rows, {conversation_id: m.since_seq}),
         "next_before": prev,
         "next_after": rows[-1].seq if rows and forward and more else None,
+        **({"first_unread": first_unread, "read_cursor": m.read_cursor} if start_unread else {}),
     }
 
 

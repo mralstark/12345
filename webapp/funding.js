@@ -37,10 +37,10 @@
     const { esc, money } = ctx;
     const over = row.remaining !== null && row.remaining < 0;
     return '<dl class="funding-numbers">' +
-      '<div><dt>План</dt><dd>' + (row.plan ? money(row.plan.amount) : '<span class="funding-unset">Не задан</span>') + '</dd></div>' +
+      '<div><dt>План</dt><dd>' + (row.plan ? money(row.plan.amount) : '<span class="funding-unset">Нет плана</span>') + '</dd></div>' +
       '<div><dt>Выдано</dt><dd>' + money(row.issued) + '</dd></div>' +
       '<div' + (over ? ' class="funding-overrun"' : '') + '><dt>' + (over ? 'Сверх плана' : 'Осталось выдать') + '</dt><dd>' +
-      (row.remaining === null ? '—' : money(Math.abs(row.remaining))) + '</dd></div></dl>' +
+      (row.remaining === null ? 'Нет плана' : money(Math.abs(row.remaining))) + '</dd></div></dl>' +
       (row.plan && row.plan.note ? '<p class="funding-note">' + esc(row.plan.note) + '</p>' : '');
   }
 
@@ -75,7 +75,7 @@
       return false;
     };
     const renderAccount = (row, index) => {
-      const actions = (row.can_manage ? '<button class="btn btn--ghost btn--small" data-funding-plan="' + index + '">' + (row.plan ? 'Изменить план' : 'Задать план') + '</button>' +
+      const actions = (row.can_manage && !state.me.impersonated_by ? '<button class="btn btn--ghost btn--small" data-funding-plan="' + index + '">' + (row.plan ? 'Изменить план' : 'Задать план') + '</button>' +
         (row.plan ? '<button class="btn btn--small" data-funding-issue="' + index + '"' + (month > todayIsoLocal().slice(0, 7) ? ' disabled' : '') + '>Записать выдачу</button>' : '') : '') +
         (row.plan ? '<button class="btn btn--ghost btn--small" data-funding-history="' + row.plan.id + '">История плана</button>' : '');
       return '<article class="card funding-account' + (row.region_id === null ? ' funding-account--department' : '') + '">' +
@@ -89,7 +89,7 @@
       '<p class="funding-entry__comment">' + esc(entry.comment) + '</p>' +
       '<div class="funding-entry__bottom"><span class="row__sub">' + esc(entry.actor) + '</span>' +
       (entry.kind === 'cancel' ? '<span class="badge">Отмена записи № ' + entry.cancels_id + '</span>' : entry.cancelled ? '<span class="badge">Отменена</span>' : '') +
-      (entry.can_cancel ? '<button class="btn btn--ghost btn--small" data-funding-cancel="' + entry.id + '">Отменить запись</button>' : '') + '</div></article>';
+      (entry.can_cancel && !state.me.impersonated_by ? '<button class="btn btn--ghost btn--small" data-funding-cancel="' + entry.id + '">Отменить запись</button>' : '') + '</div></article>';
     setView('<div class="funding-intro"><p>Выдачи учитываются отдельно от доходов и расходов региона.</p></div>' +
       '<div class="card funding-toolbar"><div class="field"><label for="fundingMonth">Месяц плана</label><input type="month" id="fundingMonth" min="2000-01" max="2100-12" value="' + esc(month) + '" /></div>' +
       (own ? '<div class="field"><label for="fundingScope">Бюджет</label><select id="fundingScope"><option value="all">Все доступные регионы и отдел</option>' + allowed.map(r => '<option value="' + r.id + '"' + (selected === String(r.id) ? ' selected' : '') + '>' + esc(r.name) + '</option>').join('') + '</select></div>' : '') +
@@ -125,9 +125,9 @@
         data.items.forEach(row => {if (row.plan) byId.set(String(row.plan.id),row);});
         const empty = data.totals.without_plan === data.items.length;
         planBox.innerHTML = ctx.managementMetrics([
-          ['Запланировано', empty ? '—' : money(data.totals.planned)],
+          ['Запланировано', empty ? 'Нет плана' : money(data.totals.planned)],
           ['Выдано', money(data.totals.issued)],
-          [data.totals.remaining < 0 ? 'Сверх плана' : 'Осталось выдать', empty ? '—' : money(Math.abs(data.totals.remaining))],
+          [data.totals.remaining < 0 ? 'Сверх плана' : 'Осталось выдать', empty ? 'Нет плана' : money(Math.abs(data.totals.remaining))],
         ]) +
           (data.totals.without_plan ? '<p class="row__sub" id="fundingWithoutPlans">Бюджетов без плана: ' + data.totals.without_plan + '. Они не включены в плановую сумму.</p>' : '') +
           '<div class="funding-accounts">' + data.items.map(renderAccount).join('') + '</div>';
@@ -184,7 +184,7 @@
       let revision = row.plan?.revision || 0;
       modal((row.plan ? 'Изменить план' : 'План финансирования') + ': ' + row.name,
         '<p class="row__sub">' + esc(month) + '. Нулевой план означает, что финансирование не предусмотрено.</p>' +
-        '<div class="field"><label for="fundingPlanAmount">Плановая сумма, ₽</label><input id="fundingPlanAmount" inputmode="decimal" maxlength="20" value="' + (row.plan ? esc(rubles(row.plan.amount)) : '') + '" placeholder="10000" /></div>' +
+        '<div class="field"><label for="fundingPlanAmount">Плановая сумма, ₽</label><input id="fundingPlanAmount" inputmode="decimal" maxlength="20" value="' + (row.plan ? esc(rubles(row.plan.amount)) : '') + '" /></div>' +
         '<div class="field"><label for="fundingPlanNote">Основание или комментарий</label><textarea id="fundingPlanNote" maxlength="1000" rows="3">' + esc(row.plan ? row.plan.note : '') + '</textarea></div>' +
         '<p class="funding-form-error" id="fundingFormError" role="status" aria-live="polite"></p>' +
         '<div class="btn-row"><button class="btn" id="fundingPlanSave">Сохранить план</button><button class="btn" id="fundingCompare" hidden>Посмотреть текущий план</button><button class="btn btn--ghost" id="fundingFormClose">Отмена</button></div>', root => {

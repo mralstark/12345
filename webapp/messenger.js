@@ -199,7 +199,8 @@
         const labels = new Map();
         for (const [id, draft] of Object.entries(read().rooms)) {
           if (draft.pending) labels.set(Number(id), 'В очереди');
-          else if (draft.text?.trim() || draft.selection || draft.files?.length || draft.edit || draft.reply)
+          else if (draft.text?.trim() || draft.nextText?.trim() || draft.selection ||
+              draft.files?.length || draft.mentions?.length || draft.edit || draft.reply)
             labels.set(Number(id), 'Черновик');
         }
         return labels;
@@ -245,7 +246,6 @@
     title.tabIndex = -1;
     const actions = button('Новый чат', newChat, {icon: 'compose', iconOnly: true});
     tools.append(
-      button('Поиск по сообщениям', () => search(), {icon: 'search', iconOnly: true}),
       actions,
       button('Настройки чатов', directorySettings, {icon: 'settings', iconOnly: true})
     );
@@ -253,7 +253,19 @@
     const filter = input('search', 'Поиск чатов');
     filter.setAttribute('aria-label', 'Фильтр по названию чата');
     const searchField = el('div', 'chat-directory-search');
-    searchField.append(icon('search'), filter);
+    const searchMessages = () => search(null, filter.value.trim());
+    searchField.append(
+      button('Поиск по сообщениям', searchMessages, {icon: 'search', iconOnly: true}),
+      filter
+    );
+    filter.addEventListener('keydown', event => {
+      if (event.key === 'Enter' && !event.isComposing && filter.value.trim()) {
+        event.preventDefault();
+        searchMessages();
+      }
+    });
+    const inMessages = button('Искать в сообщениях', searchMessages, {className: 'chat-link'});
+    inMessages.hidden = true;
     const group = el('div', 'chat-switch');
     group.dataset.glassSegments = 'chat-list';
     group.setAttribute('role', 'group');
@@ -265,7 +277,7 @@
       rows = el('div', 'chat-rows'),
       details = el('section', 'chat-details');
     details.setAttribute('aria-label', 'Разговор');
-    list.append(listHead, searchField, group, listStatus, rows);
+    list.append(listHead, searchField, group, inMessages, listStatus, rows);
     root.append(list, details);
     function valid() {
       return !signal.aborted && root.isConnected && ctx.current();
@@ -307,6 +319,7 @@
       archivedBtn.setAttribute('aria-pressed', String(archive));
       const q = normalizeRoomSearch(filter.value),
         focused = rows.contains(document.activeElement) && document.activeElement?.dataset.room;
+      inMessages.hidden = !q;
       const matchesName = entry => normalizeRoomSearch(roomName(entry)).includes(q);
       const matches = listItems.filter(
         (r) => Boolean(r.archived) === archive && matchesName(r)
@@ -346,7 +359,7 @@
           subtitle.classList.add('chat-draft');
           subtitle.textContent = indicators.get(r.id);
         } else {
-          subtitle.textContent = (r.preview && r.last_preview) || kinds[r.kind];
+          subtitle.textContent = ((r.list_preview ?? r.preview) && r.last_preview) || kinds[r.kind];
         }
         const heading = el('strong', '', name);
         heading.title = name;
@@ -738,7 +751,7 @@
           );
       });
     }
-    function search(onlyRoom) {
+    function search(onlyRoom, initialQuery = '') {
       sheet('Поиск по сообщениям', async (container, msg, scope) => {
         const shownRooms = new Set();
         searchRooms = shownRooms;
@@ -787,6 +800,7 @@
           }));
           container.insertBefore(calendar, form);
         }
+        q.value = initialQuery;
         q.focus();
         let nextAuthor = 0;
         const moreAuthors = button('Ещё авторы', loadAuthors);
@@ -897,6 +911,7 @@
           e.preventDefault();
           void run(false);
         };
+        if (initialQuery) void run(false);
       });
     }
     async function tick() {

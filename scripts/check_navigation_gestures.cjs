@@ -56,6 +56,19 @@ module.exports = async function checkNavigationGestures({page, context, settleMo
     await page.locator('#pEdit').waitFor();
     await settleMotion();
     assert.equal(await page.locator('[data-back-swipe]').count(), 0);
+    await goTab('home');
+    await page.waitForFunction(() => document.querySelector('#view[data-page-transition]')?.getAnimations().some(a=>a.playState==='running'));
+    await page.evaluate(() => {
+      document.querySelector('#tabs [data-tab="tasks"]').click();
+      document.querySelector('#tabs [data-tab="character"]').click();
+    });
+    await page.locator('#academySearch').waitFor();
+    await settleMotion();
+    assert.equal(await page.locator('#view').getAttribute('data-screen'), 'character');
+    assert.equal(await page.locator('.page-ghost, .page-cover').count(), 0);
+    await goTab('profile');
+    await page.locator('#pEdit').waitFor();
+    await settleMotion();
     await page.emulateMedia({reducedMotion:'reduce'});
     await page.locator('[data-section-go="shop"]').tap();
     await page.locator('.shop-header').waitFor();

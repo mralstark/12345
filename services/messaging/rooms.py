@@ -225,8 +225,9 @@ async def room_views(session, actor, pairs):
     ]
     latest = {}
     if accepted_ids:
+        show_list_preview = or_(Membership.preview.is_(True), Membership.preview_only == "list")
         body = case(
-            (and_(Membership.preview.is_(True), Message.deleted_at.is_(None)), Message.body),
+            (and_(show_list_preview, Message.deleted_at.is_(None)), Message.body),
             else_=None,
         )
         heads = await session.execute(
@@ -237,7 +238,7 @@ async def room_views(session, actor, pairs):
                 Message.deleted_at,
                 body,
                 Message.linked_news_id,
-                Membership.preview,
+                show_list_preview,
             )
             .join(Conversation, Conversation.id == Message.conversation_id)
             .join(
@@ -291,12 +292,15 @@ async def room_views(session, actor, pairs):
             "last_message_id": latest.get(c.id, (None, None, ""))[0],
             "last_activity_at": latest.get(c.id, (None, None, ""))[1],
             "last_preview": latest.get(c.id, (None, None, ""))[2],
-            "read_cursor": m.read_cursor,
+            "read_cursor": m.read_cursor if consent else 0,
+            "delivered_cursor": m.delivered_cursor if consent else 0,
             "pinned": m.pinned,
             "archived": m.archived,
             "notify_mode": m.notify_mode,
             "sound": m.sound,
             "preview": m.preview,
+            "list_preview": m.preview or m.preview_only == "list",
+            "notification_preview": m.preview or m.preview_only == "notification",
             "quiet_from": m.quiet_from,
             "quiet_to": m.quiet_to,
         }
@@ -602,7 +606,8 @@ async def membership(session, actor, conversation_id, action, user_id=None):
             me.state = "active"
             me.since_seq = 1 if c.share_history else c.latest_seq + 1
             me.since_event = c.cursor
-            me.read_cursor = c.latest_seq
+            # Joining sets a history boundary, not a read receipt for earlier messages.
+            me.read_cursor = me.delivered_cursor = me.since_seq - 1
         else:
             me.state = "left" if action == "leave" else "declined"
     else:
@@ -647,6 +652,8 @@ async def preferences(session, actor, conversation_id, **fields):
         "pinned",
         "sound",
         "preview",
+        "list_preview",
+        "notification_preview",
         "quiet_from",
         "quiet_to",
         "notify_mode",
@@ -655,6 +662,20 @@ async def preferences(session, actor, conversation_id, **fields):
     }
     if set(fields) - allowed:
         raise MessagingError(422, "Неизвестная настройка")
+    split = {"list_preview", "notification_preview"} & fields.keys()
+    if split:
+        if "preview" in fields or any(type(fields[key]) is not bool for key in split):
+            raise MessagingError(422, "Проверьте настройки предпросмотра")
+        in_list = fields.pop("list_preview", m.preview or m.preview_only == "list")
+        in_notifications = fields.pop(
+            "notification_preview", m.preview or m.preview_only == "notification"
+        )
+        m.preview = in_list and in_notifications
+        m.preview_only = None if in_list == in_notifications else (
+            "list" if in_list else "notification"
+        )
+    elif "preview" in fields:
+        m.preview_only = None
     for key, value in fields.items():
         if key == "hidden":
             if type(value) is not bool:

@@ -11,15 +11,6 @@ import {
   modalBackgroundState,
   syncTelegramBack
 } from "../ui/dialogs.js";
-import {
-  transactionForm
-} from "../features/finance.js";
-import {
-  eventForm
-} from "../features/events.js";
-import {
-  taskForm
-} from "../features/tasks.js";
 import "../ui/glass-segments.js";
 import { takeBackOffset } from "../ui/gestures.js";
 import { profileAvatar } from "../features/profile.js";
@@ -40,12 +31,18 @@ let sessionRenderingInvalidated = false;
 // обработчики на узлы чужого, уже показанного экрана.
 const STALE_RENDER = { stale: true };
 
-// A retired release can no longer serve a lazily imported screen.
+export function ensureWorkspace(name, ready) {
+  if (ready()) return Promise.resolve();
+  return window.CabinetModules ? window.CabinetModules.ensure(name) : Promise.reject(new Error('Workspace unavailable'));
+}
+
 async function loadScreenModule(load) {
   try { return await load(); }
   catch (error) {
     void window.CabinetStartup?.assetFailed?.();
-    throw error;
+    // Failed imports can remain rejected in this document's module map.
+    // Distinguish that case from a failed API read or a failed write.
+    throw Object.assign(new Error('Файлы раздела не загрузились.', {cause:error}), {moduleFailed:true});
   }
 }
 
@@ -169,9 +166,27 @@ function invalidateSessionRendering() {
 }
 
 // Settle an interrupted cover before the next navigation changes state.
-function requestNavigation(action) {
+function requestNavigation(action, fromDock = false) {
   if (sessionRenderingInvalidated) return;
   if (pageSuspended || document.visibilityState === 'hidden') { queuedNavigation = action; queuedRender = null; return; }
+  // Keep the outgoing cover and incoming page in sync on rapid tab taps.
+  // Only finish the interrupted tail faster. A single tap keeps the full slide.
+  if (fromDock && pageTransition?.animations.length && !motionPreference.matches &&
+      pageTransition.animations.every(a => typeof a.updatePlaybackRate === 'function')) {
+    queuedNavigation = action;
+    queuedRender = null;
+    const transition = pageTransition;
+    if (!transition.finishing) {
+      transition.finishing = true;
+      const remaining = transition.duration - (transition.animations[0].currentTime || 0);
+      for (const animation of transition.animations) animation.updatePlaybackRate(Math.max(1, remaining / 80));
+      clearTimeout(transition.timer);
+      transition.timer = setTimeout(() => {
+        if (pageTransition === transition) finishPageTransition();
+      }, 135);
+    }
+    return;
+  }
   if (pageTransition) finishPageTransition();
   queuedNavigation = null; queuedRender = null;
   navigationDepth++;
@@ -303,7 +318,7 @@ function beginPageTransition(node, ghost, direction) {
   const start = 'translate3d(' + (ghost.backOffset ? ghost.backOffset - width : sign * width) + 'px,0,0)';
   const duration = ghost.backOffset ? Math.max(120, MOTION.dismiss * (1 - ghost.backOffset / width))
     : direction ? MOTION.page : MOTION.section;
-  const transition = {node,ghost,animations:[],timer:0};
+  const transition = {node,ghost,animations:[],timer:0,duration};
   pageTransition = transition;
   node.dataset.pageTransition = 'incoming';
   node.style.transform = ghost.cover.style.transform = start;
@@ -362,15 +377,37 @@ function startRender(renderer, navigation = false) {
       pendingSectionAction = null;
       const control = document.getElementById(action.control);
       if (!control) { toast(action.section === 'members' ? 'Новых покупок больше нет.' : 'Это действие сейчас недоступно в выбранном кабинете.'); return; }
-      if (action.section === 'finance') {
-        await transactionForm(action.kind);
-      } else if (action.section === 'tasks') await taskForm();
-      else if (action.section === 'events') await eventForm(null);
-      else if (action.section === 'members') control.click();
+      if (action.section === 'members') { control.click(); return; }
+      const load = {
+        finance: () => import('../features/finance.js'),
+        tasks: () => import('../features/tasks.js'),
+        events: () => import('../features/events.js'),
+      }[action.section];
+      if (!load) return;
+      const module = await loadScreenModule(load);
+      if (gen !== viewGen || action.scope !== screenScopeKey() || action.section !== state.tab) return;
+      if (action.section === 'finance') await module.transactionForm(action.kind);
+      else if (action.section === 'tasks') await module.taskForm();
+      else await module.eventForm(null);
     })
     .catch((error) => {
       if (error === STALE_RENDER || gen !== viewGen) return;
-      if (view().getAttribute('aria-busy') === 'true') {
+      if (error?.moduleFailed && view().getAttribute('aria-busy') === 'true') {
+        setView('<section class="card" role="alert"><h2 class="card__title">Раздел не загрузился</h2>' +
+          '<p class="row__sub" id="assetRetryHint">Проверьте связь. Можно заново открыть кабинет или выбрать другой раздел.</p>' +
+          '<button class="btn" type="button" id="retryModule">Открыть заново</button></section>', gen, {failed:true});
+        const button = document.getElementById('retryModule');
+        button.onclick = () => {
+          if (gen !== viewGen) return;
+          if (window.CabinetStartup?.unfinished?.()) {
+            document.getElementById('assetRetryHint').textContent = 'Сначала завершите сохранение.';
+            return;
+          }
+          const url = new URL(location.href);
+          if (state.pendingEventLink?.scope === screenScopeKey()) url.searchParams.set('event', state.pendingEventLink.id);
+          location.replace(url.href);
+        };
+      } else if (view().getAttribute('aria-busy') === 'true') {
         setView('<section class="card" role="alert"><h2 class="card__title">Не удалось загрузить раздел</h2>' +
           '<p class="row__sub">Проверьте соединение и повторите попытку. Можно также открыть другой раздел внизу.</p>' +
           '<button class="btn" id="retrySection"' + (error?.network === true ? ' data-network-retry' : '') +
@@ -441,13 +478,16 @@ function setView(html, gen, {skeleton = false, failed = false} = {}) {
   const section = state.me && gen !== undefined && tabsConfig().find((item) => item.id === state.tab);
   const hasOwnHeading = ['profile', 'person', 'academyManage', 'reports', 'messenger'].includes(state.tab);
   const sectionTitle = section?.label || (state.tab === 'funding' ? 'Финансирование' : '');
+  const region = state.cabinetMode === 'region' && state.me?.regions?.find(r => r.id === state.regionId);
+  const context = region && !skeleton
+    ? '<span class="screen-region">' + esc([region.name, state.me.cell?.name].filter(Boolean).join(' · ')) + '</span>' : '';
   const homeActions = state.me && state.cabinetMode === 'personal' && state.tab === 'home' ? workQueueHtml() : '';
   const profileLink = homeActions && state.me.has_personal_cabinet
     ? '<button class="home-profile" type="button" title="Профиль" data-section-go="profile"><span class="sr-only">Открыть профиль </span>' +
       profileAvatar(null, state.me.full_name) + '</button>'
     : '';
   const header = skeleton && !homeActions ? '' : (sectionTitle && !hasOwnHeading
-    ? '<header class="screen-heading"><h1>' + esc(sectionTitle) + '</h1>' + profileLink + '</header>' : '') + managementGuide();
+    ? '<header class="screen-heading"><h1>' + esc(sectionTitle) + '</h1>' + (profileLink || context) + '</header>' : '') + managementGuide();
   const currentHomeActions = homeActions && !screenChanged && node.querySelector(':scope > .work-queue');
   const template = currentHomeActions && document.createElement('template');
   if (template) template.innerHTML = header + homeActions;

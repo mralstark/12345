@@ -93,6 +93,8 @@ class Preferences(Input):
     notify_mode: Literal["all", "mentions", "off"] | None = None
     sound: bool | None = None
     preview: bool | None = None
+    list_preview: bool | None = None
+    notification_preview: bool | None = None
     quiet_from: Annotated[int, Field(ge=0, le=23)] | None = None
     quiet_to: Annotated[int, Field(ge=0, le=23)] | None = None
     title: str | None = Field(None, min_length=1, max_length=120)
@@ -251,11 +253,13 @@ async def history(
     after: Cursor | None = None,
     around: Positive | None = None,
     limit: PageLimit = 40,
+    start_unread: bool = False,
 ):
-    if sum(value is not None for value in (before, after, around)) > 1:
+    if sum(value is not None for value in (before, after, around)) + start_unread > 1:
         raise HTTPException(422, "Укажите только одну позицию истории")
     return await msg.history(
-        session, actor, cid, before=before, after=after, around=around, limit=limit
+        session, actor, cid, before=before, after=after, around=around, limit=limit,
+        start_unread=start_unread,
     )
 
 

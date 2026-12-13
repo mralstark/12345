@@ -12,10 +12,11 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import and_, or_, select, update
+from sqlalchemy import and_, func, literal, or_, select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.auth import get_current_user, get_db
+from api.calendar_window import calendar_window
 from api.serializers import task_dict, user_brief
 from database.models import (
     EVENT_STATUS_CANCELLED,
@@ -65,7 +66,7 @@ async def assignees(
 
 
 async def _event_task_items(session: AsyncSession, member_id: int, before: int | None, task_id: int | None = None,
-                            *, arrivals_only=False, ids=None) -> list[dict]:
+                            *, arrivals_only=False, ids=None, include_done=False) -> list[dict]:
     """Задачи мероприятий этого человека — в том же ящике, что и обычные.
 
     Раньше они приходили в «Академии», к заданиям про килу и книги, и мешали
@@ -86,7 +87,8 @@ async def _event_task_items(session: AsyncSession, member_id: int, before: int |
             )
             .where(EventTask.id < before if before is not None else True)
             .where(EventTask.id == task_id if task_id is not None else True)
-            .where(and_(EventTask.id.in_(ids), EventTask.status != EVENT_STATUS_DONE) if ids is not None else True)
+            .where(EventTask.id.in_(ids) if ids is not None else True)
+            .where(EventTask.status != EVENT_STATUS_DONE if ids is not None and not include_done else True)
             .where(and_(EventTaskAssignee.is_read.is_(False), EventTaskAssignee.section_seen.is_(False),
                         EventTask.status != EVENT_STATUS_DONE) if arrivals_only else True)
             .order_by(EventTask.id.desc())
@@ -158,11 +160,21 @@ async def list_tasks(
     before_task: int | None = Query(default=None, ge=0),
     before_event: int | None = Query(default=None, ge=0),
     arrivals_only: bool = False,
+    order: Literal["recent", "deadline"] = "recent",
+    start_date: date | None = None,
+    end_date: date | None = None,
+    after_id: int | None = Query(default=None, ge=1, le=2**63 - 1),
+    after_due: date | None = None,
+    after_event: bool = False,
+    after_closed: bool = False,
+    offset: int = Query(default=0, ge=0, le=2**31 - 1),
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
 ) -> dict:
     return await _task_page(session, user, box, personal, cabinet, region_id,
-                            before_task, before_event, arrivals_only)
+                            before_task, before_event, arrivals_only,
+                            order=order, start_date=start_date, end_date=end_date, offset=offset,
+                            cursor=(after_closed, after_due, after_event, after_id) if after_id else None)
 
 
 @router.get("/queue-page")
@@ -179,8 +191,44 @@ async def refresh_queue_page(
     return await _task_page(session, user, box, personal, cabinet, region_id, ids=ids)
 
 
+async def _deadline_page(session, stmt, member_id, start_date, end_date, cursor, offset):
+    """Pick a single ordered page before loading the bodies of either kind of task."""
+    calendar = start_date is not None
+    if calendar:
+        stmt = stmt.where(Task.deadline.between(start_date, end_date), Task.status.in_(TASK_STATUSES_OPEN))
+    combined = stmt.with_only_columns(
+        Task.id.label("id"), Task.deadline.label("due"), literal(False).label("event"),
+        Task.status.not_in(TASK_STATUSES_OPEN).label("closed"),
+    )
+    if member_id is not None:
+        events = select(EventTask.id, EventTask.due_date, literal(True), EventTask.status == EVENT_STATUS_DONE).join(
+            EventTaskAssignee, EventTaskAssignee.task_id == EventTask.id
+        ).where(EventTaskAssignee.member_id == member_id, active_event_assignment_scope(),
+                EventTask.status != EVENT_STATUS_CANCELLED)
+        if calendar:
+            events = events.where(EventTask.due_date.between(start_date, end_date), EventTask.status != EVENT_STATUS_DONE)
+        combined = combined.union_all(events)
+    rows = combined.subquery()
+    ranked = select(rows).order_by(rows.c.closed, rows.c.due.asc().nulls_last(), rows.c.event, rows.c.id.desc())
+    if cursor:
+        closed, due, event, task_id = cursor
+        key = tuple_(rows.c.closed, rows.c.due.is_(None), func.coalesce(rows.c.due, date.min), rows.c.event, -rows.c.id)
+        ranked = ranked.where(key > tuple_(closed, due is None, due or date.min, event, -task_id))
+    page = (await session.execute(ranked.offset(offset).limit(201))).all()
+    if len(page) <= 200:
+        return page, None
+    if offset:
+        return page[:200], {"offset": offset + 200}
+    last = page[199]
+    continuation = {"after_closed": last.closed, "after_event": last.event, "after_id": last.id}
+    if last.due is not None:
+        continuation["after_due"] = last.due.isoformat()
+    return page[:200], continuation
+
+
 async def _task_page(session, user, box, personal, cabinet, region_id, before_task=None,
-                     before_event=None, arrivals_only=False, ids=None):
+                     before_event=None, arrivals_only=False, ids=None, *,
+                     order="recent", start_date=None, end_date=None, cursor=None, offset=0):
     if box not in ("inbox", "outbox") or cabinet not in (None, "management"):
         raise HTTPException(400, "Неизвестный ящик задач")
     if personal and box != "inbox":
@@ -200,6 +248,16 @@ async def _task_page(session, user, box, personal, cabinet, region_id, before_ta
               and_(Task.review_is_read.is_(False), Task.review_section_seen.is_(False), Task.status == "review"))
     if arrivals_only:
         stmt = stmt.where(unread)
+    calendar = calendar_window(start_date, end_date)
+    by_deadline = calendar or order == "deadline"
+    include_events = box == "inbox" and user.member_id is not None and cabinet != "management" and region_id is None
+    if by_deadline:
+        if arrivals_only or before_task is not None or before_event is not None or ids is not None or (cursor and offset):
+            raise HTTPException(422, "Выберите один порядок задач")
+        page, continuation = await _deadline_page(
+            session, stmt, user.member_id if include_events else None, start_date, end_date, cursor, offset,
+        )
+        stmt = stmt.where(Task.id.in_([item.id for item in page if not item.event]))
     page_stmt = stmt.where(Task.id < before_task) if before_task is not None else stmt
     rows = (await session.scalars(page_stmt.order_by(Task.id.desc()).limit(201))).all()
     tasks = rows[:200]
@@ -228,10 +286,12 @@ async def _task_page(session, user, box, personal, cabinet, region_id, before_ta
         )
     # Поставленные мной — только обычные: задачи мероприятия живут на своём
     # мероприятии, и оттуда ими и управляют.
-    if box == "inbox" and user.member_id is not None and cabinet != "management" and region_id is None:
+    if include_events:
         event_ids = [int(i[6:]) for i in ids if i.startswith("event-")] if ids is not None else None
+        if by_deadline:
+            event_ids = [item.id for item in page if item.event]
         event_rows = await _event_task_items(session, user.member_id, before_event,
-                                            arrivals_only=arrivals_only, ids=event_ids)
+                                            arrivals_only=arrivals_only, ids=event_ids, include_done=by_deadline and not calendar)
         items += event_rows[:200]
         if len(event_rows) > 200:
             next_event = int(event_rows[199]["id"][6:])
@@ -248,9 +308,17 @@ async def _task_page(session, user, box, personal, cabinet, region_id, before_ta
 
     if ids is not None:
         return {"items": items}
+    if by_deadline:
+        indexed = {item["id"]: item for item in items}
+        keys = [f"event-{row.id}" if row.event else row.id for row in page]
+        items = [indexed[key] for key in keys if key in indexed]
+    else:
+        continuation = {"before_task": next_task, "before_event": next_event} if next_task or next_event else None
+    if calendar:
+        return {"items": items, "next_page": continuation}
     return {
         "items": items,
-        "next_page": {"before_task": next_task, "before_event": next_event} if next_task or next_event else None,
+        "next_page": continuation,
         "older_arrivals": older_arrivals,
         "has_inbox": cabinet != "management" or user.member_id is None,
         "statuses": [{"value": k, "label": v} for k, v in TASK_STATUS_LABELS.items()],
@@ -429,7 +497,7 @@ async def set_event_task_status(
     # этого красный кружок горел вечно — даже когда всё уже выполнено.
     assigned.is_read = True
     await session.commit()
-    return {"ok": True, "status": task.status}
+    return {"ok": True, "status": task.status, "status_label": EVENT_TASK_STATUS_LABELS[task.status]}
 
 
 @router.post("/{task_id}/status")

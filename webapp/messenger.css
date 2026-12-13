@@ -70,13 +70,16 @@
   position: relative;
   border-radius: 999px;
 }
-.chat-directory-search > svg {
+.chat-list .chat-directory-search > .chat-button {
   position: absolute;
-  inset-inline-start: .8rem;
+  inset-inline-start: 0;
   top: 50%;
   transform: translateY(-50%);
+  padding: 0;
+  width: 44px;
+  border-radius: 50%;
+  background: transparent;
   color: var(--hint);
-  pointer-events: none;
 }
 .chat-workspace :is(button, input, textarea, select),
 .chat-dialog :is(button, input, textarea, select) {
@@ -102,7 +105,7 @@
   opacity: 1;
 }
 .chat-list .chat-directory-search > input[type="search"] {
-  padding-inline-start: 2.5rem;
+  padding-inline-start: 46px;
   border-radius: 999px;
   box-shadow: none;
 }
@@ -462,6 +465,22 @@
   border-radius: 999px;
   background: var(--control-fill);
 }
+.chat-unread {
+  align-self: stretch;
+  margin: .35rem 0 .6rem;
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  font-size: .83rem;
+  color: var(--accent);
+}
+.chat-unread::before, .chat-unread::after {
+  content: '';
+  height: 1px;
+  background: currentColor;
+  opacity: .6;
+  flex: 1;
+}
 .chat-bubble {
   max-width: min(90%, 36rem);
   min-width: 0;
@@ -583,6 +602,10 @@
   background: var(--control-fill);
 }
 .chat-quote {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: .1rem;
   margin: .12rem 0 .32rem;
   border-inline-start: 3px solid var(--accent);
   border-radius: 4px 10px 10px 4px;
@@ -603,6 +626,19 @@
 .chat-chip {
   font-size: 0.85rem;
 }
+.chat-file-tag {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 44px;
+  max-width: 100%;
+  min-width: 0;
+  gap: .2rem;
+}
+.chat-file-tag > .chat-chip:first-child {
+  min-width: 0;
+  justify-content: flex-start;
+  text-align: left;
+}
+.chat-file-tag > .chat-chip:last-child { padding: 0; }
 .chat-composer,
 .chat-invitation {
   flex: none;
@@ -644,6 +680,11 @@
   fill-rule: evenodd;
   stroke: none;
 }
+.chat-send.chat-save svg {
+  stroke: currentColor;
+  stroke-width: 2.5;
+  fill: none;
+}
 .chat-compose-line :is(.chat-attach, .chat-mic, .chat-send):disabled {
   background: var(--control-fill);
   color: var(--hint);
@@ -681,12 +722,20 @@
 .chat-compose-context > span {
   font-weight: 600;
 }
-.chat-reply-quote {
-  color: var(--hint);
+.chat-reply-quote,
+.chat-reply-name,
+.chat-message-excerpt {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.chat-reply-name { color: var(--accent); }
+.chat-compose-context .chat-reply-quote,
+.chat-message-excerpt { color: var(--hint); }
+.chat-message-excerpt { margin-bottom: .3rem; }
 .chat-compose-context + .chat-link {
   padding: 0;
   color: var(--hint);

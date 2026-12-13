@@ -1,0 +1,63 @@
+/* Regional management, reports and transaction forms. */
+.management-region {
+  color: var(--text);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.member-filter {
+  container: member-filter / inline-size;
+  min-inline-size: 0;
+}
+.member-filter__compact { display: none; }
+@container member-filter (max-width: 21.5rem) {
+  .product-ui[data-liquid-glass] .member-filter .management-status-filters[data-glass-segments] { display: none; }
+  .member-filter__compact {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .member-filter__compact #memberFilter {
+    min-inline-size: 0;
+    min-block-size: 44px;
+    justify-content: space-between;
+    white-space: normal;
+    text-align: start;
+    overflow-wrap: anywhere;
+    gap: 8px;
+  }
+  #memberFilter .tab__icon { flex: 0 0 16px; transform: rotate(90deg); }
+  #memberFilterClear { flex: 0 0 44px; }
+}
+
+.product-ui[data-liquid-glass] .management-cell-list .cell {
+  padding-block: 12px;
+}
+.management-cell-list .cell__line {
+  margin-block-start: 4px;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.cell__vacancy { color: var(--accent); font-weight: 550; }
+
+.product-ui[data-liquid-glass] .view .period-selector { justify-content: flex-start; }
+.product-ui[data-liquid-glass] .transaction-actions { flex-wrap: wrap; }
+.product-ui[data-liquid-glass] .transaction-actions #txSave {
+  flex: 2 1 auto;
+  min-inline-size: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+.product-ui[data-liquid-glass] .report-form__formats .management-actions { flex-wrap: wrap; }
+.product-ui[data-liquid-glass] .report-form__formats .management-actions > button {
+  flex: 1 1 8rem;
+  white-space: nowrap;
+}
+.analytics-comparison thead .num { white-space: normal; }
+.comparison-events__full { display: none; }
+@container (max-width: 46rem) {
+  .analytics-comparison .comparison-events:last-child:nth-child(even) { grid-column: 1 / -1; }
+  .comparison-events__full { display: inline; }
+  .comparison-events__short { display: none; }
+}

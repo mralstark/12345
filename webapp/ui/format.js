@@ -218,6 +218,12 @@ function fieldError(id, message) {
   (input.closest('.field') || input).scrollIntoView({block:'center'});
 }
 
+export function syncDateInputs(textId, calendarId) {
+  const text = document.getElementById(textId), calendar = document.getElementById(calendarId);
+  calendar.addEventListener('change', () => { text.value = isoToRuDate(calendar.value); });
+  text.addEventListener('input', () => { calendar.value = ruDateToIso(text.value.trim()) || ''; });
+}
+
 function canEdit() {
   return state.me && state.me.editable_region_ids.indexOf(state.regionId) !== -1;
 }

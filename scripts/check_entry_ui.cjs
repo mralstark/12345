@@ -113,6 +113,7 @@ async function scenario(browser, name, options = {}) {
       await page.getByRole('link', {name:'Открыть бота'}).waitFor();
       await page.reload({waitUntil:'domcontentloaded'});
       const code = page.locator('#browserLoginStatus strong');
+      assert.match(await page.locator('[data-expiry]').innerText(), /Ждём подтверждения до \d{1,2}:\d{2}:\d{2}/);
       await code.waitFor();
       assert.equal(await code.innerText(), '000001');
       assert.equal(coreRequests, 0);
