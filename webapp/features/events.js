@@ -9,12 +9,12 @@ import {
   idempotencyKey
 } from "../core/http.js";
 import {
-  applyDateMask, canEdit, compactAction, dateRu, esc, fail, fieldError, isoToRuDate, money, parseRubles,
+  applyDateMask, bindSearchClear, canEdit, compactAction, dateRu, esc, fail, fieldError, isoToRuDate, money, parseRubles,
   ruDateToIso, syncDateInputs,
   toast
 } from "../ui/format.js";
 import {
-  on, screenScopeKey, setView, slideContent, startRender,
+  on, screenScopeKey, setView, slideContent,
   viewGen
 } from "../core/navigation.js";
 import {
@@ -105,8 +105,9 @@ function calendarGridHtml(events, monthDate, sources) {
     '<button type="button" data-cal-nav="1" aria-label="Следующий месяц">' + tabIcon('chevron') + '</button></div>' +
     '<div class="calendar__grid" role="group" aria-label="' + esc(monthLabel) + '. Выбор даты стрелками, Home и End.">' +
     weekdays.map((w) => '<div class="calendar__weekday" aria-hidden="true">' + w + '</div>').join('') + dayCells + '</div>' +
-    '<div class="agenda-legend" aria-hidden="true"><span><i class="calendar__dot"></i>Встречи</span>' +
-    '<span><i class="calendar__dot calendar__dot--task"></i>Сроки задач</span></div>';
+    '<div class="agenda-legend"><span aria-hidden="true"><i class="calendar__dot"></i>Встречи</span>' +
+    '<span aria-hidden="true"><i class="calendar__dot calendar__dot--task"></i>Сроки задач</span>' +
+    (initialDay === todayIso ? '' : '<button type="button" class="btn btn--ghost btn--small" data-cal-today>Сегодня</button>') + '</div>';
 }
 
 function bindCalendarKeyboard(container) {
@@ -203,6 +204,10 @@ function mountCalendar(container, gen, {manager = false, today, onOpen, onCreate
       const direction = Number(event.currentTarget.dataset.calNav);
       showMonth(new Date(month.getFullYear(), month.getMonth() + direction, 1), direction);
     }, container);
+    on('[data-cal-today]', 'click', () => {
+      const currentMonth = new Date(today.slice(0,7) + '-01T00:00:00');
+      showMonth(currentMonth, currentMonth < month ? -1 : 1, today);
+    }, container);
     on('[data-calendar-retry]', 'click', retry, container);
     on('[data-cal-day]', 'click', event => {
       const iso = event.currentTarget.dataset.calDay;
@@ -247,7 +252,7 @@ function mountCalendar(container, gen, {manager = false, today, onOpen, onCreate
     container.removeAttribute('aria-busy');
   }
 
-  async function showMonth(month, direction) {
+  async function showMonth(month, direction, focusDay) {
     state[monthKey] = month;
     const source = sources = {month, today, dates:calendarDates(month), updated:new Set(),
       events:{rows:new Map()}, tasks:{rows:new Map()}};
@@ -260,7 +265,8 @@ function mountCalendar(container, gen, {manager = false, today, onOpen, onCreate
     if (!direction) return;
     slideContent(container.querySelector('.calendar__grid'), direction < 0 ? 'left' : 'right');
     if (document.activeElement === document.body) {
-      container.querySelector('[data-cal-nav="' + direction + '"]')?.focus({preventScroll:true});
+      const target = focusDay ? '[data-cal-day="' + focusDay + '"]' : '[data-cal-nav="' + direction + '"]';
+      container.querySelector(target)?.focus({preventScroll:true});
     }
   }
 
@@ -419,6 +425,62 @@ function renderEventRows(items) {
   }).join('') : '<div class="empty">Мероприятий нет</div>';
 }
 
+// Changing a list filter must not replace the independently loaded month.
+// The filter and pagination share a revision so an old page cannot append
+// rows to a different period or switch focus after the user has left.
+function bindEventPeriod(gen, list, more, read, apply) {
+  const scope = screenScopeKey();
+  const panel = list.parentElement;
+  const buttons = panel.querySelectorAll('.agenda-period > button');
+  const feedback = panel.querySelector(':scope > [role="status"]');
+  let revision = 0;
+  const live = seq => seq === revision && gen === viewGen && scope === screenScopeKey() && list.isConnected;
+  const begin = () => {
+    feedback.textContent = '';
+    feedback.classList.add('sr-only');
+    panel.querySelector(':scope > .action-error')?.remove();
+    return ++revision;
+  };
+  buttons.forEach(button => {
+    button.onclick = async () => {
+      const seq = begin();
+      const section = button.dataset.myScope || button.dataset.scope;
+      buttons.forEach(option => option.removeAttribute('aria-busy'));
+      if (button.getAttribute('aria-pressed') === 'true') {
+        list.removeAttribute('aria-busy');
+        more.disabled = false;
+        return;
+      }
+      button.setAttribute('aria-busy', 'true');
+      list.setAttribute('aria-busy', 'true');
+      more.disabled = true;
+      feedback.textContent = 'Загружаем события…';
+      try {
+        const page = await read(section);
+        if (!live(seq)) return;
+        apply(section, page);
+        buttons.forEach(option => {
+          const selected = option === button;
+          option.classList.toggle('chip--active', selected);
+          option.setAttribute('aria-pressed', String(selected));
+        });
+        feedback.textContent = '';
+      } catch {
+        if (!live(seq)) return;
+        feedback.textContent = 'Не удалось загрузить события. Выберите период ещё раз.';
+        feedback.classList.remove('sr-only');
+      } finally {
+        if (live(seq)) {
+          button.removeAttribute('aria-busy');
+          list.removeAttribute('aria-busy');
+          more.disabled = false;
+        }
+      }
+    };
+  });
+  return {begin, live, feedback};
+}
+
 async function renderEvents(gen) {
   if (needRegion(gen)) return;
   if (!state.eventsScope) state.eventsScope = 'upcoming';
@@ -428,9 +490,8 @@ async function renderEvents(gen) {
   // показывает список. Прежний переключатель «Календарь / Список» стал не
   // нужен, его место заняли рамки списка.
   const eventsPath = '/events?region_id=' + state.regionId + '&scope=';
-  const listPath = eventsPath + state.eventsScope;
-  const listData = await api(listPath);
-  const focusedScope = focusedControlSelector(view(), ['data-scope']);
+  const pageFor = (period, cursor) => api(eventsPath + period + (cursor ? '&' + new URLSearchParams(cursor) : ''));
+  const listData = await pageFor(state.eventsScope);
 
   setView(
     (canEdit() ? '<div class="btn-row management-actions"><button type="button" class="btn" id="addEvent" title="Создать мероприятие">' +
@@ -440,9 +501,9 @@ async function renderEvents(gen) {
     eventPeriods.map((s2) =>
       '<button class="chip' + (state.eventsScope === s2[0] ? ' chip--active' : '') +
       '" aria-pressed="' + (state.eventsScope === s2[0]) + '" data-scope="' + s2[0] + '">' + s2[1] + '</button>').join('') +
-    '</div>' +
+    '</div><p class="sr-only" role="status"></p>' +
     '<div class="card card--rows" id="managedEventList">' + renderEventRows(listData.items) + '</div>' +
-    '<button class="btn btn--ghost" id="managedEventsMore"' + (listData.next_page ? '' : ' hidden') + '>Ещё события</button></div></div>'
+    '<button class="btn btn--ghost" id="managedEventsMore" aria-controls="managedEventList"' + (listData.next_page ? '' : ' hidden') + '>Ещё события</button></div></div>'
   , gen);
 
   if (canEdit()) document.getElementById('addEvent').onclick = () => eventForm(null).catch(fail);
@@ -454,33 +515,35 @@ async function renderEvents(gen) {
   });
   calendar.showMonth(state.calendarMonth || new Date(today.slice(0,7) + '-01T00:00:00'));
   if (!listData.next_page) acknowledgeSection('events', listData.seen_cursor, state.regionId);
-  if (focusedScope) view().querySelector(focusedScope)?.focus({preventScroll:true});
-  view().querySelectorAll('[data-scope]').forEach(button => {
-    button.onclick = () => {
-      state.eventsScope = button.dataset.scope;
-      startRender(renderEvents);
-    };
-  });
   const list = document.getElementById('managedEventList');
   list.onclick = event => {
     const row = event.target.closest('[data-event]');
     if (row) eventCard(Number(row.dataset.event)).catch(fail);
   };
   const more = document.getElementById('managedEventsMore');
+  let nextPage = listData.next_page;
+  const {begin, live} = bindEventPeriod(gen, list, more, pageFor, (section, page) => {
+    state.eventsScope = section;
+    nextPage = page.next_page;
+    list.innerHTML = renderEventRows(page.items);
+    more.hidden = !nextPage;
+    if (!nextPage) acknowledgeSection('events', page.seen_cursor, state.regionId);
+  });
   more.onclick = async () => {
-    if (!listData.next_page || more.disabled) return;
+    if (!nextPage || more.disabled) return;
+    const seq = begin();
     more.disabled = true;
     try {
-      const page = await api(listPath + '&' + new URLSearchParams(listData.next_page));
-      if (gen !== viewGen) return;
+      const page = await pageFor(state.eventsScope, nextPage);
+      if (!live(seq)) return;
       const first = list.childElementCount;
       if (page.items.length) list.insertAdjacentHTML('beforeend', renderEventRows(page.items));
-      listData.next_page = page.next_page;
-      more.hidden = !page.next_page;
-      if (!page.next_page) acknowledgeSection('events', page.seen_cursor, state.regionId);
+      nextPage = page.next_page;
+      more.hidden = !nextPage;
+      if (!nextPage) acknowledgeSection('events', page.seen_cursor, state.regionId);
       list.children[first]?.focus();
-    } catch (error) { if (gen === viewGen) fail(error, more); }
-    finally { more.disabled = false; }
+    } catch (error) { if (live(seq)) fail(error, more); }
+    finally { if (live(seq)) more.disabled = false; }
   };
 }
 
@@ -584,10 +647,9 @@ async function renderParticipantEvents(gen) {
     eventPeriods.map((v) =>
       '<button class="chip' + (state.myEventsScope === v[0] ? ' chip--active' : '') +
       '" aria-pressed="' + (state.myEventsScope === v[0]) + '" data-my-scope="' + v[0] + '">' + v[1] + '</button>').join('') +
-    '</div>' +
+    '</div><p class="sr-only" id="myEventsListFeedback" role="status"></p>' +
     '<div class="card card--rows" id="myEventList"></div>' +
-    '<button class="btn btn--ghost" id="myEventsMore" aria-controls="myEventList" hidden></button>' +
-    '<p class="sr-only" id="myEventsListFeedback" role="status"></p></div>' +
+    '<button class="btn btn--ghost" id="myEventsMore" aria-controls="myEventList" hidden></button></div>' +
     '<div class="card" id="calRootMine" aria-busy="true">' +
     '<div class="screen-loading" role="status">Загружаем календарь…</div></div></div>'
   , gen);
@@ -595,7 +657,6 @@ async function renderParticipantEvents(gen) {
   const calendar = document.getElementById('calRootMine');
   const list = document.getElementById('myEventList');
   const more = document.getElementById('myEventsMore');
-  const feedback = document.getElementById('myEventsListFeedback');
   const monthView = mountCalendar(calendar, gen, {
     today:byScope.today, onOpen: (item, back) => participantEventCard(item, updateAnswer, back),
   });
@@ -659,11 +720,17 @@ async function renderParticipantEvents(gen) {
   if (!nextPage) acknowledgeSection('events', data.seen_cursor);
   showEvents();
   monthView.showMonth(state.myEventsCalendarMonth);
-  let revision = 0;
-  const live = seq => gen === viewGen && scope === screenScopeKey() && seq === revision && list.isConnected;
+  const {begin, live, feedback} = bindEventPeriod(gen, list, more, pageFor, (section, page) => {
+    items = page.items;
+    nextPage = page.next_page;
+    byScope = participantEventScopes(items, data.time_zone);
+    state.myEventsScope = section;
+    showEvents();
+    if (!nextPage) acknowledgeSection('events', page.seen_cursor);
+  });
   more.onclick = async () => {
     if (more.disabled) return;
-    const seq = ++revision;
+    const seq = begin();
     const section = state.myEventsScope;
     const before = Math.min(visibleCount(), byScope[section].length);
     if (before === byScope[section].length && nextPage) {
@@ -685,44 +752,6 @@ async function renderParticipantEvents(gen) {
     feedback.textContent = 'Показано ещё событий: ' + addition.length + '.';
     if (addition.length) list.querySelector('[data-my-event="' + addition[0].id + '"]')?.focus();
   };
-  const scopeButtons = view().querySelectorAll('[data-my-scope]');
-  scopeButtons.forEach(button => {
-    button.onclick = async () => {
-      const section = button.dataset.myScope;
-      const seq = ++revision;
-      more.disabled = false;
-      if (state.myEventsScope === section) {
-        list.removeAttribute('aria-busy');
-        feedback.textContent = '';
-        return;
-      }
-      list.setAttribute('aria-busy', 'true');
-      more.disabled = true;
-      feedback.textContent = 'Загружаем события…';
-      try {
-        const page = await pageFor(section);
-        if (!live(seq)) return;
-        items = page.items;
-        nextPage = page.next_page;
-        byScope = participantEventScopes(items, page.time_zone);
-        state.myEventsScope = section;
-        scopeButtons.forEach(option => {
-          const selected = option === button;
-          option.classList.toggle('chip--active', selected);
-          option.setAttribute('aria-pressed', String(selected));
-        });
-        showEvents();
-        if (!nextPage) acknowledgeSection('events', page.seen_cursor);
-      } catch (error) { if (live(seq)) fail(error, button); }
-      finally {
-        if (live(seq)) {
-          list.removeAttribute('aria-busy');
-          more.disabled = false;
-          feedback.textContent = '';
-        }
-      }
-    };
-  });
   list.onclick = event => {
     const target = event.target.closest('[data-my-event]');
     if (!target) return;
@@ -993,7 +1022,7 @@ async function eventCard(eventId, onBack = closeModal) {
   if (!isUiCheckpointCurrent(checkpoint)) return;
   showEventCard(event,onBack);
 }
-function showEventCard(event, onBack) {
+function showEventCard(event, onBack, attendanceMessage = '') {
   const editable = canEdit();
   const returnToEvent = () => showEventCard(event,onBack);
 
@@ -1007,6 +1036,7 @@ function showEventCard(event, onBack) {
 
   modal(event.title,
     eventWhenWhere(event) +
+    (attendanceMessage ? '<p class="attendance-result" role="status">' + esc(attendanceMessage) + '</p>' : '') +
     '<div class="event-card-actions">' +
     (editable ? '<button class="btn btn--block" id="evAttendance">Отметить посещение</button>' : '') +
     (messengerOwner && event.region_id ? '<button type="button" class="btn btn--ghost" id="evRegionChat">' + tabIcon('messenger') + 'Чат региона</button>' : '') +
@@ -1032,7 +1062,8 @@ function showEventCard(event, onBack) {
       document.getElementById('evTasks').onclick = () => eventTasksModal(event, editable,returnToEvent).catch(fail);
       if (!editable) return;
       document.getElementById('evEdit').onclick = () => eventForm(event, null, returnToEvent).catch(fail);
-      document.getElementById('evAttendance').onclick = () => attendanceModal(event,returnToEvent);
+      document.getElementById('evAttendance').onclick = () =>
+        attendanceModal(event, returnToEvent, message => showEventCard(event, onBack, message));
       document.getElementById('evDelete').onclick = () => confirmAction({
         title: event.is_recurring ? 'Удалить серию событий?' : 'Удалить событие?',
         body: event.title, confirmLabel: event.is_recurring ? 'Удалить серию' : 'Удалить событие',
@@ -1182,11 +1213,13 @@ function eventTaskForm(event, task, back) {
     }, back);
 }
 
-function parseHeadcount(value) {
-  const raw = value.trim();
+function parseHeadcount(input) {
+  const raw = input.value.trim();
   if (!raw) return null;
   if (!/^\d{1,7}$/.test(raw) || Number(raw) > 1000000) {
-    toast('Введите целое число посетителей от 0 до 1 000 000');
+    const options = input.closest('details');
+    if (options) options.open = true;
+    fieldError(input.id, 'Введите целое число от 0 до 1 000 000');
     return undefined;
   }
   return Number(raw);
@@ -1213,7 +1246,7 @@ async function saveEventChange(key, path, options, fields) {
 }
 
 const attendanceDrafts = new Map();
-function attendanceModal(event,back) {
+function attendanceModal(event, back, saved) {
   const key = eventWriteKey(event);
   if (eventWritePending(key)) return;
   const draft = attendanceDrafts.get(key);
@@ -1222,9 +1255,10 @@ function attendanceModal(event,back) {
     (draft ? '<p class="row__sub" role="status">Черновик восстановлен</p>' : '') +
     '<div class="field"><label for="attTotal">Всего посетителей, включая гостей</label>' +
     '<input id="attTotal" type="text" inputmode="numeric" maxlength="7" placeholder="Например, 60" value="' +
-    esc(draft?.total ?? event.total_attendees ?? '') + '" />' +
-    '<p class="row__sub">Общее число людей на мероприятии. Членов отделения отметьте отдельно ниже.</p></div>' +
-    '<div class="field"><input id="attSearch" aria-label="Поиск по ФИО" placeholder="Поиск по ФИО" /></div>' +
+    esc(draft?.total ?? event.total_attendees ?? '') + '" /></div>' +
+    (event.members.length ? '<div class="field tasks-search attendance-search">' + tabIcon('search') +
+      '<input id="attSearch" type="search" aria-label="Поиск по ФИО" placeholder="Поиск по ФИО" aria-controls="attList"></div>' : '') +
+    '<p id="attCount" class="row__sub" role="status"></p>' +
     '<div class="checklist" id="attList">' +
     event.members.map((member) =>
       '<label data-name="' + esc(member.full_name.toLocaleLowerCase('ru').replace(/ё/g,'е')) + '">' +
@@ -1235,24 +1269,37 @@ function attendanceModal(event,back) {
     '<button class="btn btn--ghost" id="attClose">К событию</button></div>',
     () => {
       const originDialog = document.getElementById('modal');
-      const search = document.getElementById('attSearch');
-      search.addEventListener('input', () => {
-        const needle = search.value.trim().toLocaleLowerCase('ru').replace(/ё/g,'е');
-        document.querySelectorAll('#attList label').forEach((label) => {
-          label.style.display = !needle || label.dataset.name.indexOf(needle) !== -1 ? 'flex' : 'none';
-        });
-      });
+      const search = originDialog.querySelector('#attSearch');
+      const roster = originDialog.querySelector('#attList');
+      const labels = [...roster.querySelectorAll('label')];
+      const summary = originDialog.querySelector('#attCount');
       const idsNow = () => Array.from(originDialog.querySelectorAll('#attList input:checked'), el => Number(el.value));
       const count = originDialog.querySelector('#attTotal');
       const remember = () => attendanceDrafts.set(key, {ids:idsNow(),total:count.value});
+      const updateCount = () => {
+        const selected = 'Отмечено ' + idsNow().length + ' из ' + labels.length;
+        summary.textContent = !labels.length ? 'В отделении пока нет участников' :
+          roster.hidden ? 'Никого не нашли. ' + selected : selected;
+      };
+      if (search) {
+        bindSearchClear(search, tabIcon('close'));
+        search.oninput = () => {
+          const words = search.value.toLocaleLowerCase('ru').replace(/ё/g,'е').split(/\s+/).filter(Boolean);
+          for (const label of labels) label.hidden = !words.every(word => label.dataset.name.includes(word));
+          roster.hidden = labels.every(label => label.hidden);
+          roster.scrollTop = 0;
+          updateCount();
+        };
+      }
+      updateCount();
       count.oninput = remember;
-      originDialog.querySelector('#attList').onchange = remember;
+      roster.onchange = () => { remember(); updateCount(); };
       document.getElementById('attClose').onclick = back;
       submitOnce(document.getElementById('attSave'), 'Сохраняю…', async () => {
         const actionCheckpoint = pendingUiCheckpoint();
         const ids = idsNow();
         const submittedDraft = attendanceDrafts.get(key);
-        const total = parseHeadcount(document.getElementById('attTotal').value);
+        const total = parseHeadcount(count);
         if (total === undefined) return;
         try {
           const result = await saveEventChange(key, '/events/' + event.id + '/attendance',
@@ -1261,8 +1308,10 @@ function attendanceModal(event,back) {
           event.attended_member_ids = result.attended;
           event.total_attendees = total;
           if (!isCurrentDialog(originDialog) || !isUiCheckpointCurrent(actionCheckpoint)) return;
-          toast('Отмечено: ' + result.attended.length);
-          await back();
+          tactileFeedback('success');
+          saved(result.attended.length < ids.length
+            ? 'Сохранено отметок — ' + result.attended.length + ' из ' + ids.length
+            : 'Посещаемость сохранена');
         } catch (error) {
           if (isCurrentDialog(originDialog) && isUiCheckpointCurrent(actionCheckpoint)) fail(error, originDialog.querySelector('#attSave'));
         }
@@ -1371,7 +1420,7 @@ async function eventForm(event, prefillDate, back = closeModal) {
         try { if (budgetRaw) plannedBudget = parseRubles(budgetRaw, true); }
         catch (error) { controls.open = true; fieldError('evBudget',error.message); return; }
         budgetField.removeAttribute('aria-invalid');
-        const total = parseHeadcount(document.getElementById('evTotal').value);
+        const total = parseHeadcount(document.getElementById('evTotal'));
         if (total === undefined) return;
         const rule = document.getElementById('evRule').value;
         const responsible = document.getElementById('evResponsible').value;

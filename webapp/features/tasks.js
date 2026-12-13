@@ -90,15 +90,20 @@ async function renderTasks(gen) {
       !data.items.some(task => String(task.id) === String(linkedRecord.item.id))) data.items.unshift(linkedRecord.item);
   const isActive = task => task.status !== 'done' && task.status !== 'cancelled';
   const activeCount = data.items.filter(isActive).length;
-  const searchTerm = () => preferences.query.trim().toLocaleLowerCase('ru').replace(/ё/g,'е');
+  const normalize = value => value.toLocaleLowerCase('ru').replace(/ё/g,'е');
+  const searchTerm = () => normalize(preferences.query.trim());
   let browseCount = data.items.length;
   const browsePageSize = Math.max(200, browseCount);
   const visibleSource = () => searchTerm() ? data.items : data.items.slice(0, browseCount);
   const shownItems = (status = preferences.status) => {
-    const query = searchTerm();
-    return visibleSource().filter(task => (status === 'all' || isActive(task)) &&
-      (!query || [task.title, task.text, task.from_name, task.to_name, task.review_note, taskStatusLabel(task)]
-        .filter(Boolean).join(' ').toLocaleLowerCase('ru').replace(/ё/g,'е').includes(query)));
+    const words = searchTerm().split(/\s+/).filter(Boolean);
+    return visibleSource().filter(task => {
+      if (status !== 'all' && !isActive(task)) return false;
+      if (!words.length) return true;
+      const content = normalize([task.title, task.text, task.from_name, task.to_name,
+        task.review_note, taskStatusLabel(task), task.deadline && dateNum(task.deadline)].filter(Boolean).join(' '));
+      return words.every(word => content.includes(word));
+    });
   };
   async function acknowledgeList(items = data.items, older = data.older_arrivals || []) {
     if (state.me.impersonated_by) return;
@@ -290,7 +295,10 @@ async function renderTasks(gen) {
       syncSearchClear();
       refreshSearch();
       search.focus();
-    } else if (event.target.closest('#taskShowAll')) selectStatus('all');
+    } else if (event.target.closest('#taskShowAll')) {
+      selectStatus('all');
+      (list.querySelector('[data-task]') || search).focus({preventScroll:true});
+    }
   };
   bindCardActions(list, '[data-task]', row => {
     const task = data.items.find(item => String(item.id) === row.dataset.task);

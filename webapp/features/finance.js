@@ -7,7 +7,7 @@ import {
   wireDownloadLink
 } from "../core/http.js";
 import {
-  canEdit, compactAction, dateRu, dateShort, esc, fail, fieldError, managementMetrics, money, parseRubles,
+  canEdit, compactAction, dateNum, dateRu, dateShort, esc, fail, fieldError, managementMetrics, money, parseRubles,
   toast
 } from "../ui/format.js";
 import {
@@ -186,10 +186,15 @@ async function renderFinance(gen) {
       for (const tx of page.items) {
         if (entries.has(tx.id)) continue;
         entries.set(tx.id, tx);
-        html += '<div class="row"><div class="row__main"><div class="row__title">' + esc(tx.category_name || 'Без категории') + '</div>' +
-          '<div class="row__sub">' + dateRu(tx.date) + [tx.event_title, tx.comment, tx.author_name].filter(Boolean).map(v => ' · ' + esc(v)).join('') + '</div></div>' +
+        const category = tx.category_name || 'Без категории', date = dateNum(tx.date);
+        const editLabel = 'Исправить ' + (tx.type === 'income' ? 'доход' : 'расход') + ' ' + money(tx.amount) + ' · ' + category + ' · ' + date;
+        const details = [tx.event_title, tx.comment].filter(Boolean).join(' · ');
+        html += '<div class="row"><div class="row__main"><div class="row__title">' + esc(category) + '</div>' +
+          (details ? '<div class="row__sub">' + esc(details) + '</div>' : '') +
+          '<div class="row__sub transaction-details"><time datetime="' + esc(tx.date) + '">' + date + '</time>' +
+          (tx.author_name ? '<span>' + esc(tx.author_name) + '</span>' : '') + '</div></div>' +
           '<div class="row__side amount amount--' + (tx.type === 'income' ? 'income' : 'expense') + '">' + (tx.type === 'income' ? '+' : '−') + money(tx.amount) + '</div>' +
-          (editable ? '<button class="btn-icon" data-tx="' + tx.id + '" aria-label="Исправить операцию на ' + esc(money(tx.amount)) + '">' + tabIcon('edit') + '</button>' : '') + '</div>';
+          (editable ? '<button class="btn-icon" data-tx="' + tx.id + '" aria-label="' + esc(editLabel) + '">' + tabIcon('edit') + '</button>' : '') + '</div>';
       }
       rows.insertAdjacentHTML('beforeend', html);
       if (!entries.size) rows.innerHTML = '<div class="empty">Операций за период нет</div>';

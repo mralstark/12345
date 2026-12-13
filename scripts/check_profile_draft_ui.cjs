@@ -107,6 +107,11 @@ async function check(browser, host) {
     await go('profile'); await faculty.waitFor();
     const returned = await faculty.inputValue(), failure = await page.locator('#view [role="alert"]').allTextContents();
     record('В форме после сбоя видны черновик и ошибка', returned===draftFaculty && failure.length>0, {returned,failure});
+    await page.waitForFunction(() => {
+      const alert = document.querySelector('.profile-form .action-error')?.getBoundingClientRect();
+      const actions = document.querySelector('.profile-edit-tools')?.getBoundingClientRect();
+      return alert && actions && alert.top >= 0 && alert.bottom <= actions.top && actions.bottom < innerHeight;
+    });
     await save.evaluate(node => node.scrollIntoView({block:'center'})); await shot('retry');
     profile.workplace = peerWorkplace;
     await save.click(); await edit.waitFor();

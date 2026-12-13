@@ -51,6 +51,14 @@ async function checkProfileControls(page, picture) {
   await edit.click();
   const visibility = page.locator('#pShowPhone');
   const original = await visibility.inputValue();
+  await page.locator('#pWorkplace').focus();
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await page.waitForFunction(() => {
+    const buttons = ['pCancel','pSave'].map(id => document.getElementById(id).getBoundingClientRect());
+    const title = document.querySelector('.profile-edit-tools h1').getBoundingClientRect();
+    return buttons.every(r => r.width >= 44 && r.height >= 44 && r.top >= 0 && r.bottom <= innerHeight)
+      && Math.abs(title.left + title.width/2 - innerWidth/2) < 2;
+  });
   await page.locator('#pCancel').focus();
   await page.keyboard.press('Tab');
   await page.waitForFunction(() => {
@@ -83,7 +91,19 @@ async function checkProfileControls(page, picture) {
     await page.keyboard.press('Escape');
     await page.locator('.viewer').waitFor({state:'detached'});
   }
-  return {saveAboveDock:true, privacyRoundTrip:true, shop:true};
+  const rubles = page.locator('#view [data-shop-tab="rubles"]');
+  await rubles.focus();
+  await page.keyboard.press('Enter');
+  const product = page.locator('button[data-merch]').first();
+  await product.waitFor();
+  assert(await rubles.evaluate(button => button === document.activeElement));
+  await product.focus();
+  await page.keyboard.press('Enter');
+  await page.locator('#merchOpen').waitFor();
+  await page.keyboard.press('Escape');
+  await page.locator('#merchOpen').waitFor({state:'detached'});
+  assert(await product.evaluate(button => button === document.activeElement));
+  return {saveAboveDock:true, privacyRoundTrip:true, shop:true, productKeyboard:true};
 }
 
 async function checkReminders(page, picture) {

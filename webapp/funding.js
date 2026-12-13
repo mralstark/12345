@@ -90,9 +90,13 @@
       '<div class="funding-entry__bottom"><span class="row__sub">' + esc(entry.actor) + '</span>' +
       (entry.kind === 'cancel' ? '<span class="badge">Отмена записи № ' + entry.cancels_id + '</span>' : entry.cancelled ? '<span class="badge">Отменена</span>' : '') +
       (entry.can_cancel && !state.me.impersonated_by ? '<button class="btn btn--ghost btn--small" data-funding-cancel="' + entry.id + '">Отменить запись</button>' : '') + '</div></article>';
-    setView('<div class="funding-intro"><p>Выдачи учитываются отдельно от доходов и расходов региона.</p></div>' +
+    const allBudgets = state.me.funding_department_enabled ? 'Все бюджеты' : 'Все регионы';
+    setView('<div class="funding-intro"><p>Выдачи не входят в доходы и расходы региона.</p></div>' +
       '<div class="card funding-toolbar"><div class="field"><label for="fundingMonth">Месяц плана</label><input type="month" id="fundingMonth" min="2000-01" max="2100-12" value="' + esc(month) + '" /></div>' +
-      (own ? '<div class="field"><label for="fundingScope">Бюджет</label><select id="fundingScope"><option value="all">Все доступные регионы и отдел</option>' + allowed.map(r => '<option value="' + r.id + '"' + (selected === String(r.id) ? ' selected' : '') + '>' + esc(r.name) + '</option>').join('') + '</select></div>' : '') +
+      (own ? '<div class="field"><label for="fundingScope">Бюджет</label><div class="report-choice">' +
+        '<select id="fundingScope"><option value="all">' + allBudgets + '</option>' +
+        allowed.map(r => '<option value="' + r.id + '"' + (selected === String(r.id) ? ' selected' : '') + '>' + esc(r.name) + '</option>').join('') +
+        '</select><span class="report-choice__value" aria-hidden="true"></span></div></div>' : '') +
       '<button class="btn btn--ghost" id="fundingExport">Скачать отчёт</button></div>' +
       '<div class="empty" id="fundingPending" role="status" hidden>Обновляем данные…</div>' +
       '<div id="fundingPlanData" aria-live="polite"></div>' +
@@ -104,7 +108,11 @@
       state.fundingMonth = event.currentTarget.value; state.fundingSkip = 0; refresh(event.currentTarget);
     };
     const filter = document.getElementById('fundingScope');
-    if (filter) filter.onchange = event => { state.fundingFilter = event.currentTarget.value; state.fundingSkip = 0; refresh(event.currentTarget); };
+    if (filter) {
+      const showBudget = () => { filter.nextElementSibling.textContent = filter.selectedOptions[0].textContent; };
+      showBudget();
+      filter.onchange = () => { showBudget(); state.fundingFilter = filter.value; state.fundingSkip = 0; refresh(filter); };
+    }
     document.getElementById('fundingExport').onclick = () => {
       if (ensureCurrentView()) ctx.openReport(month, selected);
     };

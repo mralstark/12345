@@ -19,13 +19,17 @@ const budgets = {
     plan:id === 1 ? null : {amount:0, id:2}, remaining:id === 1 ? null : 0})),
   totals:{planned:0, issued:0, remaining:0, without_plan:1}
 };
+const memberStatus = {status:'member', label:'Член Братства', count:1};
 const responses = {
   '/api/auth/options': {vk:false},
   '/api/auth/browser/status': {authenticated:true},
   '/api/me': {id:1, role:'superuser', roles:['superuser'], full_name:'Учебный Администратор',
     regions, editable_region_ids:[1,2], has_personal_cabinet:false, funding_enabled:true, counters:{}},
   '/api/analytics/regions': snapshot,
-  '/api/dashboard': {members:{total:10, by_status:[]}, finance:{balance:0}, birthdays:[], upcoming_events:[]},
+  '/api/dashboard': {members:{total:1, by_status:[memberStatus]}, finance:{balance:0},
+    birthdays:[{full_name:'Анна Тестова',date:'2026-12-18',turns:24}], upcoming_events:[]},
+  '/api/members': {total:1, counts:[memberStatus], items:[{id:12, full_name:'Анна Тестова',
+    phone:'+7 999 000-00-00', birth_date:'2002-12-18', status_label:memberStatus.label}]},
   '/api/finance/overview': {period:{label:snapshot.period_label,start:'2026-12-01'}, expense_by_category:[],
     income:40000, expense:200000, net:-160000, balance:-390000},
   '/api/finance/categories': {items:[]},
@@ -33,6 +37,7 @@ const responses = {
   '/api/events': {items:[]},
   '/api/funding/entries': {month:budgets.month, items:[], has_more:false},
   '/api/cells': {items:[{id:7, name:'Учебный вуз', members_total:17, leader_name:null, formation_status:null}]},
+  '/api/cells/7': {id:7, name:'Учебный вуз', members_total:17, members:[], events:[], vk_url:null},
 };
 
 async function check(browser, width) {
@@ -89,15 +94,44 @@ async function check(browser, width) {
     assert.equal(await accounts.first().locator('[data-funding-plan]').innerText(), 'Задать план');
     assert.equal(await accounts.last().locator('[data-funding-plan]').count(), 0);
     assert.match(await accounts.last().locator('dd').first().innerText(), /0\s₽/);
+    assert.equal(await page.locator('#fundingScope + .report-choice__value').innerText(), 'Все регионы');
     await shot('plans');
     await page.locator('[data-tab="analytics"]').click();
     await row.locator('button').click();
     await page.getByText('Состав по статусам', {exact:true}).waitFor();
+    assert.match(await page.locator('.dashboard-birthdays').innerText(), /24\sгода/);
+    const [filtered] = await Promise.all([
+      page.waitForRequest(r => new URL(r.url()).pathname === '/api/members'),
+      page.locator('[data-summary-status="member"]').click()
+    ]);
+    assert.equal(new URL(filtered.url()).searchParams.get('status'), memberStatus.status);
+    const birthDate = page.locator('[data-member="12"] time');
+    await birthDate.waitFor();
+    assert.match(await birthDate.textContent(), /18\.12\.2002/);
+    assert(await birthDate.evaluate(node => node.getClientRects().length === 1));
+    await shot('members-filtered');
     await section('cells','[data-cell="7"]');
     const cell = page.locator('[data-cell="7"]');
     assert.match(await cell.innerText(), /17 человек в составе/);
     assert.match(await cell.innerText(), /Без руководителя/);
     assert.doesNotMatch(await cell.innerText(), /Статус не указан/);
+    await cell.click();
+    const links = page.locator('[data-ctab="links"]');
+    await links.click();
+    await page.locator('#cellVkEdit').click();
+    const linkDraft = page.locator('#cellVk');
+    await linkDraft.fill('https://vk.com/example');
+    await links.click();
+    assert.equal(await linkDraft.inputValue(), 'https://vk.com/example');
+    await page.locator('[data-ctab="events"]').click();
+    await links.click();
+    assert.equal(await linkDraft.inputValue(), 'https://vk.com/example');
+    await page.locator('#cellEditBack').click();
+    await page.locator('#cellVkEdit').click();
+    assert.equal(await linkDraft.inputValue(), '');
+    await page.locator('#cellEditBack').click();
+    await page.keyboard.press('Escape');
+    await page.locator('#cellBody').waitFor({state:'hidden'});
     await section('finance','#finPeriodLabel');
     await page.locator('#financeOverview .management-metrics').waitFor();
     if (width > 1000) {
@@ -120,6 +154,7 @@ async function check(browser, width) {
     await page.locator('#txAmount').waitFor({state:'hidden'});
     assert.deepEqual(writes.map(r => [r.region_id, r.amount, r.type]), [[2,250050,'income']]);
     await page.locator('#exportCsv').click();
+    assert.equal(await page.locator('#reportBack').getAttribute('aria-label'), 'К операциям');
     assert.equal(await page.locator('#rpXlsx').innerText(), 'Скачать CSV');
     await page.locator('#rpKind').selectOption('region');
     assert.equal(await page.locator('#rpXlsx').innerText(), 'Скачать Excel');
@@ -130,8 +165,13 @@ async function check(browser, width) {
     assert(await page.locator('#rpXlsx').isDisabled());
     releaseFile();
     await page.locator('#rpDownload').waitFor();
+    assert.equal(await pdf.count(), 0, 'Only the prepared PDF link should remain');
+    assert(await page.locator('#rpXlsx').isEnabled());
     assert.deepEqual(files, ['pdf']);
     await shot('report');
+    await page.locator('#rpPeriod').selectOption('year');
+    assert.equal(await page.locator('#rpDownload').count(), 0);
+    assert.equal(await pdf.innerText(), 'Скачать PDF');
     assert.deepEqual(errors, []);
   } catch (error) {
     await shot('interrupted');

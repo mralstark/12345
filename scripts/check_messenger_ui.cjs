@@ -352,6 +352,14 @@ async function main() {
         ' подробности'.repeat(30) + (' ' + variants[0]).repeat(200) + ' · ' + stamp;
       await send(p, markedMessage);
       await findItem(l, markedMessage).waitFor();
+      await findItem(p, markedMessage).waitFor();
+      const transcript = p.room.locator('.chat-transcript');
+      await transcript.evaluate(node => { node.scrollTop = 0; });
+      const jump = p.room.locator('.chat-new');
+      await jump.click();
+      await jump.waitFor({state:'hidden'});
+      assert(await transcript.evaluate(node => node.scrollHeight - node.clientHeight - node.scrollTop <= 2),
+        'The sender can return to the bottom of a long, already-read chat');
       await p.room.getByRole('button', {name: 'Действия с чатом'}).click();
       await p.page.getByRole('dialog').getByRole('button', {name: 'Убрать из моего списка'}).click();
       await p.page.getByRole('dialog').getByRole('button', {name: 'Убрать', exact: true}).click();
@@ -884,6 +892,15 @@ async function main() {
       );
       if (width >= 850) assert(geometry.list.height >= 200, 'desktop list height');
       await p.page.screenshot({path: path.join(out, 'conversation-' + width + '.png')});
+      await input.fill('Первая строка\nВторая строка\nТретья строка');
+      assert(await input.evaluate(field => {
+        const line = field.closest('.chat-compose-line');
+        const text = field.getBoundingClientRect();
+        return ['.chat-attach', '.chat-send'].every(selector => {
+          const action = line.querySelector(selector).getBoundingClientRect();
+          return action.height >= 44 && text.height > action.height && Math.abs(text.bottom - action.bottom) <= 1;
+        });
+      }), 'Composer controls must stay beside the last input line at ' + width);
       await input.clear();
       assert.equal(
         await p.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),

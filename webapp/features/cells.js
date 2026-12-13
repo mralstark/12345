@@ -78,6 +78,7 @@ async function cellDetail(cellId, initialTab = 'members') {
   const canAssignCellLeader = editable && (state.me.role === 'leader' || state.me.role === 'superuser');
   let tab = initialTab;
   let editing = false;
+  let linkDraft = '';
 
   const head = () =>
     '<div class="card duty">' +
@@ -103,10 +104,10 @@ async function cellDetail(cellId, initialTab = 'members') {
   // произошла) и считал мероприятия, список которых лежит рядом.
   const tabsHtml = () =>
     '<div class="chips cell__tabs" data-glass-segments="cell" role="group" aria-label="Разделы ячейки">' +
-    [['members', 'Состав · ' + cell.members_total], ['events', 'Мероприятия'], ['links', 'Соцсети']]
+    [['members', 'Состав'], ['events', 'События'], ['links', 'Соцсети']]
       .map(([id, label]) =>
         '<button type="button" class="chip' + (tab === id ? ' chip--active' : '') + '" aria-pressed="' + (tab === id) + '" data-ctab="' + id + '">' +
-        esc(label) + '</button>').join('') +
+        esc(label) + (id === 'members' ? '<span class="cell-count"> · ' + cell.members_total + '</span>' : '') + '</button>').join('') +
     '</div>';
 
   // Ссылку правят прямо в её строке. Отдельной «Правки ячейки» больше нет:
@@ -122,13 +123,13 @@ async function cellDetail(cellId, initialTab = 'members') {
       : '') +
     (editable
       ? '<button type="button" class="duty__act" id="cellVkEdit">' +
-        (cell.vk_url ? 'Изменить' : 'Указать') + '</button>'
+        (cell.vk_url ? 'Изменить' : 'Добавить ссылку') + '</button>'
       : '') +
     '</div></div></div>';
 
   const vkForm = () =>
-    '<div class="field"><label>Страница ВКонтакте</label>' +
-    '<input id="cellVk" placeholder="https://vk.com/…" value="' + esc(cell.vk_url || '') + '" /></div>' +
+    '<div class="field"><label for="cellVk">Страница ВКонтакте</label>' +
+    '<input id="cellVk" inputmode="url" autocapitalize="off" spellcheck="false" placeholder="https://vk.com/…" value="' + esc(linkDraft) + '" /></div>' +
     '<div class="btn-row"><button class="btn" id="cellSave">Сохранить</button>' +
     '<button class="btn btn--ghost" id="cellEditBack">Отмена</button></div>';
 
@@ -164,7 +165,14 @@ async function cellDetail(cellId, initialTab = 'members') {
       closeModal(true);
       openContextReport({kind:'cells', region:String(state.regionId), cell:String(cellId), mode:'all'}, {id:cellId, tab});
     };
-    on('[data-ctab]', 'click', (event) => { tab = event.currentTarget.dataset.ctab; editing = false; draw(); });
+    on('[data-ctab]', 'click', event => {
+      const next = event.currentTarget.dataset.ctab;
+      if (next === tab || document.getElementById('cellSave')?.disabled) return;
+      if (editing && tab === 'links') linkDraft = document.getElementById('cellVk').value;
+      tab = next;
+      draw();
+      document.querySelector('#cellBody [data-ctab][aria-pressed="true"]')?.focus({preventScroll:true});
+    });
 
     const statusInput = document.getElementById('cellFormationStatus');
     if (statusInput) statusInput.onchange = async () => {
@@ -174,10 +182,19 @@ async function cellDetail(cellId, initialTab = 'members') {
       finally { statusInput.disabled = false; }
     };
     const editLink = document.getElementById('cellVkEdit');
-    if (editLink) editLink.onclick = () => { editing = true; draw(); };
+    if (editLink) editLink.onclick = () => {
+      linkDraft = cell.vk_url || '';
+      editing = true;
+      draw();
+      document.getElementById('cellVk').focus();
+    };
 
     const back = document.getElementById('cellEditBack');
-    if (back) back.onclick = () => { editing = false; draw(); };
+    if (back) back.onclick = () => {
+      editing = false;
+      draw();
+      document.getElementById('cellVkEdit')?.focus({preventScroll:true});
+    };
 
     // Без раннего выхода: шапка с должностью рисуется и в режиме правки,
     // и её кнопкам тоже нужны обработчики.

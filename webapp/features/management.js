@@ -1,5 +1,5 @@
 import {
-  needRegion, refreshMe, state, tabIcon, wireWorkQueue, workQueueHtml,
+  goSection, needRegion, refreshMe, state, tabIcon, wireWorkQueue, workQueueHtml,
   view
 } from "../app.js";
 import {
@@ -7,12 +7,12 @@ import {
   universityNameProblem
 } from "../core/http.js";
 import {
-  applyDateMask, applyPhoneMask, bindSearchClear, canEdit, compactAction, dateRu, esc, fail, fieldError, isoToRuDate, managementMetrics, money,
+  applyDateMask, applyPhoneMask, bindSearchClear, canEdit, compactAction, dateNum, dateRu, esc, fail, fieldError, isoToRuDate, managementMetrics, money,
   ruDateToIso,
   toast
 } from "../ui/format.js";
 import {
-  STALE_RENDER, on, setView, startRender,
+  STALE_RENDER, on, screenScopeKey, setView, startRender,
   viewGen
 } from "../core/navigation.js";
 import {
@@ -45,9 +45,14 @@ async function renderDashboard(gen) {
   if (needRegion(gen)) return;
   const data = await api('/dashboard?region_id=' + state.regionId);
 
-  const statuses = data.members.by_status.map((row) =>
-    '<div class="row"><div class="row__main"><div class="row__title">' + esc(row.label) + '</div></div>' +
-    '<div class="row__side">' + row.count + '</div></div>').join('');
+  const statuses = data.members.by_status.map(row => {
+    const body = '<span class="row__main"><span class="row__title">' + esc(row.label) + '</span></span>' +
+      '<span class="row__side">' + row.count + '</span>';
+    return row.status && row.count
+      ? '<button type="button" class="row dashboard-event" data-summary-status="' + esc(row.status) + '">' +
+        body + tabIcon('chevron') + '</button>'
+      : '<div class="row">' + body + '</div>';
+  }).join('');
 
   const events = data.upcoming_events.map(event =>
     '<button type="button" class="row dashboard-event" data-upcoming="' + event.id + '">' +
@@ -55,14 +60,18 @@ async function renderDashboard(gen) {
     '<span class="row__sub">' + dateRu(event.date) + (event.time ? ', ' + esc(event.time) : '') +
     (event.location ? ' · ' + esc(event.location) : '') + '</span></span>' + tabIcon('chevron') + '</button>').join('');
 
+  const years = new Intl.PluralRules('ru');
   const birthdays = data.birthdays.length
     ? data.birthdays.map((person) =>
       '<div class="row"><div class="row__main"><div class="row__title">' + esc(person.full_name) + '</div>' +
-      '<div class="row__sub">' + dateRu(person.date) + ' · ' + person.turns + ' лет</div></div></div>').join('')
+      '<div class="row__sub">' + dateRu(person.date) + ' · ' + person.turns + '&nbsp;' +
+      ({one:'год', few:'года'}[years.select(person.turns)] || 'лет') + '</div></div></div>').join('')
     : '';
 
-  setView(workQueueHtml() +
+  setView(workQueueHtml() + '<div class="dashboard-columns"><div class="dashboard-column">' +
     (events ? '<section class="card card--rows management-summary-list"><h2 class="card__title">Ближайшие события</h2>' + events + '</section>' : '') +
+    (birthdays ? '<section class="card card--rows management-summary-list dashboard-birthdays"><h2 class="card__title">Дни рождения</h2>' + birthdays + '</section>' : '') +
+    '</div><div class="dashboard-column">' +
     managementMetrics([
       ['Состав', data.members.total], ['Новых в этом месяце', data.members.new_this_month || 0],
       ['Доходы' + (data.finance.period_label ? ' · ' + data.finance.period_label : ''),
@@ -72,11 +81,15 @@ async function renderDashboard(gen) {
       [state.me.cell ? 'Баланс ячейки' : 'Баланс региона', money(data.finance.balance)],
     ]) +
     '<section class="card card--rows management-summary-list"><h2 class="card__title">Состав по статусам</h2>' + statuses + '</section>' +
-    (birthdays ? '<section class="card card--rows management-summary-list"><h2 class="card__title">Дни рождения</h2>' + birthdays + '</section>' : '')
+    '</div></div>'
   , gen);
   if (gen !== viewGen) return;
   wireWorkQueue();
   on('[data-upcoming]', 'click', e => eventCard(Number(e.currentTarget.dataset.upcoming)).catch(fail), view());
+  on('[data-summary-status]', 'click', event => {
+    state.membersFilters[screenScopeKey()] = {q:'', status:event.currentTarget.dataset.summaryStatus, fromSummary:true};
+    goSection('members');
+  }, view());
 }
 
 // --- Каталог вузов --------------------------------------------------------
@@ -157,7 +170,7 @@ function universityNameModal(university) {
 
 async function renderMembers(gen) {
   if (needRegion(gen)) return;
-  const scope = [state.me.id, state.cabinetMode, state.regionId].join(':');
+  const scope = screenScopeKey();
   const filter = state.membersFilters[scope] || (state.membersFilters[scope] = {q:'', status:''});
   const previousSearch = view().querySelector('#memberSearch[data-scope="' + scope + '"]');
   const requestedQuery = filter.q;
@@ -194,9 +207,10 @@ async function renderMembers(gen) {
     '<button type="button" class="row row--clickable management-member-row" data-member="' + member.id + '">' +
     '<span class="row__main"><span class="row__title">' + esc(member.full_name) +
     (member.has_unseen_purchases ? ' <span class="dot dot--alert"></span>' : '') + '</span>' +
-    '<span class="row__sub">' + esc(member.status_label) +
-    (member.phone ? ' · ' + esc(member.phone) : '') +
-    (member.birth_date ? ' · ' + dateRu(member.birth_date) : '') + '</span>' +
+    '<span class="row__sub member-details"><span>' + esc(member.status_label) + '</span>' +
+    (member.phone ? '<span>' + esc(member.phone) + '</span>' : '') +
+    (member.birth_date ? '<time datetime="' + esc(member.birth_date) + '"><span class="sr-only">Дата рождения </span>' +
+      dateNum(member.birth_date) + '</time>' : '') + '</span>' +
     (memberEducationLine(member) ? '<span class="row__sub">' + memberEducationLine(member) + '</span>' : '') +
     '</span>' + tabIcon('chevron') + '</button>').join('') : (requestedQuery || filter.status
       ? '<div class="empty" role="status">Никого не найдено</div><button type="button" class="btn btn--ghost btn--block" id="membersReset">Показать весь состав</button>'
@@ -244,6 +258,13 @@ async function renderMembers(gen) {
   }
   on('[data-status]', 'click', event => chooseStatus(event.currentTarget.dataset.status), view());
   const picker = document.getElementById('memberFilter');
+  if (filter.fromSummary) {
+    delete filter.fromSummary;
+    // A summary link starts a new result set, independent of the last list's scroll position.
+    requestAnimationFrame(() => {
+      if (gen === viewGen && search.isConnected) window.scrollTo({top:0, behavior:'instant'});
+    });
+  }
   on('#memberFilterClear', 'click', () => chooseStatus(''), view());
   picker.onclick = () => {
     clearTimeout(state.membersSearchTimer);

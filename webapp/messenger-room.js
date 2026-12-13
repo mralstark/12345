@@ -217,16 +217,15 @@
       if (room.kind === 'task' && room.task) {
         const t = room.task,
           due = t.deadline ? stamp(t.deadline) : null;
-        const caption = [
-          states[t.status] || t.status,
-          t.assignee_name,
-          due ? 'до ' + dateFmt.format(due) : ''
-        ]
-          .filter(Boolean)
-          .join(' · ');
+        const caption = el('span', '', [states[t.status] || t.status, t.assignee_name].filter(Boolean).join(' · '));
+        if (due) {
+          const deadline = el('time', '', 'до ' + dateFmt.format(due));
+          deadline.dateTime = due.toISOString();
+          caption.append(' · ', deadline);
+        }
         contextBar.hidden = false;
         contextBar.append(
-          el('span', '', caption),
+          caption,
           button('К задаче', () => ctx.task(t.id), {className: 'chat-link'})
         );
       } else if (room.kind === 'announcements' && room.context_id) {
@@ -298,6 +297,21 @@
     function nearBottom() {
       return stream.scrollHeight - stream.scrollTop - stream.clientHeight < 45;
     }
+    // Keep the last line visible when the keyboard opens or the composer grows.
+    // Do not move somebody reading an older message or a search result.
+    if (typeof ResizeObserver === 'function') {
+      let previousHeight = 0;
+      const resize = new ResizeObserver(() => {
+        const height = stream.clientHeight;
+        if (valid() && initialized && !historyMode && !freshCount && height && height < previousHeight &&
+            Math.abs(stream.scrollHeight - stream.scrollTop - previousHeight) <= 2) {
+          stream.scrollTop = stream.scrollHeight;
+        }
+        previousHeight = height;
+      });
+      resize.observe(stream);
+      signal.addEventListener('abort', () => resize.disconnect(), {once: true});
+    }
     function visibleAnchor() {
       const top = stream.getBoundingClientRect().top;
       return [...lines.children].find((n) => n.getBoundingClientRect().bottom >= top + 10);
@@ -367,7 +381,7 @@
     }
     stream.onscroll = () => {
       observeVisible();
-      if (!historyMode && !freshCount && unreadStart) newer.hidden = nearBottom();
+      if (!historyMode && !freshCount) newer.hidden = nearBottom();
       clearTimeout(readTimer);
       readTimer = setTimeout(acknowledge, 180);
     };
@@ -519,7 +533,7 @@
         }
       } else if (stick) stream.scrollTop = stream.scrollHeight;
       else if (old) restoreAnchor(old, offset);
-      newer.hidden = !historyMode && !freshCount;
+      newer.hidden = !historyMode && !freshCount && nearBottom();
       newer.lastChild.textContent = freshCount ? 'Новые сообщения · ' + freshCount : 'К новым сообщениям';
       void acknowledge();
     }
@@ -559,7 +573,6 @@
           stick: !around && (stick || !quiet),
           focusId: firstNew?.id || (quiet ? null : around)
         });
-        if (firstNew && !nearBottom()) newer.hidden = false;
       } catch (e) {
         if (quiet) throw e;
         if (valid() && version === loadingToken) failure(e);
@@ -601,6 +614,12 @@
       }
     }
     async function latest() {
+      // Scrolling up within the current page needs no request or history reset.
+      if (!historyMode && !freshCount && !later) {
+        stream.scrollTop = stream.scrollHeight;
+        if (document.activeElement === newer) stream.focus({preventScroll: true});
+        return;
+      }
       historyMode = false;
       await load();
     }

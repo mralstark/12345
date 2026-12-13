@@ -288,7 +288,7 @@ async function renderRegionsTab(gen) {
     '</div>' +
     '<div class="region__summary row__sub">' + esc(r.leader_name || 'Руководитель не назначен') +
     (r.coordinator_name ? '<br>Куратор · ' + esc(r.coordinator_name) : '<br>Куратор не назначен') + '</div>' +
-    '<details class="region-management"><summary>Управление регионом</summary>' +
+    '<details class="region-management"><summary>Управление регионом' + tabIcon('chevron') + '</summary>' +
     post(iconLeader(), 'Руководитель', r.leader_name, null,
       (r.can_assign_leader
         ? (r.leader_name

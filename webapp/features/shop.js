@@ -9,7 +9,7 @@ import {
   api
 } from "../core/http.js";
 import {
-  esc, fail,
+  esc, fail, money,
   toast
 } from "../ui/format.js";
 import {
@@ -17,7 +17,6 @@ import {
   startRender
 } from "../core/navigation.js";
 import {
-  closeModal,
   modal
 } from "../ui/dialogs.js";
 import {
@@ -63,13 +62,11 @@ const RUBLE_FILTERS = [['clothing', 'Одежда'], ['books', 'Книги']];
 const TOKEN_FILTERS = [['outfit', 'Скины'], ['physical', 'Мерч']];
 
 function tokenCard(item, purchasesOpen) {
-  // Пока покупка закрыта, вместо кнопки — цена и куда идти. Цену прячем
-  // не зря: человек копит именно на неё, и убрать её значило бы отнять
-  // смысл у звёзд, пока магазин настраивается.
+  // Пока покупка закрыта, оставляем цену для тех, кто копит звёзды.
   const bottom = item.owned
-    ? '<div class="row__sub" style="margin-top:var(--space-8)">Куплено</div>'
+    ? '<div class="shop-price">Куплено</div>'
     : !purchasesOpen
-    ? '<div class="row__sub" style="margin-top:var(--space-8)">' + item.price + ' ⭐</div>'
+    ? '<div class="shop-price">' + item.price + ' ' + tabIcon('star') + '<span class="sr-only"> звёзд</span></div>'
     : '<button class="btn btn--small' + (item.affordable ? '' : ' btn--ghost') +
       '" data-buy-item="' + item.id + '" style="margin-top:var(--space-8);width:100%"' + (item.affordable ? '' : ' disabled') + '>Купить за ' + item.price + ' ⭐</button>';
   // У вещи со снимками картинка открывается на весь экран — рассмотреть,
@@ -81,7 +78,7 @@ function tokenCard(item, purchasesOpen) {
     (photos.length
       ? '<img src="' + esc(photos[0]) + '" alt="' + esc(item.label) + '" class="ozon-card__photo">'
       : item.image
-      ? '<img src="' + item.image + '" alt="' + esc(item.label) + '" style="width:100%;height:100%;object-fit:contain' + (item.owned ? '' : ';filter:grayscale(.3)') + '">'
+      ? '<img src="' + esc(item.image) + '" alt="" style="width:100%;height:100%;object-fit:contain' + (item.owned ? '' : ';filter:grayscale(.3)') + '">'
       : '🎁') +
     (photos.length ? '</button>' : '</div>') +
     '<div class="ozon-card__title">' + esc(item.label) + '</div>' +
@@ -94,20 +91,19 @@ function tokenCard(item, purchasesOpen) {
 async function shopTokensBody() {
   const data = await api('/shop');
   if (!state.shopFilter) state.shopFilter = TOKEN_FILTERS[0][0];
-  const filterTabs = '<div class="chips" data-glass-segments="shop-token-filter" role="group" aria-label="Категория товаров за звёзды" style="margin-bottom:var(--space-12)">' +
+  const filterTabs = '<div class="chips" data-glass-segments="shop-token-filter" role="group" aria-label="Категория товаров за звёзды">' +
     TOKEN_FILTERS.map((f) => '<button type="button" class="chip' + (state.shopFilter === f[0] ? ' chip--active' : '') +
       '" aria-pressed="' + (state.shopFilter === f[0]) + '" data-shop-filter="' + f[0] + '">' + f[1] + '</button>').join('') + '</div>';
   const filtered = data.items.filter((item) => item.kind === state.shopFilter);
   return {
-    html: '<div class="card" style="text-align:center"><div class="card__title">Баланс</div><div style="font-size:22px">⭐ ' + data.stars + '</div></div>' +
-      (data.purchases_open ? '' :
-        '<div class="notice">' +
-        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="12" cy="12" r="9"></circle><path d="M12 8v5M12 16v.01"></path></svg>' +
-        '<div>' + esc(data.closed_hint || 'Покупка за звёзды пока недоступна') + '</div></div>') +
-      filterTabs + '<div class="ozon-grid">' +
-      filtered.map((item) => tokenCard(item, data.purchases_open)).join('') + '</div>',
+    html: filterTabs + '<div class="shop-balance">' +
+      '<strong>' + tabIcon('star') + '<span class="sr-only">Баланс в звёздах </span>' + esc(data.stars) + '</strong>' +
+      (data.purchases_open ? '' : '<span>' + esc(data.closed_hint || 'Покупка за звёзды пока недоступна') + '</span>') +
+      '</div><div class="ozon-grid">' +
+      (filtered.map(item => tokenCard(item, data.purchases_open)).join('') || '<p class="empty">В этой категории пока нет товаров</p>') + '</div>',
     wire: () => {
       on('[data-shop-filter]', 'click', (event) => {
+        if (state.shopFilter === event.currentTarget.dataset.shopFilter) return;
         state.shopFilter = event.currentTarget.dataset.shopFilter;
         startRender(renderShop);
       });
@@ -137,24 +133,24 @@ function rubleMerchCard(item) {
   const photos = item.photos || [];
   // У кого есть снимки — карточка открывает товар со всеми фотографиями,
   // у образца открывать нечего, он так и остаётся ссылкой наружу.
-  const tag = photos.length ? 'div' : 'a';
+  const tag = photos.length ? 'button' : 'a';
   const attrs = photos.length
-    ? ' data-merch="' + esc(item.id) + '"'
+    ? ' type="button" aria-haspopup="dialog" data-merch="' + esc(item.id) + '"'
     : ' href="' + esc(item.url) + '" target="_blank" rel="noopener" data-ext="' + esc(item.url) + '"';
   return (
     '<' + tag + ' class="ozon-card"' + attrs + '>' +
-    '<div class="ozon-card__img">' +
+    '<span class="ozon-card__img">' +
     (photos.length
-      ? '<img src="' + esc(photos[0]) + '" alt="' + esc(item.title) + '" class="ozon-card__photo">'
-      : item.icon) +
+      ? '<img src="' + esc(photos[0]) + '" alt="" class="ozon-card__photo">'
+      : '<span aria-hidden="true">' + item.icon + '</span>') +
     (item.sample ? '<span class="ozon-card__discount ozon-card__discount--sample">образец</span>'
-      : discountPct ? '<span class="ozon-card__discount">-' + discountPct + '%</span>' : '') + '</div>' +
-    '<div class="ozon-card__price">' +
-    '<span class="ozon-card__price-now">' + (item.price == null ? esc(item.shop) : item.price + ' ₽') + '</span>' +
-    (item.oldPrice ? '<span class="ozon-card__price-old">' + item.oldPrice + ' ₽</span>' : '') +
-    '</div>' +
-    '<div class="ozon-card__title">' + esc(item.title) + '</div>' +
-    '<div class="ozon-card__rating">' + foot + '</div>' +
+      : discountPct ? '<span class="ozon-card__discount">-' + discountPct + '%</span>' : '') + '</span>' +
+    '<span class="ozon-card__price">' +
+    '<span class="ozon-card__price-now">' + (item.price == null ? esc(item.shop) : money(item.price * 100)) + '</span>' +
+    (item.oldPrice ? '<span class="ozon-card__price-old">' + money(item.oldPrice * 100) + '</span>' : '') +
+    '</span>' +
+    '<span class="ozon-card__title">' + esc(item.title) + '</span>' +
+    '<span class="ozon-card__rating">' + foot + '</span>' +
     '</' + tag + '>'
   );
 }
@@ -169,16 +165,14 @@ function merchModal(item) {
       '<img src="' + esc(src) + '" alt="' + esc(item.title) + ' — снимок ' + (i + 1) + '" class="merch-shots__img">').join('') +
     '</div>' +
     '<div class="card">' +
-    '<div class="row"><div class="row__main">Цена</div><div class="row__side">' + item.price + ' ₽</div></div>' +
+    '<div class="row"><div class="row__main">Цена</div><div class="row__side">' + money(item.price * 100) + '</div></div>' +
     '<div class="row"><div class="row__main">Посадка</div><div class="row__side">' + esc(item.fit) + '</div></div>' +
     '<div class="row"><div class="row__main">Состав</div><div class="row__side">' + esc(item.fabric) + '</div></div>' +
     '<div class="row"><div class="row__main">Цвет</div><div class="row__side">' + esc(item.color) + '</div></div>' +
     '<div class="row"><div class="row__main">Магазин</div><div class="row__side">' + esc(item.shop) + '</div></div>' +
     '</div>' +
-    '<div class="btn-row"><button class="btn" id="merchOpen">Открыть в магазине</button>' +
-    '<button class="btn btn--ghost" id="merchClose">Закрыть</button></div>',
+    '<div class="btn-row"><button class="btn" id="merchOpen">В магазин</button></div>',
     () => {
-      document.getElementById('merchClose').onclick = closeModal;
       document.getElementById('merchOpen').onclick = () => {
         if (tg && typeof tg.openLink === 'function') tg.openLink(item.url);
         else window.open(item.url, '_blank', 'noopener');
@@ -188,7 +182,7 @@ function merchModal(item) {
 
 function shopRublesBody() {
   if (!state.shopFilter) state.shopFilter = RUBLE_FILTERS[0][0];
-  const filterTabs = '<div class="chips" data-glass-segments="shop-ruble-filter" role="group" aria-label="Категория товаров за рубли" style="margin-bottom:var(--space-12)">' +
+  const filterTabs = '<div class="chips" data-glass-segments="shop-ruble-filter" role="group" aria-label="Категория товаров за рубли">' +
     RUBLE_FILTERS.map((f) => '<button type="button" class="chip' + (state.shopFilter === f[0] ? ' chip--active' : '') +
       '" aria-pressed="' + (state.shopFilter === f[0]) + '" data-shop-filter="' + f[0] + '">' + f[1] + '</button>').join('') + '</div>';
   const filtered = RUBLE_MERCH.filter((item) => item.category === state.shopFilter);
@@ -197,11 +191,12 @@ function shopRublesBody() {
     // Пока настоящих товаров мало, честнее сказать, сколько тут образцов,
     // чем объявлять ненастоящим весь раздел: одна карточка уже живая.
     html: (samples
-      ? '<div class="empty" style="margin-bottom:var(--space-12)">Помеченные «образец» — пример вёрстки: цены и ссылки у них ненастоящие</div>'
+      ? '<div class="empty">Помеченные «образец» — пример вёрстки: цены и ссылки у них ненастоящие</div>'
       : '') +
       filterTabs + '<div class="ozon-grid">' + filtered.map(rubleMerchCard).join('') + '</div>',
     wire: () => {
       on('[data-shop-filter]', 'click', (event) => {
+        if (state.shopFilter === event.currentTarget.dataset.shopFilter) return;
         state.shopFilter = event.currentTarget.dataset.shopFilter;
         startRender(renderShop);
       });
@@ -222,13 +217,19 @@ function shopRublesBody() {
 
 async function renderShop(gen) {
   if (!state.shopTab) state.shopTab = 'tokens';
-  const tabsHtml = '<div class="chips" data-glass-segments="shop-currency" role="group" aria-label="Оплата в магазине" style="margin-bottom:var(--space-12)">' +
+  const focus = document.activeElement?.closest('[data-shop-tab],[data-shop-filter]');
+  const focusGroup = focus?.hasAttribute('data-shop-tab') ? 'data-shop-tab' : 'data-shop-filter';
+  const tabsHtml = '<div class="chips" data-glass-segments="shop-currency" role="group" aria-label="Оплата в магазине">' +
     '<button type="button" class="chip' + (state.shopTab === 'tokens' ? ' chip--active' : '') + '" aria-pressed="' + (state.shopTab === 'tokens') + '" data-shop-tab="tokens">За звёзды</button>' +
     '<button type="button" class="chip' + (state.shopTab === 'rubles' ? ' chip--active' : '') + '" aria-pressed="' + (state.shopTab === 'rubles') + '" data-shop-tab="rubles">Рубли</button>' +
     '</div>';
   const body = state.shopTab === 'tokens' ? await shopTokensBody() : shopRublesBody();
-  setView((state.cabinetMode === 'personal' ? '<header class="shop-header"><button class="btn-icon" data-section-go="profile" aria-label="Вернуться в профиль" title="В профиль">' + tabIcon('arrowLeft') + '</button><h1>Магазин</h1></header>' : '') + tabsHtml + body.html, gen);
+  setView((state.cabinetMode === 'personal' ? '<header class="shop-header"><button class="btn-icon" data-section-go="profile" aria-label="Вернуться в профиль" title="В профиль">' + tabIcon('arrowLeft') + '</button><h1>Магазин</h1></header>' : '') + '<div class="shop-catalogue">' + tabsHtml + body.html + '</div>', gen);
+  if (focus && !focus.isConnected && document.activeElement === document.body) {
+    document.querySelector('#view [' + focusGroup + '][aria-pressed="true"]')?.focus({preventScroll:true});
+  }
   on('[data-shop-tab]', 'click', (event) => {
+    if (state.shopTab === event.currentTarget.dataset.shopTab) return;
     state.shopTab = event.currentTarget.dataset.shopTab;
     state.shopFilter = null;
     startRender(renderShop);
