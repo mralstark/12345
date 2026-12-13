@@ -6,7 +6,7 @@ body.product-ui[data-liquid-glass] {
   --crest-opacity: .16;
   --glass-frost: blur(1.8px) saturate(1.08) var(--glass-bend,);
   --glass-control-frost: blur(2px) saturate(1.18) var(--glass-bend,);
-  --glass-lens-filter: saturate(1.25) brightness(.93) var(--glass-bend,);
+  --glass-lens-filter: saturate(1.25) brightness(.93);
   /* The dock can pass over bright photos. Limit their luminance under the icons. */
   --glass-float-filter: blur(5px) saturate(1.1) var(--glass-bend,) var(--glass-tone, brightness(.54));
   --glass-header-filter: blur(8px);
@@ -74,7 +74,7 @@ body.product-ui[data-liquid-glass] {
   --crest-opacity: .12;
   --glass-float-filter: blur(5px) contrast(.65) brightness(1.12) var(--glass-bend,);
   --profile-initials: rgb(102 48 10 / 78%);
-  --glass-lens-filter: saturate(1.2) var(--glass-bend,);
+  --glass-lens-filter: saturate(1.2);
   --glass-modal: rgb(255 255 255 / 56%);
   --glass-chat: rgb(246 246 246 / 22%);
   --liquid-glass-ink: #191919;
@@ -409,7 +409,7 @@ html[data-theme="light"] { background-color: #f2f2f2; }
     -webkit-backdrop-filter: var(--glass-frost);
     backdrop-filter: var(--glass-frost);
   }
-  .product-ui[data-liquid-glass] :is(.glass-segments--ready,.period-selector__stepper,.management-search,.work-queue__item,
+  .product-ui[data-liquid-glass] :is(.period-selector__stepper,.management-search,.work-queue__item,
     .academy-search,.tasks-search,.management-shortcut,.btn,.btn-icon,
     .chat-directory-search,.chat-empty + button,.profile-login,.back-link,.chip,.avatar--letter):not(:where(.card *, .post *, .modal *,
       .hero-card *, .period-selector__stepper *, .management-search *, .academy-search *, .tasks-search *,

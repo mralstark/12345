@@ -125,7 +125,6 @@ body[data-liquid-glass] .management-shortcut {
   inline-size: fit-content;
   max-inline-size: 100%;
   border-radius: 17px;
-  background: var(--liquid-glass-tint);
 }
 .product-ui[data-liquid-glass] .academy-sections.glass-segments {
   inline-size: min(100%, 35rem);
@@ -164,7 +163,7 @@ body[data-liquid-glass] .management-shortcut {
 }
 
 @media (hover: hover) {
-  .product-ui[data-liquid-glass] .glass-segments--ready > button[aria-pressed="false"]:hover {
+  .product-ui[data-liquid-glass] .glass-segments--ready:not(:has(> [data-lift])) > button[aria-pressed="false"]:hover {
     background: color-mix(in srgb, currentColor 11%, transparent);
   }
 }
@@ -194,7 +193,6 @@ body[data-liquid-glass] .management-shortcut {
   padding: 3px;
   border: 0;
   border-radius: 17px;
-  background: var(--liquid-glass-tint);
 }
 
 

@@ -68,6 +68,9 @@
       <filter id="glass-bend" x="0%" y="0%" width="100%" height="100%" color-interpolation-filters="sRGB">
         <feDisplacementMap in="SourceGraphic" in2="normal" scale="21" xChannelSelector="R" yChannelSelector="G" />
       </filter>
+      <filter id="glass-press" primitiveUnits="objectBoundingBox" x="0%" y="0%" width="100%" height="100%" color-interpolation-filters="sRGB">
+        <feDisplacementMap in="SourceGraphic" in2="normal" scale=".40" xChannelSelector="R" yChannelSelector="G" />
+      </filter>
       <filter id="glass-tone" x="0%" y="0%" width="100%" height="100%" color-interpolation-filters="sRGB">
         <feComponentTransfer>
           <feFuncR type="table" tableValues="0 .25 .34 .39 .44"/>
