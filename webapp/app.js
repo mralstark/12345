@@ -1,4 +1,5 @@
 /* Application entry. Feature modules share the authenticated cabinet and its navigation lifecycle. */
+import './platform/connection.js';
 import {
   tg,
   vkMini
@@ -16,6 +17,7 @@ import {
 } from "./ui/format.js";
 import { createGlassSlider, moveGlassSlider } from "./ui/glass-slider.js";
 import { checkGlassPress } from "./ui/glass-press.js";
+import { personalStart, sampleTransition } from "./platform/experience.js";
 import "./ui/glass-optics.js";
 import {
   cabinetSections, displayedScreenKey, finishPageTransition,
@@ -221,6 +223,7 @@ function availableCabinetSections() {
 // 24×24 — так они одинаково читаются и перекрашиваются вместе с текстом
 // через currentColor, в отличие от эмодзи.
 const TAB_ICON_PATHS = {
+  bell: '<path d="M5 10a7 7 0 0 1 14 0c0 3 1 5 2 6.5H3C4 15 5 13 5 10ZM9.5 20a3 3 0 0 0 5 0"/>',
   chat: '<path d="M20 11.5a8.6 8.6 0 0 1-9 8.2 11 11 0 0 1-3.8-.7l-4.1 1.1 1.2-3.7A7.8 7.8 0 0 1 3 12c0-4.6 3.8-8.3 8.5-8.3s8.5 3.3 8.5 7.8Z"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   upload: '<path d="M12 16V3m-5 5 5-5 5 5M4 15v6h16v-6"/>',
@@ -263,7 +266,7 @@ const TAB_ICON_PATHS = {
 };
 
 const TAB_ICONS = {
-  messenger: 'chat',
+  messenger: 'chat', bell: 'bell',
   ballManage: 'people',
   home: 'news',
   dashboard: 'dashboard',
@@ -308,6 +311,7 @@ function navigationCapacity() {
 }
 
 const dock = document.getElementById('tabs');
+const notificationCount = new Intl.PluralRules('ru');
 const dockMarker = createGlassSlider('tabs__marker');
 dock.appendChild(dockMarker);
 
@@ -334,12 +338,17 @@ function updateDockButton(button, next) {
     if (value === null) button.removeAttribute(name);
     else if (button.getAttribute(name) !== value) button.setAttribute(name, value);
   }
-  for (const selector of ['.tab__badge','.tab__dot','.sr-only']) {
+  for (const selector of ['.tab__badge','.tab__dot','.tab__caption','.sr-only']) {
     const current = button.querySelector(selector);
     const replacement = next.querySelector(selector);
     if (!replacement) current?.remove();
     else if (!current) button.append(replacement);
-    else if (current.textContent !== replacement.textContent) current.textContent = replacement.textContent;
+    else if (current.textContent !== replacement.textContent) {
+      current.textContent = replacement.textContent;
+      if (selector === '.tab__badge' && !motionPreference.matches && !document.hidden) {
+        current.animate?.([{scale:'.86',opacity:.68},{scale:'1',opacity:1}], {duration:320,easing:'ease-out'});
+      }
+    }
   }
 }
 
@@ -363,6 +372,8 @@ function renderTabs() {
   const capacity = navigationCapacity();
   const visible = items.slice(0, capacity - 1);
   const hidden = items.slice(capacity - 1);
+  const caption = label => state.cabinetMode === 'personal'
+    ? '<span aria-hidden="true" class="tab__caption">' + label + '</span>' : '';
 
   let html = visible.map((item) => {
     const label = esc(item.label);
@@ -371,11 +382,13 @@ function renderTabs() {
     const count = esc(String(item.badge));
     const capped = Number(item.badge) > 99;
     const badgeText = capped ? '99+' : count;
-    const accessibleName = item.badge ? label + ', новых ' + badgeText : label;
+    const form = notificationCount.select(Number(item.badge));
+    const alerts = {one:'новое уведомление', few:'новых уведомления'}[form] || 'новых уведомлений';
+    const accessibleName = item.badge ? label + ' ' + badgeText + (capped ? '' : ' ' + alerts) : label;
     return '<button type="button" class="tab' + (active ? ' tab--active' : '') + '" data-tab="' + item.id + '"' +
       ' aria-label="' + accessibleName + '" title="' + label + '"' + (active ? ' aria-current="page"' : '') +
-      (capped ? ' aria-describedby="' + badgeId + '"' : '') + '>' + tabIcon(item.id) +
-      (item.badge ? '<span class="tab__badge" aria-hidden="true">' + badgeText + '</span>' : '') +
+      (capped ? ' aria-describedby="' + badgeId + '"' : '') + '>' + tabIcon(item.id) + caption(label) +
+      (item.badge ? ' <span class="tab__badge" aria-hidden="true">' + badgeText + '</span>' : '') +
       (capped ? '<span class="sr-only" id="' + badgeId + '">Всего новых: ' + count + '</span>' : '') + '</button>';
   }).join('');
 
@@ -384,7 +397,7 @@ function renderTabs() {
   const moreLabel = activeInside ? 'Разделы. Открыт раздел «' + esc(activeInside.label) + '»' : 'Разделы';
   html += '<button type="button" class="tab' + (activeInside ? ' tab--active' : '') + '" id="tabMore" aria-haspopup="dialog"' +
     ' aria-label="' + moreLabel + '" title="Разделы"' + (activeInside ? ' aria-current="page"' : '') +
-    (badgeInside ? ' aria-describedby="tab-more-badge"' : '') + '>' + tabIcon('more') +
+    (badgeInside ? ' aria-describedby="tab-more-badge"' : '') + '>' + tabIcon('more') + caption('Разделы') +
     (badgeInside ? '<span class="tab__dot" aria-hidden="true"></span>' +
       '<span class="sr-only" id="tab-more-badge">Есть новые уведомления</span>' : '') + '</button>';
 
@@ -443,6 +456,7 @@ function goSection(id, scrollOnReselect = false) {
       return;
     }
     if (id === 'reports') rememberReportOrigin(state.tab);
+    sampleTransition();
     state.tab = id; renderTabs(); renderTab();
   });
 }
@@ -837,6 +851,7 @@ function switchCabinet(value, ownTab = 'analytics', explicitTab = false) {
 }
 
 function renderTab() {
+  if (state.tab !== 'myEvents' || state.pendingEventLink?.scope !== screenScopeKey()) state.pendingEventLink = null;
   if (pageTransition) finishPageTransition();
   if (state.tab === 'academyManage') state.tab = 'character';
   if (pendingSectionAction && (pendingSectionAction.scope !== screenScopeKey() || pendingSectionAction.section !== state.tab)) {
@@ -1107,6 +1122,7 @@ function scheduleCountersRefresh() {
 }
 
 async function refreshMe() {
+  clearTimeout(countersRefreshTimer);
   state.me = await api('/me');
   renderImpersonationBanner();
   renderTabs();
@@ -1212,6 +1228,7 @@ async function boot() {
       event.preventDefault(); tg.openTelegramLink(startBot.href);
     };
     const retry = document.getElementById('bootRetry');
+    if (retry && error.network) retry.dataset.networkRetry = '';
     if (retry) retry.onclick = () => { setView('<div class="loader">Загружаю…</div>'); boot().catch(fail); };
     return;
   }
@@ -1225,12 +1242,13 @@ async function boot() {
   const requestedArticle = Number(params.get('article'));
   const requestedPost = Number(params.get('post'));
   const taskReference = params.get('task') || '';
+  const eventReference = params.get('event');
   let linkedTask = null, linkedTaskError = null;
   if (/^(?:event-)?[1-9][0-9]{0,15}$/.test(taskReference)) {
     try { linkedTask = await api('/tasks/entry/' + taskReference); }
     catch (error) { linkedTaskError = error; }
   }
-  if (requestedArticle > 0 || requestedPost > 0 || taskReference) { if (introEl) introEl.classList.add('intro--hidden'); }
+  if (requestedArticle > 0 || requestedPost > 0 || taskReference || eventReference) { if (introEl) introEl.classList.add('intro--hidden'); }
   else showIntroGreeting(state.me.full_name);
 
   state.regionId = state.me.regions.length ? state.me.regions[0].id : null;
@@ -1244,6 +1262,7 @@ async function boot() {
   // аналитика: приложение начиналось с работы, а не с человека. В кабинет
   // управления теперь заходят сами, переключателем в шапке.
   if (state.me.has_personal_cabinet) {
+    personalStart();
     state.cabinetMode = 'personal';
     state.tab = 'home';
   } else if (hasOwnCabinet()) {
@@ -1280,6 +1299,15 @@ async function boot() {
   if ((state.me?.messenger_enabled || state.me?.impersonated_by) && Number.isSafeInteger(roomId) && roomId > 0) {
     state.tab = 'messenger';
     messengerLink = {id:roomId, message_id:Number.isSafeInteger(messageId) && messageId > 0 ? messageId : null};
+  }
+  if (eventReference && !taskReference && !requestedArticle && !requestedPost && state.tab !== 'messenger') {
+    if (state.me.has_personal_cabinet && /^[1-9]\d*$/.test(eventReference) && Number.isSafeInteger(Number(eventReference))) {
+      state.tab = 'myEvents';
+      state.pendingEventLink = {id:Number(eventReference), scope:screenScopeKey()};
+    } else toast('Событие недоступно');
+    const url = new URL(location.href);
+    url.searchParams.delete('event');
+    history.replaceState(history.state, '', url.href);
   }
   renderImpersonationBanner();
   renderTabs();

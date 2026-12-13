@@ -1,3 +1,5 @@
+import { bindCardActions, copyCardLink } from '../ui/card-actions.js';
+import { feedback as tactileFeedback } from '../platform/experience.js';
 import {
   enterMessenger, messengerOwner, refreshMe, renderTabs, state, tabIcon,
   view
@@ -286,6 +288,17 @@ async function renderTasks(gen) {
       search.focus();
     } else if (event.target.closest('#taskShowAll')) selectStatus('all');
   };
+  bindCardActions(list, '[data-task]', row => {
+    const task = data.items.find(item => String(item.id) === row.dataset.task);
+    if (!task) return;
+    const actions = [];
+    if (task.kind !== 'event' && messengerOwner && (task.to_user_id === state.me.id || task.from_user_id === state.me.id)) {
+      actions.push(['Обсудить задачу', () => enterMessenger({kind:'task', context_id:Number(task.id)})]);
+    }
+    if (navigator.clipboard?.writeText) actions.push(['Скопировать ссылку', () => copyCardLink('task', task.id)]);
+    return {title:task.title, actions};
+  });
+
   function updateListedTask(updatedTask) {
     const listedTask = data.items.find(item => String(item.id) === String(updatedTask.id));
     if (!listedTask) return;
@@ -431,6 +444,7 @@ function taskCard(task, back = closeModal, onStatusSaved) {
           Object.assign(task, updated);
           onStatusSaved?.(updated);
           if (!ownsDialog()) return;
+          if (moveFocus) tactileFeedback('success');
           updateTaskStatusBadge(dialog.querySelector('[data-task-card-status]'), task);
           const note = dialog.querySelector('[data-task-review-note]');
           note.hidden = !task.review_note;
@@ -508,7 +522,7 @@ function taskCard(task, back = closeModal, onStatusSaved) {
             : '/tasks/' + task.id + '/status';
           await api(path, { method: 'POST', body: note ? { status: action, review_note: note.value.trim() } : { status: action } });
           if (actionGeneration !== viewGen) return;
-          if (isCurrentDialog(originDialog)) closeModal();
+          if (isCurrentDialog(originDialog)) { tactileFeedback('success'); closeModal(); }
           await refreshMe();
           const refreshList = () => {
             if (actionGeneration === viewGen && state.tab === 'tasks') startRender(renderTasks);
@@ -664,6 +678,7 @@ async function taskForm(assigneeId, signal) {
           }
           closeModal();
           toast('Задача поставлена');
+          tactileFeedback('success');
           requestNavigation(() => {
             state.tab = 'tasks'; state.tasksBox = 'outbox'; state.tasksRequestedBox = 'outbox'; renderTabs();
             startRender(renderTasks, true);

@@ -163,8 +163,9 @@ async function scenario(browser, name, options = {}) {
       await notice.getByRole('button', {name:'Позже'}).click();
       assert.equal(await field.inputValue(), draft);
       assert.equal(await requestOldAsset(), true);
-      page.once('dialog', dialog => dialog.dismiss());
       await notice.getByRole('button', {name:'Обновить'}).click();
+      await notice.getByText('Сначала сохраните изменения или закройте форму.').waitFor();
+      assert.equal(await notice.evaluate(el => getComputedStyle(el).position === 'fixed'), false);
       assert.equal(await field.inputValue(), draft);
       assert.equal(coreRequests, 1);
       assert.deepEqual(errors, []);

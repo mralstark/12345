@@ -60,6 +60,25 @@ body[data-liquid-glass] #tabs .tab {
 }
 
 body[data-liquid-glass] #tabs .tab__icon { width: 23px; height: 23px; }
+body[data-liquid-glass] #tabs .tab__caption { display: none; }
+@media (max-width:1099px) {
+  [data-dock-captions] body[data-liquid-glass] #tabs .tab:has(.tab__caption) {
+    gap: 2px;
+    min-width: 44px;
+  }
+  [data-dock-captions] body[data-liquid-glass] #tabs .tab:has(.tab__caption) .tab__icon {
+    width: 20px;
+    height: 20px;
+  }
+  [data-dock-captions] body[data-liquid-glass] #tabs .tab__caption {
+    display: block;
+    max-width: 100%;
+    font: 550 clamp(10px,2.85vw,.72rem)/1.22 var(--font-reading);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
 body[data-liquid-glass] #tabs .tab--active { color: var(--liquid-lens-ink); }
 
 body[data-liquid-glass] #tabs .tabs__marker,

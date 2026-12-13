@@ -33,6 +33,7 @@ from utils.balance_calc import get_event_fact, get_event_facts, get_event_income
 from utils.notify import escape_telegram_html, notify_telegram
 from utils.parser import format_date_ru
 from utils.tz import today as tz_today
+from utils.webapp_entry import entry_keyboard
 
 router = APIRouter(prefix="/events", tags=["events"])
 
@@ -381,6 +382,12 @@ async def update_event(
             cell.id if cell is not None else None,
         )
 
+    if any(field in data and data[field] != getattr(event, field) for field in ("date", "time")):
+        # A delivery belongs to one scheduled start, including across midnight.
+        event.reminder_sent_on = None
+        await session.execute(
+            update(EventAttendance).where(EventAttendance.event_id == event.id).values(reminder_sent_on=None)
+        )
     for field, value in data.items():
         setattr(event, field, value)
     _validate_recurrence(event.is_recurring, event.recurrence_rule)
@@ -544,6 +551,7 @@ async def set_rsvp(
             notify_telegram,
             user.telegram_id,
             f"✅ Вы записались на «{escape_telegram_html(event.title)}» — {format_date_ru(event.date)}.",
+            reply_markup=entry_keyboard("Открыть событие", event=event.id),
         )
 
     return {"ok": True, "going": payload.going}

@@ -1,5 +1,6 @@
 import { motionPreference, stopMotion } from '../core/navigation.js';
 import { moveGlassSlider } from './glass-slider.js';
+import { canVibrate, feedback } from '../platform/experience.js';
 
 const control = '#tabs > button.tab, .glass-segments--ready > button[aria-pressed]';
 const selected = '.tab--active, [aria-pressed="true"]';
@@ -45,6 +46,8 @@ function begin(event, keyboard) {
   const options = {capture:true, signal:controller.signal};
   const release = lift(marker);
   const dock = group.id === 'tabs';
+  let lastCrossed = active;
+  const tactile = canVibrate();
   const current = () => group.isConnected && !group.closest('[inert], [hidden], .page-ghost') &&
     button.parentElement === group && active.parentElement === group && marker.parentElement === group &&
     active.matches(selected) && enabled(button);
@@ -142,6 +145,13 @@ function begin(event, keyboard) {
     }
     x = Math.max(0, Math.min(startX + (vertical ? 0 : dx), limitX));
     y = Math.max(0, Math.min(startY + (vertical || rows ? dy : 0), limitY));
+    if (tactile) {
+      const crossed = document.elementFromPoint(change.clientX,change.clientY)?.closest('button');
+      if (crossed !== lastCrossed && buttons.includes(crossed) && enabled(crossed)) {
+        lastCrossed = crossed;
+        feedback();
+      }
+    }
     if (!drawFrame) draw();
   }
   document.addEventListener('pointermove', move, options);
@@ -178,4 +188,9 @@ document.addEventListener('click', event => {
   consumedPointer = null;
   event.preventDefault();
   event.stopImmediatePropagation();
+}, true);
+
+document.addEventListener('click', event => {
+  const button = event.target.closest?.(control);
+  if (event.isTrusted && enabled(button) && !button.matches(selected) && button.id !== 'tabMore') feedback();
 }, true);

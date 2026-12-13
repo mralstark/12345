@@ -25,6 +25,7 @@ from sqlalchemy import (
     UniqueConstraint,
     func,
     false,
+    true,
     text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -294,6 +295,17 @@ class User(Base):
         back_populates="coordinator", cascade="all, delete-orphan"
     )
     member: Mapped["Member | None"] = relationship(back_populates="user", foreign_keys=[member_id])
+
+
+class NotificationPreference(Base):
+    """Scheduled Telegram reminders only. A missing row keeps prior behaviour."""
+
+    __tablename__ = "notification_preferences"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    events: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    tasks: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    birthdays: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
 
 
 class Region(Base):
@@ -598,10 +610,8 @@ class Event(Base):
     # The series slot stays the same when the displayed event date is changed.
     recurrence_occurrence_key: Mapped[str | None] = mapped_column(String(32), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
-    # Напоминание за 24 часа тем, кто отметился «иду» (services/notifier.py
-    # ::check_event_reminders) — дата отправки как идемпотентность (тот же
-    # приём, что и Task.deadline_notified_on); момент отправки внутри дня
-    # решает date+time минус 24 часа, не сама эта колонка.
+    # Итог последней успешной рассылки. Проверка повторов ведётся по каждой
+    # отметке EventAttendance, поскольку участник может записаться позже.
     reminder_sent_on: Mapped[date_ | None] = mapped_column(Date, nullable=True)
 
     region: Mapped["Region"] = relationship(back_populates="events")
@@ -679,6 +689,8 @@ class EventAttendance(Base):
     event_id: Mapped[int] = mapped_column(ForeignKey("events.id"), index=True)
     member_id: Mapped[int] = mapped_column(ForeignKey("members.id"), index=True)
     attended: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Один подтверждённый ответ Telegram на текущую дату и время события.
+    # При переносе события сбрасывается, при наступлении полуночи сохраняется.
     reminder_sent_on: Mapped[date_ | None] = mapped_column(Date, nullable=True)
 
     event: Mapped["Event"] = relationship(back_populates="attendance")

@@ -1,4 +1,5 @@
 import logging
+import re
 
 from tests.test_vk_login import tma
 
@@ -23,3 +24,20 @@ async def test_unauthenticated_requests_do_not_generate_actor_audit(client, capl
     caplog.set_level(logging.INFO, logger="uvicorn.error")
     assert (await client.post("/api/me/seen", json={"section": "news", "cursor": 0})).status_code == 401
     assert not [r for r in caplog.records if r.message.startswith("security-audit ")]
+
+
+async def test_client_diagnostics_are_fixed_fields_and_require_authenticated_read(client, world, caplog):
+    caplog.set_level(logging.INFO, logger="uvicorn.error")
+    actor = world["leader_moscow"]
+    headers = {"X-Cabinet-Signal": "1500/runtime"}
+    anonymous = await client.get("/api/me", headers=headers)
+    assert anonymous.status_code == 401
+    valid = await client.get("/api/me?query=synthetic-secret", headers={**tma(actor), **headers})
+    assert valid.status_code == 200
+    assert re.fullmatch("[a-f0-9]{32}", valid.headers["X-Request-ID"])
+    assert anonymous.headers["X-Request-ID"] != valid.headers["X-Request-ID"]
+    for bad in ["0/ok", "1501/ok", "60100/ok", "100/ignored-secret", "1500/runtime?secret"]:
+        response = await client.get("/api/me", headers={**tma(actor), "X-Cabinet-Signal": bad})
+        assert response.status_code == 200
+    signals = [r.message for r in caplog.records if r.message.startswith("cabinet-client ")]
+    assert signals == ['cabinet-client {"ready_ms": 1500, "problem": "runtime"}']

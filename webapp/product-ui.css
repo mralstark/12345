@@ -74,13 +74,18 @@ body.product-ui:has(> .account-preview:not([hidden])) { --account-preview-space:
 .work-queue__item svg { inline-size: 1.1rem; block-size: 1.1rem; }
 .work-queue__item svg:last-child { grid-column: 4; }
 .release-notice {
-  position: fixed; inset-inline: .75rem; top: max(.75rem, env(safe-area-inset-top));
-  z-index: 300; margin-inline: auto; width: fit-content; max-width: calc(100% - 1.5rem);
+  margin: max(.75rem, env(safe-area-inset-top)) auto .5rem; width: fit-content; max-width: calc(100% - 1.5rem);
   display: flex; flex-wrap: wrap; align-items: center; gap: .5rem;
   padding: .5rem .85rem; border-radius: 14px;
   background: var(--work-surface); color: var(--text);
 }
 .release-notice button { min-height: 44px; color: inherit; background: var(--control-fill); border: 0; border-radius: 8px; padding-inline: .6rem; }
+.modal .release-notice { margin: .75rem auto; max-width: 100%; }
+.connection-status { font-size: .875rem; padding: .6rem 1rem; text-align:center; color:var(--text); background:var(--work-surface); }
+.card-action-list { display:grid; gap:.3rem; }
+@media (pointer:coarse) {
+  :is([data-task],[data-my-event]) { -webkit-touch-callout:none; -webkit-user-select:none; user-select:none; }
+}
 
 .product-ui .post__search-excerpt {
   display: block;

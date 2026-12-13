@@ -21,6 +21,7 @@ import {
   taskForm
 } from "../features/tasks.js";
 import "../ui/glass-segments.js";
+import { takeBackOffset } from "../ui/gestures.js";
 import { profileAvatar } from "../features/profile.js";
 
 
@@ -53,6 +54,7 @@ const motionStyles = getComputedStyle(document.documentElement);
 const motionDuration = (name) => Number.parseFloat(motionStyles.getPropertyValue('--motion-' + name)) || 0;
 const MOTION = Object.freeze({
   easing: motionStyles.getPropertyValue('--system-ease').trim() || 'ease-out',
+  control: motionDuration('control'),
   section: motionDuration('section'),
   page: motionDuration('page'),
   lens: motionDuration('lens'),
@@ -226,7 +228,7 @@ function showPageLoading() {
   pageLoading.innerHTML = '<span class="screen-loading__spinner" aria-hidden="true"></span>';
   document.body.appendChild(pageLoading);
 }
-function makePageGhost(node) {
+function makePageGhost(node, backOffset) {
   const rect = node.getBoundingClientRect();
   const viewport = window.visualViewport;
   const top = Math.max(getViewportTopInset(), viewport?.offsetTop || 0);
@@ -271,13 +273,13 @@ function makePageGhost(node) {
   while (node.firstChild) page.appendChild(node.firstChild);
   // Moving real image nodes preserves decoded resources and never fetches a
   // second copy. The fixed clipped layer is outside the document flow.
-  page.style.cssText = 'position:absolute;left:' + rect.left + 'px;top:' + (rect.top - top) + 'px;width:' + rect.width + 'px;max-width:none;margin:0;min-height:' + rect.height + 'px;box-sizing:border-box;animation:none';
+  page.style.cssText = 'position:absolute;left:' + (rect.left + backOffset) + 'px;top:' + (rect.top - top) + 'px;width:' + rect.width + 'px;max-width:none;margin:0;min-height:' + rect.height + 'px;box-sizing:border-box;animation:none';
   const cover = document.createElement('div');
   cover.className = 'page-cover';
   cover.innerHTML = '<div class="page-cover__scene"></div>';
   shell.append(page, cover);
   document.body.appendChild(shell);
-  return {shell, cover};
+  return {shell, cover, backOffset};
 }
 function finishPageTransition() {
   const transition = pageTransition;
@@ -297,8 +299,10 @@ function finishPageTransition() {
 }
 function beginPageTransition(node, ghost, direction) {
   const sign = direction === 'left' ? -1 : 1;
-  const start = 'translate3d(' + (sign * document.documentElement.clientWidth) + 'px,0,0)';
-  const duration = direction ? MOTION.page : MOTION.section;
+  const width = document.documentElement.clientWidth;
+  const start = 'translate3d(' + (ghost.backOffset ? ghost.backOffset - width : sign * width) + 'px,0,0)';
+  const duration = ghost.backOffset ? Math.max(120, MOTION.dismiss * (1 - ghost.backOffset / width))
+    : direction ? MOTION.page : MOTION.section;
   const transition = {node,ghost,animations:[],timer:0};
   pageTransition = transition;
   node.dataset.pageTransition = 'incoming';
@@ -369,7 +373,8 @@ function startRender(renderer, navigation = false) {
       if (view().getAttribute('aria-busy') === 'true') {
         setView('<section class="card" role="alert"><h2 class="card__title">Не удалось загрузить раздел</h2>' +
           '<p class="row__sub">Проверьте соединение и повторите попытку. Можно также открыть другой раздел внизу.</p>' +
-          '<button class="btn" id="retrySection">Попробовать снова</button></section>', gen);
+          '<button class="btn" id="retrySection"' + (error?.network === true ? ' data-network-retry' : '') +
+          '>Попробовать снова</button></section>', gen, {failed:true});
         document.getElementById('retrySection').onclick = renderTab;
       } else { pendingScreenKey = null; clearPageLoading(); scrollTrackingPaused = false; fail(error); }
     });
@@ -395,11 +400,12 @@ function associateFieldLabels(root) {
   });
 }
 
-function setView(html, gen, {skeleton = false} = {}) {
+function setView(html, gen, {skeleton = false, failed = false} = {}) {
   if (sessionRenderingInvalidated || (gen !== undefined && gen !== viewGen)) throw STALE_RENDER;
   if (disconnectFeed) { disconnectFeed(); disconnectFeed = null; }
   finishStartup();
   const node = view();
+  const backOffset = takeBackOffset(node);
   const cabinet = (state.cabinetMode || 'personal') + ':' + (state.regionId || '');
   const changed = lastRenderedTab !== state.tab || lastRenderedCabinet !== cabinet;
   const from = tabDirection(lastRenderedTab, state.tab);
@@ -415,7 +421,7 @@ function setView(html, gen, {skeleton = false} = {}) {
   const canSlide = changed && displayedScreenKey && displayedScopeKey === nextScopeKey && node.children.length &&
     !node.dataset.skeleton && !motionPreference.matches && !pageSuspended &&
     document.visibilityState !== 'hidden' && typeof node.animate === 'function';
-  const ghost = canSlide ? makePageGhost(node) : null;
+  const ghost = canSlide ? makePageGhost(node, backOffset) : null;
   disposeMessengerScreen({preserveView:Boolean(ghost)});
   scrollTrackingPaused = true;
   displayedScreenKey = nextScreenKey;
@@ -461,6 +467,14 @@ function setView(html, gen, {skeleton = false} = {}) {
     'click', event => goSection(event.currentTarget.dataset.sectionGo), node);
   const managementBack = node.querySelector('#backToManagement');
   if (managementBack) managementBack.onclick = returnFromRegion;
+  if (!skeleton && !failed && gen === viewGen && state.me) {
+    // Let synchronous renderer bindings finish before reporting the visible view.
+    queueMicrotask(() => {
+      if (gen === viewGen && state.me && screenKey() === nextScreenKey && !sessionRenderingInvalidated) {
+        window.dispatchEvent(new Event('cabinet:view-ready'));
+      }
+    });
+  }
   const startMotion = ghost ? beginPageTransition(node, ghost, from) : null;
   restoreScreenPosition(nextScreenKey, gen, restoreTop, () => {
     if (returnViewFocus && document.activeElement === document.body && !document.body.classList.contains('has-modal')) {

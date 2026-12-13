@@ -10,10 +10,11 @@ import {
   compactAction, esc
 } from "./format.js";
 import {
-  MOTION, animateSurface, associateFieldLabels, displayedScreenKey, finishPageTransition, motionPreference, pendingViewInert,
+  MOTION, animateSurface, associateFieldLabels, displayedScreenKey, finishPageTransition, motionPreference, pageTransition, pendingViewInert,
   screenKey, startRender, stopMotion,
   viewGen
 } from "../core/navigation.js";
+import { installBackSwipe } from "./gestures.js";
 import {
   backFromReport
 } from "../features/reports.js";
@@ -67,12 +68,16 @@ function isUiCheckpointCurrent(checkpoint) { return checkpoint.generation === vi
 let modalBackgroundState = [];
 let pointerModalOpener = null;
 let pointerModalOpenerAt = 0;
+let pointerPoint = null;
 // Safari does not focus buttons on pointer clicks. Remember the actual
 // activating control so closing a dialog still returns keyboard focus.
 document.addEventListener('pointerdown', (event) => {
   pointerModalOpener = event.target.closest('button, a[href], [role="button"]');
   pointerModalOpenerAt = performance.now();
+  pointerPoint = pointerModalOpener?.matches('.row--clickable, .row--tap, .calendar__day, .work-queue__item, [data-member], [data-my-event], [data-event], [data-task]')
+    ? {x:event.clientX, y:event.clientY} : null;
 }, {capture: true, passive: true});
+document.addEventListener('keydown', () => { pointerPoint = null; }, true);
 
 function onModalClose(handler) {
   modalCleanups.push(handler);
@@ -173,6 +178,24 @@ if (telegramBack) telegramBack.onClick(() => {
   if (action) action();
 });
 
+if (tg?.initData) installBackSwipe(source => {
+  const layer = backLayers.at(-1);
+  const article = source.closest('.article-overlay');
+  const room = source.closest('.chat-open .chat-room');
+  const surface = article || room || view();
+  const action = currentBackAction();
+  if (!action || !surface.contains(source) || Boolean(layer) !== Boolean(article || room)) return;
+  if (article && !article.querySelector('#articleBack')) return;
+  // Never swipe out of a form, the feed search, or an embedded course player.
+  if (!layer && !['shop','person','reports','funding','dashboard'].includes(state.tab)) return;
+  const checkpoint = pendingUiCheckpoint();
+  const current = () => isUiCheckpointCurrent(checkpoint) && backLayers.at(-1) === layer &&
+    surface.isConnected && !surface.closest('[inert], [hidden], [aria-busy="true"]') &&
+    !document.hidden && !pageTransition && !document.querySelector('.modal-backdrop, .viewer') &&
+    state.me && displayedScreenKey === screenKey();
+  return current() ? {surface, current, back:action} : null;
+});
+
 function scaledDimmerColor(color, scale) {
   const rgb = color.match(/^rgba?\(([^)]+)\)$/);
   const channels = rgb && rgb[1].match(/[\d.]+/g);
@@ -230,11 +253,13 @@ function modal(title, bodyHtml, onMount, onDismiss) {
   modalRevision++;
   closeModal(true);
   modalReturnFocus = document.activeElement;
-  if ((!modalReturnFocus || modalReturnFocus === document.body) && pointerModalOpener &&
-      pointerModalOpener.isConnected && performance.now() - pointerModalOpenerAt < 1500) {
+  const recentPress = pointerModalOpener?.isConnected && performance.now() - pointerModalOpenerAt < 1500;
+  const origin = recentPress && pointerPoint;
+  if ((!modalReturnFocus || modalReturnFocus === document.body) && recentPress) {
     modalReturnFocus = pointerModalOpener;
   }
   pointerModalOpener = null;
+  pointerPoint = null;
   const root = document.getElementById('modalRoot');
   root.innerHTML =
     '<div class="modal-backdrop"><div class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle" tabindex="-1">' +
@@ -258,11 +283,17 @@ function modal(title, bodyHtml, onMount, onDismiss) {
   backdrop.style.animation = 'none'; dialog.style.animation = 'none';
   const dimmerColor = window.getComputedStyle(backdrop).backgroundColor;
   const centered = window.matchMedia('(min-width: 768px)').matches;
+  if (origin && !motionPreference.matches) {
+    // Scale around the actual press. Do not copy the row, its media or its contents.
+    const box = dialog.getBoundingClientRect();
+    dialog.style.transformOrigin = (origin.x - box.left) + 'px ' + (origin.y - box.top) + 'px';
+  }
   // Keep the parent opaque as a compositing layer: parent opacity would
   // prevent the sheet's glass from sampling the page behind it.
   animateSurface(backdrop, [{backgroundColor:scaledDimmerColor(dimmerColor,0)}, {backgroundColor:dimmerColor}], {duration:MOTION.dimmer});
   animateSurface(dialog, [
-    {transform:centered ? 'translate3d(0,0,0) scale(.965)' : 'translate3d(0,24px,0) scale(.985)', opacity:.68},
+    {transform:(centered ? 'translate3d(0,0,0)' : 'translate3d(0,24px,0)') +
+      ' scale(' + (origin ? .88 : centered ? .965 : .985) + ')', opacity:.68},
     {transform:centered ? 'translate3d(0,0,0) scale(1.006)' : 'translate3d(0,-1px,0) scale(1)', opacity:1, offset:.78},
     {transform:'translate3d(0,0,0) scale(1)', opacity:1},
   ], {duration:MOTION.sheet});
@@ -281,63 +312,74 @@ function modal(title, bodyHtml, onMount, onDismiss) {
 }
 
 function wireSheetDrag(backdrop, dialog, dimmerColor) {
-  if (window.innerWidth >= 768) return;
-  const handles = dialog.querySelectorAll('.modal__grabber, .modal__header');
-  let gestureRevision = 0;
-  handles.forEach(handle => {
-    handle.style.touchAction = 'pan-x';
-    if (handle.classList.contains('modal__grabber')) handle.style.touchAction = 'none';
-    let gesture = null;
-    handle.addEventListener('pointerdown', event => {
-      if (gesture || event.isPrimary === false || event.button !== 0 || event.target.closest('button, a, input, select, textarea') ||
-          event.clientX < 20 || event.clientX > window.innerWidth - 20) return;
-      gestureRevision++;
-      stopMotion(dialog); stopMotion(backdrop);
-      gesture = {id:event.pointerId, x:event.clientX, y:event.clientY, distance:0};
-      handle.setPointerCapture(event.pointerId);
-    });
-    handle.addEventListener('pointermove', event => {
-      if (!gesture || event.pointerId !== gesture.id) return;
-      const dx = event.clientX - gesture.x, dy = event.clientY - gesture.y;
-      if (Math.abs(dx) > Math.max(12, Math.abs(dy))) {
-        const id = gesture.id; gesture = null;
-        if (handle.hasPointerCapture(id)) handle.releasePointerCapture(id);
-        dialog.style.transform = ''; backdrop.style.backgroundColor = ''; return;
-      }
-      gesture.distance = Math.min(window.innerHeight * .8, Math.max(0, dy));
-      if (gesture.distance < 3) return;
-      event.preventDefault();
-      dialog.style.transform = 'translate3d(0,' + gesture.distance + 'px,0)';
-      backdrop.style.backgroundColor = scaledDimmerColor(dimmerColor, Math.max(.5, 1 - gesture.distance / window.innerHeight));
-    });
-    const release = event => {
-      if (!gesture || event.pointerId !== gesture.id) return;
-      const distance = gesture.distance, id = gesture.id;
-      gesture = null;
-      if (handle.hasPointerCapture(id)) handle.releasePointerCapture(id);
-      if (event.type === 'pointerup' && distance >= 90) {
-        backdrop.requestDismiss();
-        if (!backdrop.inert) { dialog.style.transform = ''; backdrop.style.backgroundColor = ''; }
-        return;
-      }
-      const revision = gestureRevision;
-      const reset = () => {
-        if (revision === gestureRevision && isCurrentDialog(dialog)) { dialog.style.transform = ''; backdrop.style.backgroundColor = ''; }
-      };
-      const draggedColor = window.getComputedStyle(backdrop).backgroundColor;
-      backdrop.style.backgroundColor = '';
-      animateSurface(backdrop, [{backgroundColor:draggedColor}, {backgroundColor:dimmerColor}], {duration:MOTION.settle});
-      const animation = animateSurface(dialog, [
-        {transform:'translate3d(0,' + distance + 'px,0)'},
-        {transform:'translate3d(0,-1px,0)', offset:.8},
-        {transform:'translate3d(0,0,0)'},
-      ], {duration:MOTION.settle});
-      if (animation) animation.finished.then(reset, reset); else reset();
-    };
-    handle.addEventListener('pointerup', release);
-    handle.addEventListener('pointercancel', release);
-    handle.addEventListener('lostpointercapture', release);
-  });
+  let drag;
+  const controller = new AbortController();
+  const {signal} = controller;
+  onModalClose(() => controller.abort());
+  function dismissOrRestore(commit) {
+    if (!drag) return;
+    const {handle, id, moved, distance} = drag;
+    drag = null;
+    if (handle.hasPointerCapture?.(id)) handle.releasePointerCapture(id);
+    if (!moved || !isCurrentDialog(dialog)) return;
+    if (commit) {
+      // The form's dismissal handler can keep the sheet open, for example
+      // when a confirmation is needed or a write is still being processed.
+      backdrop.dataset.dragDismiss = '';
+      backdrop.requestDismiss();
+      if (!isCurrentDialog(dialog)) return;
+      delete backdrop.dataset.dragDismiss;
+    }
+    const draggedColor = getComputedStyle(backdrop).backgroundColor;
+    backdrop.style.backgroundColor = '';
+    dialog.style.transform = '';
+    if (!distance || motionPreference.matches || document.hidden) return;
+    animateSurface(backdrop, [{backgroundColor:draggedColor}, {backgroundColor:dimmerColor}], {duration:MOTION.settle});
+    animateSurface(dialog, [
+      {transform:'translate3d(0,' + distance + 'px,0)'},
+      {transform:'translate3d(0,-1px,0)', offset:.8},
+      {transform:'translate3d(0,0,0)'},
+    ], {duration:MOTION.settle});
+  }
+  const cancel = () => dismissOrRestore(false);
+  window.addEventListener('blur', cancel, {signal});
+  window.addEventListener('resize', cancel, {signal});
+  document.addEventListener('visibilitychange', cancel, {signal});
+  dialog.addEventListener('pointerdown', event => {
+    const handle = event.target.closest('.modal__grabber,.modal__header');
+    if (!event.isPrimary) return cancel();
+    if (innerWidth >= 768 || !handle || drag || event.button !== 0 ||
+        event.target.closest('button,a,input,select,textarea,[contenteditable]') ||
+        event.clientX < 24 || event.clientX > innerWidth - 24) return;
+    drag = {handle, id:event.pointerId, x:event.clientX, y:event.clientY, distance:0,
+      threshold:Math.max(80, Math.min(120, dialog.offsetHeight * .24))};
+    if (event.isTrusted) handle.setPointerCapture?.(event.pointerId);
+  }, {signal});
+  dialog.addEventListener('pointermove', event => {
+    if (!drag || drag.id !== event.pointerId) return;
+    const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
+    if (!drag.moved) {
+      if (Math.max(Math.abs(dx), Math.abs(dy)) < 7) return;
+      if (dy < Math.abs(dx)) return cancel();
+      stopMotion(dialog);
+      stopMotion(backdrop);
+      drag.moved = true;
+    }
+    if (event.cancelable) event.preventDefault();
+    drag.distance = Math.max(0, Math.min(innerHeight * .8, dy));
+    if (motionPreference.matches) return;
+    dialog.style.transform = 'translate3d(0,' + drag.distance + 'px,0)';
+    backdrop.style.backgroundColor = scaledDimmerColor(dimmerColor, Math.max(.3, 1 - drag.distance / (drag.threshold * 2)));
+  }, {signal});
+  const release = event => {
+    if (!drag || event.pointerId !== drag.id) return;
+    dismissOrRestore(event.type === 'pointerup' && drag.distance >= drag.threshold);
+  };
+  dialog.addEventListener('pointerup', release, {signal});
+  dialog.addEventListener('pointercancel', release, {signal});
+  dialog.addEventListener('lostpointercapture', event => {
+    if (event.target === drag?.handle) release(event);
+  }, {signal});
 }
 
 // Cleanup is synchronous: pending requests and object URLs are released
@@ -395,7 +437,8 @@ function closeModal(immediate) {
   const transform = window.getComputedStyle(dialog).transform;
   let position = 0;
   try { position = new DOMMatrixReadOnly(transform).m42; } catch (error) { /* Older WebViews. */ }
-  const travel = window.matchMedia('(min-width: 768px)').matches ? 0 : 20;
+  const travel = backdrop.hasAttribute('data-drag-dismiss') ? Math.max(20, dialog.offsetHeight - position)
+    : window.matchMedia('(min-width: 768px)').matches ? 0 : 20;
   const dimmerColor = window.getComputedStyle(backdrop).backgroundColor;
   animateSurface(backdrop, [{backgroundColor:dimmerColor}, {backgroundColor:scaledDimmerColor(dimmerColor,0)}], {duration:MOTION.dismiss});
   const animation = animateSurface(dialog, [

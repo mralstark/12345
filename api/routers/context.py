@@ -1,13 +1,16 @@
 """Кто я, какие регионы доступны, сводка главного экрана (ТЗ §5)."""
 
 from datetime import timedelta
+from typing import Literal
 from config import ACADEMY_LEGACY_READ_ONLY
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from services.academy import can_manage_academy
 from services.navigation import mark_seen, unseen_count
 from sqlalchemy import and_, func, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.auth import get_current_user, get_db
@@ -29,6 +32,7 @@ from database.models import (
     Event,
     Member,
     MembershipApplication,
+    NotificationPreference,
     Region,
     User,
 )
@@ -49,6 +53,59 @@ from utils.tz import today as tz_today
 from utils.users import stop_impersonation
 
 router = APIRouter(tags=["context"])
+
+
+class ReminderChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    category: Literal["events", "tasks", "birthdays"]
+    enabled: StrictBool
+
+
+def _can_set_reminders(user: User) -> bool:
+    return bool(user.is_active and user.telegram_id and getattr(user, "_impersonated_by", None) is None)
+
+
+async def _reminder_categories(session: AsyncSession, user: User) -> list[str]:
+    if not _can_set_reminders(user):
+        raise HTTPException(403, "Напоминания недоступны")
+    categories = ["tasks"]
+    if user.member_id is not None:
+        categories.append("events")
+    leader_region = await session.scalar(
+        select(Region.id).where(Region.leader_user_id == user.id, Region.is_active.is_(True)).limit(1)
+    )
+    if leader_region is not None:
+        categories.append("birthdays")
+    return categories
+
+
+@router.get("/me/notifications")
+async def get_reminders(
+    user: User = Depends(get_current_user), session: AsyncSession = Depends(get_db),
+) -> dict[str, bool]:
+    categories = await _reminder_categories(session, user)
+    prefs = await session.get(NotificationPreference, user.id)
+    return {key: getattr(prefs, key, True) for key in categories}
+
+
+@router.patch("/me/notifications")
+async def set_reminder(
+    payload: ReminderChange, user: User = Depends(get_current_user), session: AsyncSession = Depends(get_db),
+) -> dict[str, bool]:
+    categories = await _reminder_categories(session, user)
+    if payload.category not in categories:
+        raise HTTPException(403, "Категория напоминаний недоступна")
+    # Write one explicit value. Concurrent changes to other categories and
+    # retries of a lost response must not invert a preference.
+    insert = sqlite_insert if session.get_bind().dialect.name == "sqlite" else pg_insert
+    change = {payload.category: payload.enabled}
+    statement = insert(NotificationPreference).values(user_id=user.id, **change)
+    await session.execute(statement.on_conflict_do_update(index_elements=["user_id"], set_=change))
+    prefs = await session.get(NotificationPreference, user.id, populate_existing=True)
+    result = {key: getattr(prefs, key) for key in categories}
+    await session.commit()
+    return result
 
 
 async def _region_or_cell_balance(session: AsyncSession, region_id: int, cell) -> int:
@@ -117,6 +174,7 @@ async def me(user: User = Depends(get_current_user), session: AsyncSession = Dep
         "id": user.id,
         "funding_enabled": funding_enabled,
         "messenger_enabled": messaging_available(user),
+        "can_set_reminders": _can_set_reminders(user),
         "can_manage_funding": funding_manager,
         "funding_department_enabled": funding_department,
         "full_name": user.full_name,

@@ -1,5 +1,5 @@
 import {
-  goSection, renderTab, renderTabs, state, tabIcon,
+  goSection, refreshMe, renderTab, renderTabs, state, tabIcon,
   view
 } from "../app.js";
 import {
@@ -29,7 +29,7 @@ async function getBallUI() {
   await ensureWorkspace('ball', () => Boolean(window.BratstvoBall));
   if (!loadedBallUI) loadedBallUI = window.BratstvoBall.create({
     api, esc, setView, on, modal, toast, fail, confirmAction,
-    refreshMe: async () => { state.me = await api('/me'); renderTabs(); },
+    refreshMe,
   });
   return loadedBallUI;
 }

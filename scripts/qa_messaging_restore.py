@@ -42,7 +42,7 @@ def require_harness(restored=False):
 async def seed():
     from database.db import async_session, check_database_encryption, engine, init_db
     from database.messaging_models import MessagingAttachment
-    from database.models import User
+    from database.models import NotificationPreference, User
     from services import messaging
     from services.messaging.access import now
     from utils.private_files import write_private_file
@@ -53,6 +53,7 @@ async def seed():
         async with async_session() as db:
             user = (await db.scalars(select(User))).one()
             assert user.full_name == PERSON
+            db.add(NotificationPreference(user_id=user.id, tasks=False))
             room = await messaging.create_room(db, user, "group", title="Учебный разговор")
             blob = Path(os.environ["STORAGE_DIR"]) / ATTACHMENT
             blob.parent.mkdir(parents=True, exist_ok=True)
@@ -85,8 +86,9 @@ async def verify(mode):
     require_harness(restored=True)
     from database.db import async_session, check_database_encryption, engine
     from database.messaging_models import MessagingAttachment
-    from database.models import User
+    from database.models import NotificationPreference, User
     from scripts.migrate_messaging import migrate, rollback_inventory
+    from scripts.migrate_notification_preferences import migrate as migrate_preferences
     from services import messaging
     from utils.data_crypto import DataEncryptionError
     from utils.private_files import read_private_file
@@ -104,10 +106,14 @@ async def verify(mode):
             return
         await migrate()
         await migrate()
+        await migrate_preferences()
         await check_database_encryption()
         async with async_session() as db:
             user = (await db.scalars(select(User))).one()
             assert user.full_name == PERSON
+            preferences = await db.get(NotificationPreference, user.id)
+            assert preferences is not None
+            assert (preferences.events, preferences.tasks, preferences.birthdays) == (True, False, True)
             rooms = await messaging.rooms(db, user)
             assert len(rooms) == 1
             rows = (await messaging.history(db, user, rooms[0]["id"]))["items"]
@@ -281,6 +287,7 @@ def exercise():
         "private_file_bytes_verified": len(CONTENT),
         "restored_protected_old_field": True,
         "restored_message_and_receipt": True,
+        "restored_reminder_opt_out": True,
         "wrong_key_rejected": True,
         "old_release_opened_after_inventory_rollback": True,
         "reenrolled_without_message_loss": True,
