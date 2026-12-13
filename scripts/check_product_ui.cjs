@@ -475,8 +475,10 @@ async function scenario(browser, role, membership, width, variant = 'content', o
     assertSelectionGeometry(dockState, 'Dock');
     assertSelectionGeometry(filterState, 'Task filter');
     assert.match(dockState.image, /gradient\(/, 'Dock must retain the previous Liquid Glass highlight');
-    const [red, green, blue, alpha] = dockState.face;
-    assert(red > green && green > blue && alpha > 0 && alpha < 255, 'Dock lens must keep its translucent copper material');
+    for (const [red, green, blue, alpha] of [dockState.face, filterState.face]) {
+      assert(red > green && green > blue && alpha > 0 && alpha <= 115,
+        'Each copper lens must let more than half the backdrop through');
+    }
     const selectedButton = await all.evaluate(node => {
       const style = getComputedStyle(node);
       return {image: style.backgroundImage, color: style.backgroundColor};
@@ -729,7 +731,7 @@ async function scenario(browser, role, membership, width, variant = 'content', o
 
   async function runMicroInteractions() {
     if (options.themeSync) {
-      const glass = await page.evaluate(() => {
+      const readGlass = () => page.evaluate(() => {
         const material = selector => {
           const css = getComputedStyle(document.querySelector(selector));
           return { color: css.backgroundColor, filter: css.backdropFilter || css.webkitBackdropFilter || 'none' };
@@ -738,14 +740,16 @@ async function scenario(browser, role, membership, width, variant = 'content', o
           wallpaper: getComputedStyle(document.body, '::before').backgroundImage,
           crest: getComputedStyle(document.body, '::after').backgroundImage,
           panel: material('.post'), dock: material('#tabs'), control: material('#feedSearchToggle'),
+          filters: material('.feed-filters'), shortcut: material('.work-queue__item'),
           supportsBlur: CSS.supports('backdrop-filter','blur(1px)') || CSS.supports('-webkit-backdrop-filter','blur(1px)'),
         };
       });
-      assert(glass.wallpaper.includes('graphite-folds-') && glass.crest.includes('emblem-transparent.png'));
-      if (glass.supportsBlur) {
-        for (const {color, filter} of [glass.panel, glass.dock, glass.control]) {
+      function expectGlass(glass, maxAlpha) {
+        assert(glass.wallpaper.includes('graphite-folds-') && glass.crest.includes('emblem-transparent.png'));
+        if (!glass.supportsBlur) return;
+        for (const {color, filter} of [glass.panel, glass.dock, glass.control, glass.filters, glass.shortcut]) {
           const [red, green, blue, alpha] = color.match(/[\d.]+/g).map(Number);
-          assert(red === green && green === blue && alpha > 0 && alpha < 1, 'Expected translucent neutral glass: ' + color);
+          assert(red === green && green === blue && alpha > 0 && alpha <= maxAlpha, 'Expected clear neutral glass: ' + color);
           assert(filter.includes('blur('), 'The outer glass surface should blur its backdrop');
         }
       }
@@ -764,6 +768,8 @@ async function scenario(browser, role, membership, width, variant = 'content', o
         host.themeChanged();
       }, theme);
       await expectTheme('dark');
+      const glass = await readGlass();
+      expectGlass(glass, .32);
       await page.locator('.home-profile').tap();
       await page.locator('#profileAppearance .segment-selection').waitFor();
       await hostTheme('light');
@@ -777,7 +783,9 @@ async function scenario(browser, role, membership, width, variant = 'content', o
       await page.reload({waitUntil:'domcontentloaded'});
       await page.locator('#feedRecent').waitFor();
       await expectTheme('light');
-      return {mode:options.mode, matchesHost:true, preservesExplicitChoice:true, glass};
+      const lightGlass = await readGlass();
+      expectGlass(lightGlass, .45);
+      return {mode:options.mode, matchesHost:true, preservesExplicitChoice:true, glass, lightGlass};
     }
     if (options.academyLoading) return checkAcademyLoading();
     if (options.periodSlider) return checkPeriodSlider();

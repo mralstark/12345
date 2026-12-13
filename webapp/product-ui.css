@@ -613,12 +613,12 @@ html:has(#view[data-page-transition="incoming"]) { overflow-x: clip; }
 .product-ui .modal__grabber { display: flex; justify-content: center; align-items: center; height: 22px; flex: none; cursor: grab; }
 .product-ui .modal__grabber span { width: 36px; height: 5px; border-radius: 99px; background: rgba(235,235,241,.3); }
 .product-ui .modal__grabber:active { cursor: grabbing; }
-.product-ui .modal-backdrop { background: rgba(0,0,0,.42); }
+.product-ui .modal-backdrop { background: rgb(0 0 0 / 24%); }
 /* Some WebViews composite sibling layers without the backdrop blur. Keep the
    underlying page from showing legible figures through an open form. */
 .product-ui.has-modal :is(#view,#tabs) { opacity: .1; }
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .product-ui .modal-backdrop { -webkit-backdrop-filter: blur(9px); backdrop-filter: blur(9px); }
+  .product-ui .modal-backdrop { -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); }
 }
 .product-ui :is(input,select,textarea) { accent-color: var(--accent); box-shadow: var(--control-bevel); border-color: var(--control-edge); }
 .product-ui input:is([type="checkbox"],[type="radio"]) { width: 20px; height: 20px; min-height: 20px; min-width: 20px; padding: 0; box-shadow: none; flex: none; }

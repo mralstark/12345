@@ -2,22 +2,26 @@
 body.product-ui[data-liquid-glass] {
   color-scheme: dark;
   --liquid-scene: #181818;
-  --scene-veil: rgb(16 16 16 / 54%);
-  --crest-opacity: .14;
-  --glass-frost: blur(4px) saturate(.9);
-  --glass-control-frost: blur(5px) saturate(.94) var(--glass-bend,);
-  --glass-modal: rgb(37 37 37 / 80%);
-  --glass-chat: rgb(19 19 19 / 31%);
+  --scene-veil: rgb(16 16 16 / 49%);
+  --crest-opacity: .16;
+  --glass-frost: blur(1.8px) saturate(1.08) var(--glass-bend,);
+  --glass-control-frost: blur(2px) saturate(1.18) var(--glass-bend,);
+  --glass-lens-filter: saturate(1.25) brightness(.93) var(--glass-bend,);
+  /* The dock can pass over bright photos. Limit their luminance under the icons. */
+  --glass-float-filter: blur(5px) saturate(1.1) var(--glass-bend,) var(--glass-tone, brightness(.54));
+  --glass-header-filter: blur(8px);
+  --glass-modal: rgb(65 65 65 / 39%);
+  --glass-chat: rgb(19 19 19 / 20%);
   --liquid-glass-ink: #f6f6f6;
-  --liquid-glass-muted: #c1c1c1;
+  --liquid-glass-muted: #d3d3d3;
   --liquid-glass-focus: #ffbf84;
-  --liquid-glass-tint: rgb(81 81 81 / 46%);
+  --liquid-glass-tint: rgb(136 136 136 / 20%);
   --liquid-glass-solid: #2b2b2b;
-  --liquid-panel: rgb(54 54 54 / 48%);
-  --liquid-rail: rgb(46 46 46 / 71%);
+  --liquid-panel: rgb(102 102 102 / 21%);
+  --liquid-rail: rgb(78 78 78 / 27%);
   --liquid-line-soft: rgb(255 255 255 / 9%);
-  --liquid-lens-glint: rgb(255 197 141 / 13%);
-  --liquid-lens-face: rgb(181 78 24 / 60%);
+  --liquid-lens-glint: rgb(255 207 159 / 9%);
+  --liquid-lens-face: rgb(225 93 9 / 40%);
   --liquid-lens-solid: #6f361c;
   --liquid-lens-ink: #fff7eb;
   --liquid-danger: #ffaaa7;
@@ -39,23 +43,23 @@ body.product-ui[data-liquid-glass] {
   --glass-chrome: var(--liquid-rail);
   --work-surface: var(--liquid-glass-solid);
   --readable-field: #383838;
-  --field-bg: rgb(255 255 255 / 9%);
-  --control-fill: rgb(255 255 255 / 10%);
+  --field-bg: rgb(255 255 255 / 7%);
+  --control-fill: rgb(255 255 255 / 7.5%);
   --control-edge: transparent;
   --control-bevel: none;
   --control-light: none;
   --local-selection: rgb(255 255 255 / 14%);
-  --primary-fill: rgb(255 184 115 / 86%);
-  --primary-ink: #2a190d;
+  --primary-fill: rgb(255 197 136 / 68%);
+  --primary-ink: #211307;
   --button: #f4b578;
   --button-text: var(--primary-ink);
   --selection-ink: var(--liquid-lens-ink);
   --selection-fill: var(--accent-soft);
   --danger: var(--liquid-danger);
-  --danger-bg: #542f38;
+  --danger-bg: rgb(184 48 59 / 19%);
   --success: #82dbb5;
   --panel-shadow: 0 4px 15px rgb(0 0 0 / 11%);
-  --profile-initials: #73513b;
+  --profile-initials: rgb(153 91 46 / 63%);
   --radius: 19px;
   --font-reading: -apple-system, BlinkMacSystemFont, "Roboto", system-ui, sans-serif;
   --glass-silver: #dedede;
@@ -66,20 +70,23 @@ body.product-ui[data-liquid-glass] {
 [data-theme="light"] body.product-ui[data-liquid-glass] {
   color-scheme: light;
   --liquid-scene: #f2f2f2;
-  --scene-veil: rgb(255 255 255 / 89%);
-  --crest-opacity: .095;
-  --glass-modal: rgb(255 255 255 / 86%);
-  --glass-chat: rgb(246 246 246 / 44%);
+  --scene-veil: rgb(255 255 255 / 84%);
+  --crest-opacity: .12;
+  --glass-float-filter: blur(5px) contrast(.65) brightness(1.12) var(--glass-bend,);
+  --profile-initials: rgb(102 48 10 / 78%);
+  --glass-lens-filter: saturate(1.2) var(--glass-bend,);
+  --glass-modal: rgb(255 255 255 / 56%);
+  --glass-chat: rgb(246 246 246 / 22%);
   --liquid-glass-ink: #191919;
-  --liquid-glass-muted: #565656;
+  --liquid-glass-muted: #484848;
   --liquid-glass-focus: #984206;
-  --liquid-glass-tint: rgb(255 255 255 / 64%);
+  --liquid-glass-tint: rgb(255 255 255 / 35%);
   --liquid-glass-solid: #fff;
-  --liquid-panel: rgb(255 255 255 / 72%);
-  --liquid-rail: rgb(253 253 253 / 78%);
+  --liquid-panel: rgb(255 255 255 / 37%);
+  --liquid-rail: rgb(255 255 255 / 40%);
   --liquid-line-soft: rgb(0 0 0 / 10%);
-  --liquid-lens-glint: rgb(255 248 228 / 20%);
-  --liquid-lens-face: rgb(213 102 39 / 28%);
+  --liquid-lens-glint: rgb(255 248 228 / 12%);
+  --liquid-lens-face: rgb(177 70 0 / 22%);
   --liquid-lens-solid: #f2c8a7;
   --liquid-lens-ink: #421d0c;
   --liquid-danger: #a2232d;
@@ -91,12 +98,12 @@ body.product-ui[data-liquid-glass] {
   --accent-soft: rgb(208 108 30 / 12%);
   --field-bg: rgb(0 0 0 / 6%);
   --readable-field: #ededed;
-  --control-fill: rgb(0 0 0 / 7%);
+  --control-fill: rgb(0 0 0 / 5.5%);
   --local-selection: rgb(0 0 0 / 10%);
-  --primary-fill: rgb(144 63 12 / 93%);
+  --primary-fill: rgb(112 52 13 / 75%);
   --button: #95420b;
   --primary-ink: #fff;
-  --danger-bg: #ffeaee;
+  --danger-bg: rgb(197 39 55 / 9%);
   --success: #196248;
   --panel-shadow: 0 4px 16px rgb(0 0 0 / 6%);
   --glass-silver: #4a4a4a;
@@ -263,15 +270,20 @@ html[data-theme="light"] { background-color: #f2f2f2; }
   outline: 2px solid var(--liquid-glass-focus);
   outline-offset: -3px;
 }
-.product-ui[data-liquid-glass] :is(.modal,.modal__header,.article-overlay,.article-preview-pane,.toast,.page-loading) {
-  background-color: var(--work-surface);
+.product-ui[data-liquid-glass] :is(.modal,.modal__header,.article-overlay,.article-preview-pane) {
+  background-color: var(--glass-modal);
   color: var(--text);
 }
-.product-ui[data-liquid-glass] .article-overlay {
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
+.product-ui[data-liquid-glass] :is(.article-topbar,.release-notice,.account-preview,.toast,.page-loading) {
+  background: var(--liquid-rail);
+  color: var(--text);
+  -webkit-backdrop-filter: var(--glass-float-filter);
+  backdrop-filter: var(--glass-float-filter);
 }
-.product-ui[data-liquid-glass] :is(.modal,.modal__header) { background-color: var(--glass-modal); }
+.product-ui[data-liquid-glass] .article-overlay {
+  -webkit-backdrop-filter: var(--glass-float-filter);
+  backdrop-filter: var(--glass-float-filter);
+}
 .product-ui[data-liquid-glass] .modal {
   border: 0;
   box-shadow: 0 18px 48px rgb(0 0 0 / 22%);
@@ -279,6 +291,9 @@ html[data-theme="light"] { background-color: #f2f2f2; }
 }
 .product-ui[data-liquid-glass] .modal__grabber span { background: var(--hint); opacity: .46; }
 .product-ui[data-liquid-glass] .modal__header {
+  background-color: var(--glass-header-fill, transparent);
+  -webkit-backdrop-filter: var(--glass-header-filter);
+  backdrop-filter: var(--glass-header-filter);
   border-bottom: 0;
   padding-block-end: 8px;
   margin-bottom: 10px;
@@ -287,7 +302,6 @@ html[data-theme="light"] { background-color: #f2f2f2; }
 .product-ui[data-liquid-glass] :is(.notice, .register-lead, .ozon-card, .ozon-card__discount, .reward-badge, .compose, .article-topbar) {
   border: 0;
 }
-.product-ui[data-liquid-glass] .article-topbar { background: var(--work-surface); }
 .product-ui[data-liquid-glass] :is(button, a, summary) { -webkit-tap-highlight-color: transparent; }
 .product-ui[data-liquid-glass] .modal__close .tab__icon { width: 22px; height: 22px; stroke-width: 2; }
 .product-ui[data-liquid-glass] .modal .card {
@@ -382,8 +396,8 @@ html[data-theme="light"] { background-color: #f2f2f2; }
 .product-ui[data-liquid-glass] :is(.management-shortcut,.duty__act) { display: inline-flex; }
 .product-ui[data-liquid-glass] .btn--vk { color: var(--text); }
 .product-ui[data-liquid-glass] .btn--danger { color: var(--danger); background: var(--danger-bg); }
-/* A control inside a panel borrows the panel's glass. Only the outermost
-   layer samples the backdrop, so text and icons never go through a filter. */
+/* Nested controls share the panel's backdrop. Moving lenses sample the
+   glass under them independently, leaving the labels and icons above it. */
 .product-ui[data-liquid-glass] :is(.btn,.btn-icon,.cabinet,.chip,.management-shortcut,
   .more-list__item,.academy-search,.tasks-search,.post__menu,.act,.duty__act) {
   -webkit-backdrop-filter: none;
@@ -397,10 +411,10 @@ html[data-theme="light"] { background-color: #f2f2f2; }
   }
   .product-ui[data-liquid-glass] :is(.glass-segments--ready,.period-selector__stepper,.management-search,.work-queue__item,
     .academy-search,.tasks-search,.management-shortcut,.btn,.btn-icon,
-    .chat-directory-search):not(:where(.card *, .post *, .modal *, .chat-list .chat-rows *,
+    .chat-directory-search,.chat-empty + button,.profile-login,.back-link,.chip,.avatar--letter):not(:where(.card *, .post *, .modal *,
       .hero-card *, .period-selector__stepper *, .management-search *, .academy-search *, .tasks-search *,
       .glass-segments--ready *, .funding-toolbar *, .chat-composer *, .chat-room-header *, .chat-details *,
-      #feedSearchBox *, .course-cover *)),
+      #feedSearchBox *, .course-cover *, .article-topbar *, .account-preview *, .release-notice *)),
   .product-ui[data-liquid-glass] #feedSearchBox > .field {
     -webkit-backdrop-filter: var(--glass-control-frost);
     backdrop-filter: var(--glass-control-frost);
@@ -468,6 +482,8 @@ html[data-theme="light"] { background-color: #f2f2f2; }
 }
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   html[data-theme] body.product-ui[data-liquid-glass] {
+    --liquid-lens-face: var(--liquid-lens-solid);
+    --glass-header-fill: var(--liquid-glass-solid);
     --glass-modal: var(--liquid-glass-solid);
     --liquid-panel: var(--liquid-glass-solid);
     --liquid-glass-tint: var(--surface-raised);
@@ -478,7 +494,14 @@ html[data-theme="light"] { background-color: #f2f2f2; }
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
   html[data-theme] body.product-ui[data-liquid-glass] {
     --glass-frost: none;
+    --liquid-lens-face: var(--liquid-lens-solid);
     --glass-control-frost: none;
+    --glass-lens-filter: none;
+    --glass-float-filter: none;
+    --glass-header-filter: none;
+    --glass-header-fill: var(--liquid-glass-solid);
+    --control-fill: var(--surface-raised);
+    --field-bg: var(--readable-field);
     --glass-modal: var(--liquid-glass-solid);
     --primary-fill: var(--button);
     --liquid-glass-tint: var(--liquid-glass-solid);
@@ -497,7 +520,14 @@ html[data-theme="light"] { background-color: #f2f2f2; }
 html.lightweight-glass body.product-ui[data-liquid-glass],
 body.product-ui[data-liquid-glass][data-glass-opaque="true"] {
   --glass-frost: none;
+  --liquid-lens-face: var(--liquid-lens-solid);
   --glass-control-frost: none;
+  --glass-lens-filter: none;
+  --glass-float-filter: none;
+  --glass-header-filter: none;
+  --glass-header-fill: var(--liquid-glass-solid);
+  --control-fill: var(--surface-raised);
+  --field-bg: var(--readable-field);
   --glass-modal: var(--liquid-glass-solid);
   --liquid-glass-tint: var(--liquid-glass-solid);
   --liquid-panel: var(--liquid-glass-solid);

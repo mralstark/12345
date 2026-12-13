@@ -68,6 +68,7 @@
 }
 .chat-directory-search {
   position: relative;
+  border-radius: 999px;
 }
 .chat-directory-search > svg {
   position: absolute;
@@ -424,7 +425,7 @@
 }
 .chat-transcript {
   flex: 1;
-  background-color: var(--chat-wallpaper, var(--secondary-bg));
+  background-color: transparent;
   display: flex;
   flex-direction: column;
   overflow: auto;
@@ -904,7 +905,7 @@ body[data-liquid-glass] .chat-list :is(.chat-heading, .chat-switch) {
 .chat-rows > .chat-empty { font-size: 1rem; }
 .chat-rows > .chat-empty + button {
   color: var(--button-text);
-  background-color: var(--button);
+  background-color: var(--primary-fill);
   border-radius: 15px;
   font-weight: 550;
   padding-inline: 18px;
@@ -919,6 +920,9 @@ body[data-liquid-glass] .chat-dialog :is(input:not([type='checkbox']), textarea,
   background: var(--readable-field);
   border-color: transparent;
   color: var(--liquid-glass-ink);
+}
+body[data-liquid-glass] .chat-workspace .chat-directory-search > input[type="search"] {
+  background: var(--liquid-glass-tint);
 }
 
 body[data-liquid-glass] :is(.chat-workspace, .chat-dialog) :focus-visible {
@@ -941,8 +945,8 @@ body[data-liquid-glass] .chat-anchor .chat-bubble { background-image: linear-gra
 .chat-message--own .chat-quote { background-color: var(--control-fill); }
 
 body[data-liquid-glass] :is(.chat-primary, .chat-send) {
-  background: var(--button);
-  color: var(--button-text);
+  background: var(--primary-fill);
+  color: var(--primary-ink);
 }
 
 body[data-liquid-glass] :is(.chat-primary, .chat-send):disabled {
@@ -951,7 +955,7 @@ body[data-liquid-glass] :is(.chat-primary, .chat-send):disabled {
 }
 
 body[data-liquid-glass] .chat-danger {
-  background: var(--liquid-glass-solid);
+  background: var(--danger-bg);
   color: var(--liquid-danger);
 }
 
