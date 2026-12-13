@@ -1,5 +1,6 @@
 /* Keep the account identity together. Contact and study rows share one inset. */
 .product-ui .profile-identity .profile-top {
+  position: relative;
   flex-direction: column;
   align-items: center;
   gap: 12px;
@@ -14,6 +15,20 @@
   align-items: center;
   gap: 7px;
 }
+/* The membership mark belongs to the avatar. A long name can then wrap
+   between words without the mark shifting its centre or stealing a line. */
+.profile-identity .profile-top .badge-member {
+  position: absolute;
+  inset-block-start: 4px;
+  inset-inline-start: calc(50% + 24px);
+  width: 24px;
+  height: 24px;
+}
+.product-ui[data-liquid-glass] .profile-identity .profile-top__name .pf-name {
+  font-size: clamp(1.125rem, 6.2vw, 1.75rem);
+  line-height: 1.28;
+}
+.product-ui[data-liquid-glass] #view .profile-identity .profile-top { padding-inline: 0; }
 
 .profile-identity .pf-name {
   flex: 0 1 auto;
@@ -162,6 +177,42 @@
   padding: 6px 8px;
 }
 .product-ui .profile-form .field { min-width: 0; }
+.product-ui .profile-form > .action-error {
+  margin: 0 0 16px;
+  scroll-margin-block-start: calc(var(--top-inset) + 10px);
+}
+.product-ui[data-liquid-glass] .profile-form .profile-edit-tools {
+  display: grid;
+  max-inline-size: none;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  align-items: center;
+  gap: 6px;
+  padding: 5px;
+  border-radius: 999px;
+  margin: -8px -8px 14px;
+  background: var(--liquid-glass-solid);
+}
+.product-ui[data-liquid-glass] .profile-edit-tools h1 {
+  margin: 0;
+  text-align: center;
+  font-size: clamp(1.1rem, 6vw, 1.55rem);
+}
+.product-ui[data-liquid-glass] .profile-edit-tools .btn {
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+  padding: 0;
+  margin: 0;
+}
+.product-ui .profile-edit-tools .tab__icon { width: 22px; height: 22px; }
+@supports (overflow: clip) {
+  body.product-ui:has(#view .profile-edit-tools):not(.has-modal) { overflow-x: clip; }
+  .product-ui[data-liquid-glass] #view .profile-form { overflow: visible; }
+  .product-ui .profile-edit-tools { position: sticky; top: max(6px, var(--top-inset)); z-index: 3; }
+  .product-ui .profile-form :is(input, select, [data-profile-conflict]) {
+    scroll-margin-block-start: calc(var(--top-inset) + 70px);
+  }
+}
 .profile-form #pTelegramHelp { display: block; margin-top: 5px; color: var(--hint); font-size: .8125rem; }
 .product-ui .profile-identity .profile-actions:has(#profileReminders) {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));

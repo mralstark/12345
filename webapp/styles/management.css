@@ -1,4 +1,27 @@
 /* Regional management, reports and transaction forms. */
+.dashboard-columns {
+  display: grid;
+  grid-column: 1 / -1;
+  gap: var(--space-16, 16px);
+  min-inline-size: 0;
+}
+.dashboard-column { display: contents; }
+.dashboard-birthdays { order: 1; }
+@media (min-width: 900px) {
+  /* Stack related cards independently so a short event list leaves no gap. */
+  .dashboard-columns { grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+  .dashboard-column { display: grid; align-content: start; min-inline-size: 0; gap: inherit; }
+  .dashboard-column:empty { display: none; }
+}
+.product-ui[data-liquid-glass] .management-member-row .member-details,
+.product-ui[data-liquid-glass] .transaction-details {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  font-variant-numeric: tabular-nums;
+}
+.member-details > span, .transaction-details > span { min-inline-size: 0; overflow-wrap: anywhere; }
+.member-details > time, .transaction-details > time { white-space: nowrap; }
 .management-region {
   color: var(--text);
   font-weight: 600;
@@ -17,6 +40,7 @@
     gap: 8px;
   }
   .member-filter__compact #memberFilter {
+    flex: 1 1 auto;
     min-inline-size: 0;
     min-block-size: 44px;
     justify-content: space-between;
@@ -38,22 +62,62 @@
   gap: 4px 12px;
 }
 .cell__vacancy { color: var(--accent); font-weight: 550; }
+.product-ui[data-liquid-glass] #cellBody .cell__tabs {
+  inline-size: 100%;
+  gap: 2px;
+}
+.product-ui[data-liquid-glass] #cellBody [data-ctab] {
+  flex: 1 1 auto;
+  padding-inline: 5px;
+  gap: 4px;
+}
+.product-ui[data-liquid-glass] #cellBody :is(.duty__acts,.link-acts) { gap: 8px; }
+.product-ui[data-liquid-glass] #cellBody .duty__act {
+  min-block-size: 44px;
+  border-radius: var(--rail-radius);
+  padding-inline: 14px;
+}
+.product-ui[data-liquid-glass] #cellBody .link-acts > * { flex: 1 1 auto; }
+@media (max-width: 520px) {
+  .product-ui[data-liquid-glass] #cellBody .duty__acts {
+    flex: 1 1 100%;
+    margin-inline-start: 0;
+  }
+  .product-ui[data-liquid-glass] #cellBody .duty__acts > button { flex: 1 1 auto; }
+}
+@media (max-width: 359px) {
+  #cellBody .cell-count { display: none; }
+}
+
+.product-ui[data-liquid-glass] [data-screen="funding"] .screen-heading h1 {
+  font-size: min(clamp(1.5rem, 7.5vw, 2.125rem), 8vw);
+}
+.product-ui[data-liquid-glass] .funding-toolbar .field { margin: 0; }
+.product-ui[data-liquid-glass] .funding-intro p { margin: 0; }
 
 .product-ui[data-liquid-glass] .view .period-selector { justify-content: flex-start; }
 .product-ui[data-liquid-glass] .transaction-actions { flex-wrap: wrap; }
 .product-ui[data-liquid-glass] .transaction-actions #txSave {
-  flex: 2 1 auto;
+  flex: 2 1 max-content;
   min-inline-size: 0;
   white-space: normal;
   overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
 }
 
+.product-ui[data-liquid-glass] .screen-heading.report-heading { justify-content: flex-start; }
+.product-ui[data-liquid-glass] .report-heading #reportBack { align-self: center; flex: 0 0 44px; }
+.report-heading h1 { min-inline-size: 0; }
 .product-ui[data-liquid-glass] .report-form__formats .management-actions { flex-wrap: wrap; }
-.product-ui[data-liquid-glass] .report-form__formats .management-actions > button {
+.product-ui[data-liquid-glass] .report-form__formats .management-actions > :is(button,a) {
   flex: 1 1 8rem;
   white-space: nowrap;
+  min-block-size: 44px;
+  padding: .5rem .75rem;
+  margin: 0;
 }
+.report-form:has(#rpDownload) #rpHelp { display: none; }
+.report-form #rpResult p { margin: 10px 0 0; }
 .analytics-comparison thead .num { white-space: normal; }
 .comparison-events__full { display: none; }
 @container (max-width: 46rem) {

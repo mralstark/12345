@@ -26,6 +26,7 @@ async function scenario(browser, host, width, loadingCheck = loadingMode) {
   const writes = [];
   const readsForConfirmation = [];
   const managerEventScopes = [];
+  let failManagedPeriod = false;
   const monthReads = [];
   const first = {id: 7, title, region_name: 'Учебный регион', description: 'Обсуждение прочитанной главы.', date: '2034-01-11',
     status: 'planned', status_label: 'Запланировано', going: null, tasks: [], members, attended_member_ids: [], total_attendees: null};
@@ -131,6 +132,10 @@ async function scenario(browser, host, width, loadingCheck = loadingMode) {
       if (p === '/api/events' && req.method() === 'GET') {
         const scope = url.searchParams.get('scope');
         managerEventScopes.push(scope);
+        if (failManagedPeriod && !url.searchParams.has('start_date')) {
+          failManagedPeriod = false;
+          return route.fulfill({status:503,json:{detail:'Учебный сбой фильтра'}});
+        }
         if (loadingCheck === 'manager-scopes' && url.searchParams.has('start_date')) {
           return json({items:[{...first,time:'18:00'},{...first,id:12,time:'11:00'}],seen_cursor:0});
         }
@@ -190,18 +195,30 @@ async function scenario(browser, host, width, loadingCheck = loadingMode) {
     const calendar = page.locator('#calRoot');
     const month = calendar.locator('.calendar__nav-title');
     const initialMonth = await month.textContent();
+    const mountedGrid = await calendar.locator('.calendar__grid').elementHandle();
+    const calendarReads = monthReads.length;
     const rowIds = () => page.locator('#view [data-event]').evaluateAll(nodes => nodes.map(node => node.dataset.event));
-    for (const [scope, requests, rows] of [
-      ['all', ['all','all'], ['7','3']],
-      ['past', ['all','past'], ['3']],
-      ['upcoming', ['all','upcoming'], ['7']],
+    if (loadingCheck === 'manager-scopes') {
+      failManagedPeriod = true;
+      await click('[data-scope="past"]');
+      await expectText('.agenda-list > [role="status"]', 'Выберите период ещё раз');
+      assert.deepEqual(await rowIds(), ['7']);
+      assert.equal(await page.locator('[data-scope="upcoming"]').getAttribute('aria-pressed'), 'true');
+    }
+    for (const [scope, rows] of [
+      ['all', ['7','3']],
+      ['past', ['3']],
+      ['upcoming', ['7']],
     ]) {
       const firstRequest = managerEventScopes.length;
       const filter = '[data-scope="' + scope + '"]';
       await click(filter);
       await page.locator(filter + '[aria-pressed="true"]').waitFor();
       await month.waitFor();
-      assert.deepEqual(managerEventScopes.slice(firstRequest).sort(), requests);
+      assert.deepEqual(managerEventScopes.slice(firstRequest), [scope]);
+      assert.equal(monthReads.length, calendarReads);
+      assert(await mountedGrid.evaluate(node => node === document.querySelector('#calRoot .calendar__grid')));
+      assert.equal(await page.locator('.agenda-list > [role="status"]').textContent(), '');
       assert.deepEqual(await rowIds(), rows);
       assert.equal(await month.textContent(), initialMonth);
       if (loadingCheck === 'manager-scopes') {
@@ -210,7 +227,8 @@ async function scenario(browser, host, width, loadingCheck = loadingMode) {
         assert.equal(await today.locator('.calendar__dot--task').count(), 1);
       }
     }
-    check('Список и календарь руководителя используют отдельные периоды', {allRequests:2, pastRequests:2, upcomingRequests:2});
+    await mountedGrid.dispose();
+    check('Список меняет период без повторной загрузки календаря', {requestsPerChange:1, calendarReloads:0});
     if (loadingCheck === 'manager-scopes') {
       await calendar.locator('[data-cal-day="' + deadline + '"]').click();
       const eventRow = page.locator('#modal [data-agenda-event="7"]');
@@ -339,6 +357,10 @@ async function scenario(browser, host, width, loadingCheck = loadingMode) {
       assert.deepEqual(next.map(read => read[0]).sort(), ['/api/events/mine','/api/tasks']);
       assert.notEqual(next[0][1], monthReads[start - 1][1]);
       assert.deepEqual(next[0].slice(1), next[1].slice(1));
+      await calendar.getByRole('button', {name:'Сегодня', exact:true}).click();
+      await day.waitFor();
+      assert(await day.evaluate(node => node === document.activeElement));
+      assert.equal(await calendar.locator('[data-cal-today]').count(), 0);
       await row.tap();
       await page.locator('#rsvpYes').waitFor();
       await back();
@@ -413,6 +435,9 @@ async function scenario(browser, host, width, loadingCheck = loadingMode) {
     const orderRect = await order.boundingBox();
     const filterRect = await page.locator('.tasks-filters').boundingBox();
     assert(Math.abs(orderRect.y - filterRect.y) < 10, 'Сортировка в той же строке, что и фильтр');
+    await page.locator('#taskSearch').fill('доработку  ПЛАН');
+    await expectText('#taskSearchFeedback', 'Найдено 1');
+    assert.equal(await firstTask.getAttribute('data-task'), '91');
     await page.locator('#taskSearch').fill('План');
     await expectText('#taskSearchFeedback', 'Найдено 2');
     assert(await page.locator('#taskSearchFeedback').isVisible());
@@ -644,9 +669,21 @@ async function scenario(browser, host, width, loadingCheck = loadingMode) {
     check('Возврат из редактирования и сохранённое место',{location:first.location});
 
     await click('#evAttendance');
+    await page.locator('#attTotal').fill('-1');
+    await click('#attSave');
+    await page.locator('#attTotalError').waitFor();
+    assert(await page.locator('#attTotal').evaluate(node => node === document.activeElement));
     await page.locator('#attTotal').fill('36');
     await page.locator('#attList input[value="21"]').check();
+    await page.locator('#attSearch').fill('Никого');
+    await expectText('#attCount', 'Никого не нашли. Отмечено 1 из 2');
+    await page.locator('#attSearch').fill('учеб  Второй');
+    assert.equal(await page.locator('#attList label:visible').count(), 1);
     await page.locator('#attList input[value="22"]').check();
+    await page.locator('#modal').getByRole('button', {name:'Очистить поиск'}).click();
+    assert.equal(await page.locator('#attList label:visible').count(), 2);
+    await expectText('#attCount', 'Отмечено 2 из 2');
+    await capture('attendance-filter');
     await back(); await click('#evAttendance');
     assert.equal(await page.locator('#attTotal').inputValue(),'36');
     assert.equal(await page.locator('#attList input:checked').count(),2);
@@ -655,7 +692,8 @@ async function scenario(browser, host, width, loadingCheck = loadingMode) {
     assert.equal(await page.locator('#attList input:checked').count(),2);
     handleWrite = null;
     await click('#attSave');
-    await expectText('#modal','1 из 2');
+    await expectText('#modal .attendance-result','Сохранено отметок — 1 из 2');
+    await expectText('#modal .event-details','1 из 2');
     assert(await page.locator('#modal').textContent().then(t => t.includes('36')));
     await page.getByText('Отмечено членов отделения',{exact:true}).scrollIntoViewIfNeeded();
     await capture('attendance-confirmed');

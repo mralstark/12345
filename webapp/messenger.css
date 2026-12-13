@@ -407,14 +407,19 @@
   padding: 0 .65rem;
 }
 .chat-context > span {
-  flex: 1 1 9rem;
+  flex: 1 1 7rem;
   min-width: 0;
   padding-block: .35rem;
   overflow-wrap: anywhere;
 }
+.chat-context time {
+  display: inline-block;
+  max-inline-size: 100%;
+}
 .chat-context .chat-link {
   font-weight: 600;
   flex: none;
+  padding-inline: .4rem;
 }
 .chat-status {
   margin: 0;
@@ -433,7 +438,7 @@
   flex-direction: column;
   overflow: auto;
   overscroll-behavior: contain;
-  scrollbar-gutter: stable;
+  scrollbar-width: thin;
   min-height: 48px;
   padding: 0.4rem 0.55rem;
   overflow-anchor: none;
@@ -621,6 +626,9 @@
   align-self: center;
   background: var(--surface-raised);
   color: var(--accent);
+  border-radius: 999px;
+  padding-inline: 1rem;
+  flex: none;
 }
 .chat-reaction,
 .chat-chip {
@@ -647,9 +655,10 @@
   overflow: auto;
 }
 .chat-compose-line {
+  --chat-action-size: clamp(44px, 2.4rem, 54px);
   display: grid;
-  grid-template-columns: 44px minmax(0, 1fr) 44px;
-  align-items: center;
+  grid-template-columns: var(--chat-action-size) minmax(0, 1fr) var(--chat-action-size);
+  align-items: end;
   gap: .4rem;
 }
 .chat-compose-action {
@@ -659,8 +668,8 @@
 .chat-attach,
 .chat-mic,
 .chat-send {
-  width: 44px;
-  height: 44px;
+  width: var(--chat-action-size);
+  height: var(--chat-action-size);
   padding: 0;
   border-radius: 50%;
 }
@@ -693,12 +702,13 @@
 .chat-workspace .chat-compose-line textarea {
   field-sizing: content;
   resize: none;
-  border-radius: 1.35rem;
-  padding: .52rem .9rem;
+  border-radius: calc(var(--chat-action-size) / 2);
+  padding: max(.35rem, calc(var(--chat-action-size) / 2 - .7em - 1px)) .9rem;
   box-shadow: none;
   max-height: 7.5rem;
   min-width: 0;
 }
+.chat-workspace .chat-compose-line textarea:focus-visible { outline-offset: 0; }
 .chat-tags,
 .chat-compose-state:not(:empty) {
   padding: 0.2rem 0;
@@ -835,7 +845,8 @@
     display: flex;
   }
   .chat-transcript {
-    padding: 0.5rem 1rem;
+    scrollbar-gutter: stable both-edges;
+    padding: .5rem .65rem;
   }
   .chat-room-header {
     padding: 0.45rem 0.75rem;
@@ -877,6 +888,7 @@
   }
   .chat-open .chat-room-header {
     padding-top: calc(.35rem + var(--top-inset));
+    gap: .25rem;
   }
   .chat-open :is(.chat-composer, .chat-invitation) {
     padding-bottom: calc(.5rem + var(--chat-safe-bottom) + var(--tg-content-safe-area-inset-bottom, 0px));

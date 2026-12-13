@@ -218,8 +218,12 @@ async function renderProfileForm(gen, focusField) {
   }
   const draft = profileDraft;
   setView(
-    '<header class="screen-heading"><h1>Профиль</h1></header>' +
     '<div class="card profile-form">' +
+    '<header class="screen-heading btn-row profile-edit-tools">' +
+      '<button class="btn btn--ghost" type="button" id="pCancel" aria-label="Отмена" title="Отмена">' + tabIcon('close') + '</button>' +
+      '<h1>Профиль</h1>' +
+      '<button class="btn" type="button" id="pSave" aria-label="Сохранить" title="Сохранить">' + tabIcon('check') + '</button>' +
+    '</header>' +
     '<div class="field"><label>Телефон</label><input id="pPhone" type="tel" autocomplete="tel" value="' + esc(profile.phone || '') + '" /></div>' +
     '<div class="field"><label for="pShowPhone">Кому виден номер</label>' +
       '<select id="pShowPhone"><option value="private">Руководству</option>' +
@@ -248,8 +252,6 @@ async function renderProfileForm(gen, focusField) {
     }).join('') +
     '</select></div>' +
     '<div class="field"><label>Место работы</label><input id="pWorkplace" value="' + esc(profile.workplace || '') + '" /></div>' +
-    '<div class="btn-row profile-actions"><button class="btn btn--ghost" id="pCancel">Отмена</button>' +
-    '<button class="btn" id="pSave">Сохранить</button></div>' +
     '</div>'
   , gen);
   applyPhoneMask(document.getElementById('pPhone'));
@@ -428,7 +430,9 @@ function wireProfileFields(profile, gen, draft, initial) {
   }
   const lock = busy => {
     for (const id of [...profileFields,'pSave','pCancel']) document.getElementById(id).disabled = busy;
-    save.textContent = busy ? 'Сохраняем…' : 'Сохранить';
+    save.setAttribute('aria-busy', String(busy));
+    save.setAttribute('aria-label', busy ? 'Сохраняем…' : 'Сохранить');
+    save.innerHTML = busy ? '<span class="screen-loading__spinner" aria-hidden="true"></span>' : tabIcon('check');
   };
   lock(draft.saving);
   showConflicts();
@@ -440,7 +444,18 @@ function wireProfileFields(profile, gen, draft, initial) {
       firstConflict.scrollIntoView({block:'center', behavior:'instant'});
     }
   });
-  if (draft.error) fail(draft.error, save);
+  function showSaveError(error) {
+    fail(error, save);
+    // The edit controls stay in view when the user has scrolled down.
+    // The corresponding error belongs at the top of this form too.
+    const alert = save.closest('.card').querySelector('.action-error');
+    requestAnimationFrame(() => {
+      if (alert?.isConnected && gen === viewGen && !firstConflict?.isConnected) {
+        alert.scrollIntoView({block:'start', behavior:'instant'});
+      }
+    });
+  }
+  if (draft.error) showSaveError(draft.error);
   for (const id of profileFields) {
     const field = document.getElementById(id);
     field.addEventListener('input', () => remember(id));
@@ -504,7 +519,7 @@ function wireProfileFields(profile, gen, draft, initial) {
       if (error.status === 409) startRender(renderProfile);
       else if (gen === viewGen && save.isConnected) {
         lock(false);
-        fail(error, save);
+        showSaveError(error);
       } else startRender(renderProfile);
     }
   };

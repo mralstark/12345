@@ -299,6 +299,11 @@ async def test_cell_leader_dashboard_scoped(client, session, world):
     научен сужению по ячейке и показывал баланс/мероприятия всего региона."""
     region_id = world["moscow"].id
     cell_id = world["mgimo"].id
+    birthday = (tz_today() + timedelta(days=2)).replace(year=2000)
+    session.add_all([
+        Member(region_id=region_id, cell_id=cell_id, full_name="Участник ячейки", birth_date=birthday),
+        Member(region_id=region_id, cell_id=None, full_name="Другой участник", birth_date=birthday),
+    ])
 
     # От сегодня, а не календарным числом: проверяется список предстоящих, а
     # записанная числом «будущая» дата однажды становится прошлым, и тест
@@ -320,6 +325,9 @@ async def test_cell_leader_dashboard_scoped(client, session, world):
     dashboard = await client.get(f"/api/dashboard?region_id={region_id}")
     data = dashboard.json()
     assert [e["title"] for e in data["upcoming_events"]] == ["Ячеечная встреча"]
+    names = {row["full_name"] for row in data["birthdays"]}
+    assert "Участник ячейки" in names and "Другой участник" not in names
+    assert all(set(row) == {"id", "full_name", "date", "turns"} for row in data["birthdays"])
     assert data["finance"]["balance"] == -50_00  # не -(999_00 + 50_00) — только своя ячейка
 
 

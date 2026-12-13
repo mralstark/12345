@@ -51,6 +51,14 @@ async function checkProfileControls(page, picture) {
   await edit.click();
   const visibility = page.locator('#pShowPhone');
   const original = await visibility.inputValue();
+  await page.locator('#pWorkplace').focus();
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await page.waitForFunction(() => {
+    const buttons = ['pCancel','pSave'].map(id => document.getElementById(id).getBoundingClientRect());
+    const title = document.querySelector('.profile-edit-tools h1').getBoundingClientRect();
+    return buttons.every(r => r.width >= 44 && r.height >= 44 && r.top >= 0 && r.bottom <= innerHeight)
+      && Math.abs(title.left + title.width/2 - innerWidth/2) < 2;
+  });
   await page.locator('#pCancel').focus();
   await page.keyboard.press('Tab');
   await page.waitForFunction(() => {
@@ -76,6 +84,16 @@ async function checkProfileControls(page, picture) {
   await page.locator('#pCancel').click();
   await page.locator('[data-section-go="shop"]').click();
   await page.locator('#view[data-screen="shop"] .ozon-grid').waitFor();
+  const shopReads = () => performance.getEntriesByType('resource').filter(
+    entry => new URL(entry.name).pathname === '/api/shop').length;
+  const reads = await page.evaluate(shopReads);
+  const previews = page.locator('#view .ozon-grid img[src$="-catalog-v1.webp"]');
+  await previews.first().waitFor();
+  assert.equal(await previews.count(), 3);
+  await previews.evaluateAll(images => Promise.all(images.map(image => image.decode())));
+  await page.locator('[data-shop-filter="physical"]').click();
+  await page.locator('[data-token-photos]').first().waitFor();
+  assert.equal(await page.evaluate(shopReads), reads, 'Filtering an open catalogue reuses its existing result');
   const cover = page.locator('[data-token-photos]').first();
   if (await cover.isVisible()) {
     await cover.click();
@@ -83,7 +101,19 @@ async function checkProfileControls(page, picture) {
     await page.keyboard.press('Escape');
     await page.locator('.viewer').waitFor({state:'detached'});
   }
-  return {saveAboveDock:true, privacyRoundTrip:true, shop:true};
+  const rubles = page.locator('#view [data-shop-tab="rubles"]');
+  await rubles.focus();
+  await page.keyboard.press('Enter');
+  const product = page.locator('button[data-merch]').first();
+  await product.waitFor();
+  assert(await rubles.evaluate(button => button === document.activeElement));
+  await product.focus();
+  await page.keyboard.press('Enter');
+  await page.locator('#merchOpen').waitFor();
+  await page.keyboard.press('Escape');
+  await page.locator('#merchOpen').waitFor({state:'detached'});
+  assert(await product.evaluate(button => button === document.activeElement));
+  return {saveAboveDock:true, privacyRoundTrip:true, shop:true, productKeyboard:true};
 }
 
 async function checkReminders(page, picture) {

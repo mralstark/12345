@@ -109,6 +109,19 @@ async function main() {
     // slice (and its scroll position) available.
     const retained = room.locator('.chat-lines > li[data-id]');
     const beforeUpdate = await retained.evaluateAll(nodes => nodes.map(n=>n.dataset.id));
+    const readingRow = retained.nth(Math.floor(beforeUpdate.length / 2));
+    const readingOffset = (row) => row.getBoundingClientRect().top -
+      row.closest('.chat-transcript').getBoundingClientRect().top;
+    await readingRow.evaluate(row => row.scrollIntoView({block:'center', behavior:'instant'}));
+    const beforeOffset = await readingRow.evaluate(readingOffset);
+    // Measure the old message nodes only. The new nodes are used for restoration.
+    await retained.evaluateAll(nodes => {
+      window.anchorProbes = 0;
+      for (const row of nodes) {
+        const measure = row.getBoundingClientRect.bind(row);
+        row.getBoundingClientRect = () => { window.anchorProbes++; return measure(); };
+      }
+    });
     const firstItem = retained.first();
     const reaction = await context.request.put(origin + endpoint + '/' + beforeUpdate[0] +
       '/reactions/' + encodeURIComponent('🔥'), {headers: {Origin: origin}});
@@ -116,6 +129,10 @@ async function main() {
     await firstItem.getByRole('button',{name:/🔥/}).waitFor({state:'attached'});
     assert.deepEqual(await retained.evaluateAll(nodes=>nodes.map(n=>n.dataset.id)), beforeUpdate,
       'realtime reaction discarded part of the retained history');
+    report.anchorProbes = await page.evaluate(() => window.anchorProbes);
+    assert(report.anchorProbes <= Math.ceil(Math.log2(beforeUpdate.length + 1)), 'scroll anchor scan exceeded the binary search bound');
+    report.anchorShiftPx = Math.abs(await readingRow.evaluate(readingOffset) - beforeOffset);
+    assert(report.anchorShiftPx <= 2, 'a reaction above the viewport moved the current reading position');
     await room.getByRole('button',{name:'Действия с чатом'}).click();
     await page.getByRole('dialog').getByRole('button',{name:'Поиск в чате',exact:true}).click();
     const dialog = page.getByRole('dialog');

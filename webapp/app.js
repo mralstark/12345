@@ -278,6 +278,7 @@ const TAB_ICONS = {
   regions: 'globe',
   applications: 'inbox',
   bureau: 'star',
+  star: 'star',
   news: 'news',
   character: 'book',
   academyManage: 'shield',

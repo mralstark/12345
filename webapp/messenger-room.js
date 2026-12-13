@@ -104,7 +104,7 @@
       lines = el('ol', 'chat-lines'),
       olderBtn = button('Раньше', () => pageHistory('before'), {className: 'chat-page'}),
       laterBtn = button('Позже', () => pageHistory('after'), {className: 'chat-page'});
-    const newer = button('К новым сообщениям', () => latest(), {className: 'chat-new', icon: 'down'});
+    const newer = button('К новым сообщениям', jumpToLatest, {className: 'chat-new', icon: 'down'});
     const composer = el('form', 'chat-composer'),
       invitation = el('div', 'chat-invitation'),
       contextBar = el('div', 'chat-context');
@@ -217,16 +217,15 @@
       if (room.kind === 'task' && room.task) {
         const t = room.task,
           due = t.deadline ? stamp(t.deadline) : null;
-        const caption = [
-          states[t.status] || t.status,
-          t.assignee_name,
-          due ? 'до ' + dateFmt.format(due) : ''
-        ]
-          .filter(Boolean)
-          .join(' · ');
+        const caption = el('span', '', [states[t.status] || t.status, t.assignee_name].filter(Boolean).join(' · '));
+        if (due) {
+          const deadline = el('time', '', 'до ' + dateFmt.format(due));
+          deadline.dateTime = due.toISOString();
+          caption.append(' · ', deadline);
+        }
         contextBar.hidden = false;
         contextBar.append(
-          el('span', '', caption),
+          caption,
           button('К задаче', () => ctx.task(t.id), {className: 'chat-link'})
         );
       } else if (room.kind === 'announcements' && room.context_id) {
@@ -298,15 +297,46 @@
     function nearBottom() {
       return stream.scrollHeight - stream.scrollTop - stream.clientHeight < 45;
     }
+    // Keep the last line visible when the keyboard opens or the composer grows.
+    // Do not move somebody reading an older message or a search result.
+    if (typeof ResizeObserver === 'function') {
+      let previousHeight = 0;
+      const resize = new ResizeObserver(() => {
+        const height = stream.clientHeight;
+        if (valid() && initialized && !historyMode && !freshCount && height && height < previousHeight &&
+            Math.abs(stream.scrollHeight - stream.scrollTop - previousHeight) <= 2) {
+          stream.scrollTop = stream.scrollHeight;
+        }
+        previousHeight = height;
+      });
+      resize.observe(stream);
+      signal.addEventListener('abort', () => resize.disconnect(), {once: true});
+    }
     function visibleAnchor() {
+      const rows = lines.children;
+      if (!rows.length) return null;
       const top = stream.getBoundingClientRect().top;
-      return [...lines.children].find((n) => n.getBoundingClientRect().bottom >= top + 10);
+      // Rows are in normal flow. Find the first one crossing the same 10px
+      // threshold without measuring every older row or copying the list.
+      let lo = 0, hi = rows.length, offset;
+      while (lo < hi) {
+        const mid = Math.floor((lo + hi) / 2);
+        const rect = rows[mid].getBoundingClientRect();
+        if (rect.bottom < top + 10) lo = mid + 1;
+        else {
+          hi = mid;
+          offset = rect.top - top;
+        }
+      }
+      return lo < rows.length ? {id: rows[lo].dataset.id, offset} : null;
     }
     function restoreAnchor(id, offset) {
       const n = lines.querySelector('[data-id="' + Number(id) + '"]');
       if (n) stream.scrollTop += n.getBoundingClientRect().top - stream.getBoundingClientRect().top - offset;
     }
     function observeVisible() {
+      // A fully seen page or a non-adjacent window cannot advance the cursor.
+      if (!messages.length || messages.at(-1).seq <= visibleThrough || messages[0].seq > visibleThrough + 1) return;
       if (!valid() || !initialized || !reading || document.hidden ||
           document.body.classList.contains('has-modal') || stream.clientHeight <= 0 ||
           !stream.getClientRects().length) return;
@@ -367,7 +397,10 @@
     }
     stream.onscroll = () => {
       observeVisible();
-      if (!historyMode && !freshCount && unreadStart) newer.hidden = nearBottom();
+      if (!historyMode && !freshCount) {
+        const hide = nearBottom();
+        if (newer.hidden !== hide) newer.hidden = hide;
+      }
       clearTimeout(readTimer);
       readTimer = setTimeout(acknowledge, 180);
     };
@@ -379,7 +412,7 @@
       const labels = room.kind === 'direct' ? delivery : groupDelivery;
       return labels[message.delivery] || labels.sent;
     }
-    function renderLines({stick = false, focusId = null} = {}) {
+    function renderLines({stick = false, focusId = null, rememberAnchor = false} = {}) {
       if (!valid()) return;
       if (menuMessage && !messages.some(m =>
         m.id === menuMessage.id && !m.deleted && m.version === menuMessage.version))
@@ -392,13 +425,14 @@
         paintComposer();
       }
       const sig = unreadStart + ':' + historySignature(messages);
-      const first = visibleAnchor(),
-        old = first?.dataset.id,
-        offset = first ? first.getBoundingClientRect().top - stream.getBoundingClientRect().top : 0;
-      const focused = document.activeElement?.closest('[data-id]')?.dataset.id;
+      const changed = sig !== historyKey;
+      const movesRows = changed || olderBtn.hidden !== !older || laterBtn.hidden !== !later;
+      const anchor = !focusId && !stick && (movesRows || rememberAnchor) ? visibleAnchor() : null;
+      if (rememberAnchor) anchorId = anchor?.id;
       olderBtn.hidden = !older;
       laterBtn.hidden = !later;
-      if (sig !== historyKey) {
+      if (changed) {
+        const focused = document.activeElement?.closest('[data-id]')?.dataset.id;
         historyKey = sig;
         lines.replaceChildren();
         let day = '';
@@ -518,8 +552,8 @@
           target.classList.add('chat-anchor');
         }
       } else if (stick) stream.scrollTop = stream.scrollHeight;
-      else if (old) restoreAnchor(old, offset);
-      newer.hidden = !historyMode && !freshCount;
+      else if (anchor?.id) restoreAnchor(anchor.id, anchor.offset);
+      newer.hidden = !historyMode && !freshCount && nearBottom();
       newer.lastChild.textContent = freshCount ? 'Новые сообщения · ' + freshCount : 'К новым сообщениям';
       void acknowledge();
     }
@@ -556,10 +590,10 @@
         if (!historyMode) freshCount = 0;
         const firstNew = resume && unreadStart && messages.find(m => m.seq === unreadStart);
         renderLines({
-          stick: !around && (stick || !quiet),
+          // A reader may have scrolled up while the background request was in flight.
+          stick: !around && (!quiet || (stick && nearBottom())),
           focusId: firstNew?.id || (quiet ? null : around)
         });
-        if (firstNew && !nearBottom()) newer.hidden = false;
       } catch (e) {
         if (quiet) throw e;
         if (valid() && version === loadingToken) failure(e);
@@ -588,9 +622,8 @@
           if (clipped) older = messages[0].seq;
         }
         historyMode = backwards || Boolean(later);
-        anchorId = visibleAnchor()?.dataset.id;
         const focusedButton = document.activeElement;
-        renderLines();
+        renderLines({rememberAnchor: true});
         if ((focusedButton === olderBtn || focusedButton === laterBtn) && focusedButton.hidden) {
           stream.focus({preventScroll: true});
         }
@@ -599,6 +632,15 @@
       } finally {
         manualLoads--;
       }
+    }
+    function jumpToLatest() {
+      // Scrolling up within the current page needs no request or history reset.
+      if (!historyMode && !freshCount && !later) {
+        stream.scrollTop = stream.scrollHeight;
+        if (document.activeElement === newer) stream.focus({preventScroll: true});
+        return;
+      }
+      return latest();
     }
     async function latest() {
       historyMode = false;

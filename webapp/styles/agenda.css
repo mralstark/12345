@@ -5,9 +5,11 @@
   display: none;
 }
 
+/* Align each rail with its own results, including the two-column calendar. */
+.product-ui .tasks-layout { grid-template-columns: minmax(0, 1fr); }
 .product-ui[data-liquid-glass] .tasks-filters,
 .product-ui[data-liquid-glass] [data-glass-segments].agenda-period {
-  inline-size: min(100%, 28rem);
+  inline-size: 100%;
   gap: 2px;
 }
 
@@ -22,12 +24,12 @@
   flex-wrap: wrap;
   gap: 8px;
 }
-.product-ui[data-liquid-glass] .task-filter-bar .tasks-filters { flex: 1 1 0; min-inline-size: 0; max-inline-size: 28rem; }
-.product-ui[data-liquid-glass] #taskDueOrder { min-block-size: 44px; margin: 0; gap: 5px; padding-inline: 10px; }
+.product-ui[data-liquid-glass] .task-filter-bar .tasks-filters { flex: 1 1 0; min-inline-size: 0; }
+.product-ui[data-liquid-glass] #taskDueOrder { min-block-size: 50px; margin: 0; gap: 5px; padding-inline: 14px; }
 .product-ui[data-liquid-glass] #taskDueOrder[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); }
 .product-ui #taskDueOrder .tab__icon { inline-size: 16px; block-size: 16px; }
 @media (max-width: 24rem) {
-  .product-ui[data-liquid-glass] #taskDueOrder { position: relative; inline-size: 44px; padding: 0; }
+  .product-ui[data-liquid-glass] #taskDueOrder { position: relative; inline-size: 44px; min-block-size: 44px; padding: 0; }
   .product-ui #taskDueOrder span { display: none; }
   .product-ui #taskDueOrder .tab__icon { inline-size: 20px; block-size: 20px; }
   .product-ui #taskDueOrder .tab__icon + span + .tab__icon {
@@ -99,7 +101,7 @@
   margin-block-end: 0;
   background: var(--control-fill);
   padding-inline: 14px;
-  border-radius: 16px;
+  border-radius: var(--radius, 20px);
 }
 
 .product-ui .task-people > div {
@@ -113,6 +115,10 @@
 .product-ui .task-people > div + div { border-top: 1px solid var(--border); }
 .product-ui .task-people dt { font-size: .875rem; color: var(--hint); }
 .product-ui .task-people dd { margin: 0 0 0 auto; text-align: end; overflow-wrap: anywhere; }
+@media (max-width: 359px) {
+  .product-ui .task-people > div { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .product-ui .task-people dd { margin: 0; text-align: start; }
+}
 .product-ui .modal__header > .agenda-back { order: -1; }
 .product-ui .agenda-description { margin-block-end: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .product-ui [data-task-review-note] :is(h3, p) { margin: 0; overflow-wrap: anywhere; }
@@ -168,6 +174,18 @@
 .product-ui .event-when-where .tab__icon { inline-size: 20px; block-size: 20px; margin-block-start: 2px; color: var(--accent); }
 .product-ui .event-details .row { padding-block: 11px; }
 .product-ui .event-form-region { margin: 0 0 12px; overflow-wrap: anywhere; }
+.product-ui #attCount,
+.product-ui .attendance-result,
+.product-ui .agenda-list > [role="status"]:not(.sr-only) {
+  margin: 10px 0 0;
+  font-size: .875rem;
+  line-height: 1.4;
+  color: var(--hint);
+}
+.product-ui .agenda-list > [role="status"]:not(.sr-only) { margin: 0; color: var(--text); }
+.product-ui .agenda-period > button[aria-busy="true"] { color: var(--accent); }
+.product-ui #attList label > span { min-inline-size: 0; overflow-wrap: anywhere; }
+.product-ui #attList input[type="checkbox"] { flex: none; }
 .product-ui #participantEventDetails .agenda-description { margin-block-start: 14px; }
 
 /* Day buttons keep their full touch area while the number marks today. */
@@ -204,6 +222,8 @@
 .product-ui .agenda-legend { margin-top: 12px; color: var(--hint); font-size: .8125rem; }
 .product-ui .agenda-legend > span { gap: 6px; }
 .product-ui .agenda-legend .calendar__dot { inline-size: 7px; block-size: 7px; }
+.product-ui .agenda-legend [data-cal-today] { margin: 0; }
+.product-ui .calendar__nav-title { text-align: center; text-wrap: balance; }
 .product-ui .agenda-warning { padding-block: 12px; font-size: .875rem; line-height: 1.4; }
 .product-ui .agenda-warning button { margin: 0; min-block-size: 44px; }
 .product-ui .event-rsvp__actions > #rsvpNo { flex: 1 1 auto; margin: 0; }
@@ -218,6 +238,15 @@
   min-width: 0;
 }
 .product-ui .agenda-layout .card { margin-block: 0; }
+
+/* Only the narrowest screens need extra room for seven 44px day buttons. */
+@media (min-width: 334px) and (max-width: 520px) {
+  .product-ui .agenda-layout .card:has(> .calendar__grid) {
+    width: 100%;
+    margin-inline: 0;
+    padding-inline: clamp(1px, (100% - 308px) / 2, 10px);
+  }
+}
 
 @media (min-width: 860px) {
   .product-ui .agenda-layout { grid-template-columns: minmax(0, 1fr) minmax(22rem, .85fr); }

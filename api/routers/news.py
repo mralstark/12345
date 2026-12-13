@@ -28,6 +28,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select, text as sql_text
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import joinedload, load_only
 
 from utils.private_files import private_file_response
 
@@ -39,6 +40,7 @@ from database.models import (
     NEWS_REACTIONS,
     ROLE_FEDERAL,
     ROLE_SUPERUSER,
+    Member,
     NewsComment,
     NewsNotification,
     NewsPhoto,
@@ -56,6 +58,7 @@ from services.news import (
     PHOTO_LIMIT,
     add_comment,
     attach_photos,
+    avatar_url_for_member,
     avatar_url_for_user,
     byline_for,
     byline_kind_for,
@@ -155,11 +158,20 @@ async def _feed_response(session, user, posts, *, personal=False, acknowledge=Tr
     items = []
     post_ids = [post.id for post in posts]
     authors, photos_by_post, view_counts = {}, {}, {}
+    author_ids = {post.author_user_id for post in posts}
+    if user.member_id is not None:
+        author_ids.add(user.id)  # The composer also shows the reader's avatar.
+    if author_ids:
+        # Fetch avatars with the authors. Only the role and scope columns
+        # used by can_delete_post are needed alongside the display fields.
+        statement = select(User).where(User.id.in_(author_ids)).options(
+            load_only(User.id, User.full_name, User.member_id, User.role,
+                      User.is_superuser, User.is_federal, User.is_coordinator),
+            joinedload(User.member).load_only(Member.id, Member.region_id, Member.cell_id,
+                                             Member.avatar_path, Member.avatar_outfit),
+        )
+        authors = {author.id: author for author in await session.scalars(statement)}
     if post_ids:
-        author_ids = {post.author_user_id for post in posts}
-        authors = {author.id: author for author in (
-            await session.scalars(select(User).where(User.id.in_(author_ids)))
-        )}
         photos = await session.execute(
             select(NewsPhoto.post_id, NewsPhoto.id, NewsPhoto.description)
             .where(NewsPhoto.post_id.in_(post_ids))
@@ -179,7 +191,7 @@ async def _feed_response(session, user, posts, *, personal=False, acknowledge=Tr
         author_id = post.author_user_id
         author = authors.get(author_id)
         if post.byline_kind == BYLINE_PERSONAL and author_id not in avatars:
-            avatars[author_id] = await avatar_url_for_user(session, author)
+            avatars[author_id] = avatar_url_for_member(author.member if author else None)
         if author_id not in moderation:
             moderation[author_id] = await can_delete_post(session, user, post, personal=personal)
         comments = []
@@ -248,7 +260,7 @@ async def _feed_response(session, user, posts, *, personal=False, acknowledge=Tr
         # Кнопку прячем здесь, отказ на сам запрос — в publish ниже.
         "can_post": can_post_news(user) and not personal,
         "reaction_set": list(NEWS_REACTIONS),
-        "me_avatar": await avatar_url_for_user(session, user),
+        "me_avatar": avatar_url_for_member(authors[user.id].member) if user.id in authors else None,
         "me_name": short_name(user.full_name),
     }
 
@@ -465,7 +477,6 @@ async def photo(
         path,
         media_type=item.content_type or "image/jpeg",
         filename=item.original_name,
-        headers={"Cache-Control": "private, max-age=120", "X-Content-Type-Options": "nosniff"},
     )
 
 

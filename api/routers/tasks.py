@@ -14,6 +14,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import and_, func, literal, or_, select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import load_only
 
 from api.auth import get_current_user, get_db
 from api.calendar_window import calendar_window
@@ -121,6 +122,18 @@ async def _event_task_items(session: AsyncSession, member_id: int, before: int |
     return items
 
 
+async def _task_people(session: AsyncSession, user: User, tasks) -> dict[int, User]:
+    # The current account has already been resolved. A row or detail needs
+    # only the other person's display name, never their contact fields.
+    people = {user.id: user}
+    ids = {person for task in tasks for person in (task.from_user_id, task.to_user_id)}
+    ids.discard(user.id)
+    if ids:
+        stmt = select(User).where(User.id.in_(ids)).options(load_only(User.id, User.full_name))
+        people.update((person.id, person) for person in await session.scalars(stmt))
+    return people
+
+
 @router.get("/entry/{reference}")
 async def task_entry(
     reference: str,
@@ -140,9 +153,8 @@ async def task_entry(
     task = await session.get(Task, int(reference))
     if task is None or user.id not in (task.from_user_id, task.to_user_id):
         raise HTTPException(404, "Задача недоступна")
-    author = await session.get(User, task.from_user_id)
-    assignee = await session.get(User, task.to_user_id)
-    item = task_dict(task, author, assignee)
+    people = await _task_people(session, user, [task])
+    item = task_dict(task, people.get(task.from_user_id), people.get(task.to_user_id))
     box = "inbox" if task.to_user_id == user.id else "outbox"
     item.update(kind="task", is_unread=(not task.is_read if box == "inbox" else task.status == "review" and not task.review_is_read))
     return {"item": item, "box": box}
@@ -269,12 +281,7 @@ async def _task_page(session, user, box, personal, cabinet, region_id, before_ta
         older = await session.execute(stmt.with_only_columns(Task.id, Task.submitted_at).where(Task.id < next_task, unread))
         older_arrivals = [{"id": str(task_id), "submitted_at": stamp} for task_id, stamp in older]
 
-    people_ids = {t.from_user_id for t in tasks} | {t.to_user_id for t in tasks}
-    people: dict[int, User] = {}
-    if people_ids:
-        people_result = await session.execute(select(User).where(User.id.in_(people_ids)))
-        people = {u.id: u for u in people_result.scalars().all()}
-
+    people = await _task_people(session, user, tasks)
     items = [task_dict(t, people.get(t.from_user_id), people.get(t.to_user_id)) for t in tasks]
     for item in items:
         item["kind"] = "task"

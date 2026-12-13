@@ -336,5 +336,5 @@ if WEBAPP_DIR.exists():
         return JSONResponse({"version": client_release.version}, headers={"Cache-Control": "no-store"})
 
     @app.get("/")
-    async def index() -> HTMLResponse:
-        return HTMLResponse(client_release.html, headers={"Cache-Control": "no-store"})
+    async def index(request: Request) -> HTMLResponse:
+        return client_release.entry_response(request.scope)

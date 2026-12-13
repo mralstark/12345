@@ -302,7 +302,9 @@ async def dashboard(
     upcoming_rows = await session.execute(upcoming_stmt.order_by(Event.date).limit(5))
     upcoming = [event_dict(event, responsible_name=name) for event, name in upcoming_rows.all()]
 
-    birthday_stmt = select(Member).where(
+    # Dates are protected values, so compare them after loading. The birthday
+    # list needs no contact, education or employment fields.
+    birthday_stmt = select(Member.id, Member.full_name, Member.birth_date).where(
         Member.region_id == region_id, Member.is_active.is_(True), Member.birth_date.is_not(None)
     )
     if cell is not None:
@@ -310,7 +312,7 @@ async def dashboard(
     birthday_rows = await session.execute(birthday_stmt)
     horizon = today + timedelta(days=14)
     birthdays = []
-    for member in birthday_rows.scalars().all():
+    for member in birthday_rows:
         for year in (today.year, today.year + 1):
             try:
                 celebration = member.birth_date.replace(year=year)

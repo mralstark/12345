@@ -107,11 +107,12 @@ window.CabinetArticles = function (deps) {
 
   const backButton = (label, id) => '<button class="back-link" id="' + id + '" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="m15 5-7 7 7 7"/></svg>' + esc(label) + '</button>';
   function readingHtml(article) {
-    return '<article class="article-paper"><div class="article-kicker">Статья</div>' +
+    const date = new Date(article.created_at || Date.now()).toLocaleDateString('ru-RU', {day:'numeric',month:'long',year:'numeric'});
+    return '<article class="article-paper">' +
       '<h1 class="article-title">' + esc(article.title) + '</h1>' +
-      '<div class="article-meta">' + esc(article.byline || '') + '<span>·</span>' +
-      esc(new Date(article.created_at || Date.now()).toLocaleDateString('ru-RU', {day:'numeric',month:'long',year:'numeric'})) +
-      '<span>·</span>' + (article.reading_minutes || 1) + ' мин чтения</div>' +
+      '<div class="article-meta">' +
+      (article.byline ? '<span class="article-byline">' + esc(article.byline) + '</span>' : '') +
+      '<span>' + esc(date) + '</span><span>' + (article.reading_minutes || 1) + ' мин чтения</span></div>' +
       (article.summary ? '<p class="article-lead">' + esc(article.summary) + '</p>' : '') +
       '<div class="article-content">' + documentHtml(article.content, article.photos, false) + '</div>' +
       '<div class="article-end" aria-hidden="true">◆</div></article>';

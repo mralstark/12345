@@ -98,9 +98,11 @@ async function renderReports(gen) {
   const option = ([value,label]) => '<option value="' + esc(String(value)) + '">' + esc(label) + '</option>';
   const destination = reportDestination();
   const returnLabel = destination.cell ? 'К ячейке' : ({finance:'К операциям', cells:'К ячейкам', funding:'К планам и выдачам',
-    analytics:'К аналитике', dashboard:'К сводке', regions:'К регионам'})[destination.tab] || 'Назад';
-  setView('<header class="screen-heading"><h1>' + (cellOnly ? 'Отчёт по операциям' : 'Отчёты') + '</h1></header>' +
-    '<button class="btn btn--small btn--ghost guide-back" id="reportBack">' + tabIcon('arrowLeft') + esc(returnLabel) + '</button>' +
+    analytics:'К аналитике', dashboard:'К сводке', regions:'К регионам', members:'К составу', events:'К событиям',
+    tasks:'К задачам', documents:'К документам', news:'К новостям', messenger:'К чатам'})[destination.tab] || 'Назад';
+  setView('<header class="screen-heading report-heading">' +
+    '<button type="button" class="btn-icon" id="reportBack" aria-label="' + esc(returnLabel) + '" title="' + esc(returnLabel) + '">' +
+    tabIcon('arrowLeft') + '</button><h1>' + (cellOnly ? 'Отчёт по операциям' : 'Отчёты') + '</h1></header>' +
     '<section class="card report-form"><div class="report-form__fields"><div class="field"><label for="rpKind">Что скачать</label><select id="rpKind" aria-describedby="rpHelp">' +
     kinds.map(option).join('') + '</select></div>' +
     '<div class="field" id="rpModeField" hidden><label for="rpMode">Содержание отчёта</label><select id="rpMode">' +
@@ -171,8 +173,16 @@ async function renderReports(gen) {
     displayCell(); availability();
     if (cellStatus === 'missing') cell.disabled = false;
   }
-  function update(event) {
+  let prepared = null;
+  function clearPrepared() {
     clearTimeout(reportExpiryTimer);
+    if (!prepared) return;
+    prepared.link.replaceWith(prepared.button);
+    prepared.other.classList.remove('btn--ghost');
+    prepared = null;
+  }
+  function update(event) {
+    clearPrepared();
     result.replaceChildren();
     const k = kind.value, all = region.querySelector('[value="all"]');
     if (all) {
@@ -209,15 +219,10 @@ async function renderReports(gen) {
     if (busy || buildButton.disabled) return;
     const c = criteria(), rid = c.region === 'all' ? null : Number(c.region);
     if (c.kind === 'funding' && !/^(20\d{2}|2100)-(0[1-9]|1[0-2])$/.test(c.month)) { month.focus(); toast('Выберите месяц плана'); return; }
-    const prepared = result.querySelector('#rpDownload');
-    if (prepared?.dataset.format === format) {
-      prepared.focus();
-      prepared.click();
-      return;
-    }
+    clearPrepared();
     const label = format === 'pdf' ? 'PDF' : c.kind === 'finance' ? 'CSV' : 'Excel';
     const selectedButton = format === 'pdf' ? pdf : buildButton;
-    busy = true; availability(); clearTimeout(reportExpiryTimer);
+    busy = true; availability();
     selectedButton.setAttribute('aria-busy','true');
     selectedButton.textContent = 'Готовим ' + label + '…';
     result.innerHTML = '<span class="sr-only" role="status">Готовим ' + label + '…</span>';
@@ -232,17 +237,27 @@ async function renderReports(gen) {
       const description = [selectedText(kind), selectedText(region), c.kind === 'funding' ? c.month : c.kind === 'cells'
         ? [selectedText(mode), c.region === 'all' ? '' : selectedText(cell), dateRu(todayIsoLocal())].filter(Boolean).join(' · ')
         : c.periodLabel || selectedText(period)].filter(Boolean).join(' · ');
-      result.innerHTML = '<p><strong>Файл готов</strong><br>' + esc(description) + '</p><a class="btn" id="rpDownload" href="' + esc(new URL(file.url,location.origin).href) +
-        '" download="' + esc(file.filename) + '">' + tabIcon('download') + 'Скачать файл ' + label + '</a>';
-      const link = field('rpDownload');
-      link.dataset.format = format;
+      const link = document.createElement('a');
+      link.className = 'btn';
+      link.id = 'rpDownload';
+      link.href = new URL(file.url,location.origin).href;
+      link.download = file.filename;
+      link.innerHTML = tabIcon('download') + 'Скачать ' + label;
+      link.setAttribute('aria-describedby', 'rpResult');
       const lifetime = Number(file.expires_in ?? 600) * 1000;
       const expiry = Date.now() + Math.max(0, lifetime - Math.min(5000, lifetime / 10));
       wireDownloadLink(link, file, expiry);
+      // Keep one action per format. The prepared file replaces its own button.
+      prepared = {link, button:selectedButton, other:selectedButton === pdf ? buildButton : pdf};
+      prepared.other.classList.add('btn--ghost');
+      selectedButton.replaceWith(link);
+      result.innerHTML = '<p class="row__sub"><strong>Файл ' + label + ' готов</strong> · ' + esc(description) + '</p>';
       function expire() {
-        if (!current() || !result.contains(link)) return;
-        result.innerHTML = '<p>Срок скачивания истёк.</p><button type="button" class="btn" id="rpRenew">Подготовить заново</button>';
-        result.querySelector('button').onclick = () => build(format);
+        if (!current() || prepared?.link !== link) return;
+        const restoreFocus = document.activeElement === link;
+        clearPrepared();
+        result.textContent = 'Срок скачивания истёк. Выберите формат ещё раз.';
+        if (restoreFocus) selectedButton.focus({preventScroll:true});
       }
       reportExpiryTimer = setTimeout(expire, Math.max(0, expiry - Date.now()));
       link.addEventListener('click', event => {
