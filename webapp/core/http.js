@@ -1,3 +1,4 @@
+import { takeSignal } from '../platform/diagnostics.js';
 import {
   tg,
   vkMini
@@ -116,6 +117,10 @@ async function api(path, options) {
   // Two albums can have files with identical metadata. When the form provides
   // an intent key, separate distinct submissions even if the body looks alike.
   const messaging = path.startsWith('/messenger/');
+  if (method === 'GET' && !blobResponse && state.me?.id && !state.me.impersonated_by) {
+    const signal = takeSignal();
+    if (signal) opts.headers['X-Cabinet-Signal'] = signal;
+  }
   const browserAccount = !vkMini && !tg?.initData ? state.me?.id : null;
   const fingerprint = mutating && !ledgerWrite && !messaging
     ? JSON.stringify([method, path, browserAccount, opts.headers['Idempotency-Key'] || '', requestBodyFingerprint(opts.body)]) : null;
@@ -140,6 +145,8 @@ async function api(path, options) {
     }
     opts.signal = controller.signal;
     const timeout = setTimeout(() => controller.abort(), mutating || blobResponse ? 120000 : 30000);
+    const startup = window.CabinetStartup;
+    if (mutating && startup) startup.pendingWrites = (startup.pendingWrites || 0) + 1;
     try {
       const response = await fetch('/api' + path, opts);
       if (browserAccountChanged || (browserAccount && response.headers.get('X-Cabinet-Session-Changed') === '1')) {
@@ -164,19 +171,26 @@ async function api(path, options) {
       }
       const data = response.status === 204 ? null : await (blobResponse ? response.blob() : response.json());
       if (browserAccountChanged) throw changedAccountError();
-      if (mutating && state.me && !messaging && !['/me/seen', '/character/me/seen', '/ball/course/progress'].includes(path)) scheduleCountersRefresh();
+      if (mutating && state.me && !messaging && !['/me/seen', '/me/notifications', '/character/me/seen', '/ball/course/progress'].includes(path)) scheduleCountersRefresh();
       if (path === '/auth/browser/logout') forgetMessengerAccount();
       return data;
     } catch (error) {
       if (browserAccountChanged) throw changedAccountError();
       if (controller.signal.aborted) {
-        throw new Error(mutating
+        const timeoutError = new Error(mutating
           ? 'Ответ не получен вовремя. Проверьте результат в разделе перед повторным действием.'
           : 'Сервер не ответил вовремя. Проверьте соединение и попробуйте снова.');
+        timeoutError.network = !mutating && !callerSignal?.aborted;
+        throw timeoutError;
       }
-      if (error instanceof TypeError) throw new Error('Соединение прервалось. Проверьте интернет и попробуйте снова.');
+      if (error instanceof TypeError) {
+        const interrupted = new Error('Соединение прервалось. Проверьте интернет и попробуйте снова.');
+        interrupted.network = !mutating;
+        throw interrupted;
+      }
       throw error;
     } finally {
+      if (mutating && startup) startup.pendingWrites--;
       clearTimeout(timeout);
       if (callerSignal) callerSignal.removeEventListener('abort', cancel);
     }
@@ -187,7 +201,7 @@ async function api(path, options) {
     // These controls can go A → B → A. Coalesce only concurrent requests,
     // since replaying a completed response would skip the last change.
     if (/^\/news\/\d+\/reactions$/.test(path) || (method === 'PUT' && /^\/events\/\d+\/(attendance|rsvp)$/.test(path)) ||
-        (method === 'PATCH' && (path === '/profile/me' || /^\/events\/\d+$/.test(path)))) {
+        (method === 'PATCH' && (path === '/profile/me' || path === '/me/notifications' || /^\/events\/\d+$/.test(path)))) {
       const release = () => { if (recentMutations.get(fingerprint) === entry) recentMutations.delete(fingerprint); };
       promise.then(release, release);
     } else promise.catch(() => { if (recentMutations.get(fingerprint) === entry) recentMutations.delete(fingerprint); });
@@ -251,8 +265,9 @@ function download(path, fallbackName, onDownloadRequested) {
       period: source.searchParams.get('period') || 'year', offset: Number(source.searchParams.get('offset') || 0),
     };
     else throw new Error('Неизвестный тип файла');
-    toast('Подготавливаю файл…');
-    const file = await api('/downloads/prepare', { method: 'POST', body: payload });
+    const preparing = toast('Подготавливаю файл…');
+    const file = await api('/downloads/prepare', { method: 'POST', body: payload })
+      .finally(() => preparing.remove());
     if (generation !== viewGen) return;
     const href = new URL(file.url, location.origin).href;
     modal('Файл готов', '<p>Ссылка действует 10 минут.</p>' +

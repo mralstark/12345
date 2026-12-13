@@ -4,6 +4,7 @@ import {
 import {
   STALE_RENDER
 } from "../core/navigation.js";
+import { feedback } from '../platform/experience.js';
 
 
 function esc(value) {
@@ -182,6 +183,7 @@ function fail(error, control) {
     ? message : 'Не удалось выполнить действие. Повторите попытку.';
   if (!control) { toast(text); return; }
   if (!control.isConnected) return;
+  feedback('error');
   const dialog = control.closest('.modal');
   let status = dialog?.querySelector('.action-error');
   if (!status) {
@@ -196,6 +198,7 @@ function fail(error, control) {
 function fieldError(id, message) {
   const input = document.getElementById(id);
   if (!input) { toast(message); return; }
+  feedback('error');
   let error = document.getElementById(id + 'Error');
   if (!error) {
     error = document.createElement('p'); error.id = id + 'Error';

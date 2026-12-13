@@ -2,6 +2,8 @@ import {
   THEME_KEY, applyTheme, setThemeChoice,
   themeChoice
 } from "../platform/bridge.js";
+import { feedback, preferenceRows, wirePreferences } from "../platform/experience.js";
+import { openReminders } from './notifications.js';
 import {
   loginSettings, state,
   tabIcon
@@ -102,6 +104,9 @@ async function renderProfile(gen) {
   }
   document.getElementById('pEdit').onclick = () => edit();
   const body = document.getElementById('profileTabBody');
+  wirePreferences(body);
+  const reminders = body.querySelector('#profileReminders');
+  if (reminders) reminders.onclick = openReminders;
   body.querySelectorAll('[data-edit-contact]').forEach(button => {
     button.onclick = () => edit(button.dataset.editContact);
   });
@@ -139,7 +144,10 @@ function myAboutHtml(profile) {
     '</div><div class="card__note">Контакты видны руководству.</div>') +
     (profile.education?.length ? section('Учёба', '<div class="card card--rows">' + rowsHtml(profile.education) + '</div>') : '') +
     section('Оформление', '<div class="chips profile-theme" id="profileAppearance" data-glass-segments="appearance" ' +
-      'role="group" aria-label="Тема оформления">' + appearance + '</div>') +
+      'role="group" aria-label="Тема оформления">' + appearance + '</div>' + preferenceRows()) +
+    (state.me?.can_set_reminders
+      ? '<button type="button" class="profile-setting profile-login" id="profileReminders" aria-haspopup="dialog">' +
+        tabIcon('bell') + '<span>Напоминания</span>' + tabIcon('chevron') + '</button>' : '') +
     (state.authOptions?.vk || state.authOptions?.vk_mini
       ? '<button type="button" class="profile-setting profile-login" id="profileLoginSettings" aria-haspopup="dialog">' +
         tabIcon('key') + '<span>Способы входа</span>' + tabIcon('chevron') + '</button>' : '');
@@ -474,6 +482,7 @@ function wireProfileFields(profile, gen, draft, initial) {
         rememberProfileDraft(null);
         state.profileEdit = false;
         if (viewingProfile()) {
+          feedback('success');
           toast('Профиль сохранён');
           startRender(renderProfile);
         }

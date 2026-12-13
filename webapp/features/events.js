@@ -1,3 +1,5 @@
+import { bindCardActions, copyCardLink } from '../ui/card-actions.js';
+import { feedback as tactileFeedback } from '../platform/experience.js';
 import {
   enterMessenger, messengerOwner, needRegion, renderTab, state, tabIcon,
   view
@@ -577,6 +579,29 @@ async function renderParticipantEvents(gen) {
     if (found) participantEventCard(found, updateAnswer);
   };
 
+  bindCardActions(list, '[data-my-event]', row => {
+    const event = items.find(item => item.id === Number(row.dataset.myEvent));
+    if (!event) return;
+    const actions = [];
+    if (drawCalendar) actions.push(['Показать в календаре', () => {
+      const month = new Date(event.date + 'T00:00:00');
+      month.setDate(1);
+      state.myEventsCalendarMonth = month;
+      drawCalendar();
+      const day = calendar.querySelector('[data-cal-day="' + CSS.escape(event.date) + '"]');
+      day?.focus({preventScroll:true});
+      day?.scrollIntoView({block:'center', behavior:matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'});
+    }]);
+    if (navigator.clipboard?.writeText) actions.push(['Скопировать ссылку', () => copyCardLink('event', event.id)]);
+    return {title:event.title, actions};
+  });
+  if (state.pendingEventLink?.scope === scope && gen === viewGen) {
+    const linked = items.find(event => event.id === state.pendingEventLink.id);
+    state.pendingEventLink = null;
+    if (linked) participantEventCard(linked, updateAnswer);
+    else toast('Событие недоступно');
+  }
+
   // Встречи доступны, пока календарь ждёт дополнительные сроки задач.
   deadlines = await deadlinesRequest;
   if (gen !== viewGen || screenScopeKey() !== scope || !calendar.isConnected) return;
@@ -741,7 +766,9 @@ function participantEventCard(event, updateAnswer, back = closeModal) {
             details.innerHTML = detailsHtml();
           }
           cleared = result.cleared;
+          if (current() && event.status === 'planned' && !rsvpRecoveries.has(key)) tactileFeedback('success');
         } catch (error) {
+          if (current()) tactileFeedback('error');
           if (screenScopeKey() === scope && error === unavailableRsvp) {
             unavailableEventSnapshots.add(event);
             updateAnswer(event, event.going, null);

@@ -19,6 +19,34 @@
 
   let versionRequest;
   let offered = '';
+  let releaseNotice;
+  const edited = new WeakSet();
+  function recordChange({target}) {
+    if (target.matches?.('input:not([type=search]),textarea,select,[contenteditable=true]')) edited.add(target);
+  }
+  document.addEventListener('input', recordChange, true);
+  document.addEventListener('change', recordChange, true);
+  function unfinished() {
+    if (startup.pendingWrites) return true;
+    return [...document.querySelectorAll('input,textarea,select,[contenteditable=true]')].some(field => {
+      if (field.type === 'file') return field.files.length > 0;
+      if (!edited.has(field)) return false;
+      if (field.type === 'checkbox' || field.type === 'radio') return field.defaultChecked !== field.checked;
+      if (field.isContentEditable) return Boolean(field.textContent.trim());
+      if (field.tagName === 'SELECT') return [...field.options].some(o => o.selected !== o.defaultSelected);
+      return field.value !== field.defaultValue;
+    });
+  }
+  // Keep the offer in the reading order. Never cover navigation, the
+  // editor, or its save button, even if a dialog opens during the check.
+  function positionNotice() {
+    if (!releaseNotice) return;
+    const dialog = document.querySelector('#modalRoot .modal-backdrop:not([inert]) .modal');
+    if (dialog) dialog.append(releaseNotice);
+    else document.getElementById('view')?.before(releaseNotice);
+  }
+  const modalRoot = document.getElementById('modalRoot');
+  if (modalRoot) new MutationObserver(positionNotice).observe(modalRoot, {childList:true});
   async function checkRelease(afterAssetFailure = false) {
     if (!version || document.hidden) return;
     try {
@@ -30,17 +58,22 @@
       }
       const next = await versionRequest;
       if (!next || next === version || document.hidden) return;
-      const previous = document.querySelector('.release-notice');
+      const previous = releaseNotice;
       if (next === offered && (!afterAssetFailure || previous)) return;
       offered = next;
       const notice = document.createElement('aside');
       notice.className = 'release-notice';
       notice.setAttribute('aria-label','Обновление кабинета');
       const message = document.createElement('span');
+      message.setAttribute('role','status');
       message.textContent = 'Доступна новая версия кабинета.';
       const update = document.createElement('button');
       update.type = 'button'; update.textContent = 'Обновить';
       update.onclick = () => {
+        if (unfinished()) {
+          message.textContent = startup.pendingWrites ? 'Дождитесь сохранения.' : 'Сначала сохраните изменения или закройте форму.';
+          return;
+        }
         if (!window.confirm('Сохраните незавершённый ввод. Перезагрузить кабинет сейчас?')) return;
         const url = new URL(location.href);
         url.searchParams.set('_r', next);
@@ -48,10 +81,11 @@
       };
       const later = document.createElement('button');
       later.type = 'button'; later.textContent = 'Позже';
-      later.onclick = () => notice.remove();
+      later.onclick = () => { releaseNotice = null; notice.remove(); };
       previous?.remove();
       notice.append(message, update, later);
-      document.body.append(notice);
+      releaseNotice = notice;
+      positionNotice();
     } catch { /* Offline sessions can keep working on the currently loaded release. */ }
   }
   startup.assetFailed = () => checkRelease(true);

@@ -46,6 +46,46 @@ async function start(browser, account, width, scale=1) {
   return {context,page,errors,firstMs,jsMs};
 }
 
+async function checkReminders(page, picture) {
+  const endpoint = origin + '/api/me/notifications';
+  const open = page.locator('#profileReminders');
+  const dialog = page.getByRole('dialog', {name:'Напоминания в Telegram'});
+  const event = dialog.getByRole('switch', {name:'События за сутки'});
+  const tasks = dialog.getByRole('switch', {name:'Сроки и просрочки задач'});
+  const request = method => page.waitForResponse(item =>
+    item.url() === endpoint && item.request().method() === method);
+  const load = async () => {
+    const [response] = await Promise.all([request('GET'), open.click()]);
+    assert.equal(response.status(), 200);
+    await event.waitFor();
+    assert.equal(await dialog.getByRole('switch').count(), 2);
+    assert.equal(await tasks.getAttribute('aria-checked'), 'true');
+  };
+  const close = async () => {
+    await dialog.getByRole('button', {name:'Закрыть', exact:true}).click();
+    await dialog.waitFor({state:'hidden'});
+  };
+  const toggle = async enabled => {
+    const [response] = await Promise.all([request('PATCH'), event.click()]);
+    assert.equal(response.status(), 200);
+    assert.deepEqual(response.request().postDataJSON(), {category:'events', enabled});
+    await dialog.locator('[data-reminder="events"][aria-checked="' + enabled + '"]').waitFor();
+  };
+  await load();
+  assert.equal(await event.getAttribute('aria-checked'), 'true');
+  // Repeat a prior choice quickly enough to catch stale mutation responses.
+  await toggle(false);
+  await toggle(true);
+  await toggle(false);
+  await close();
+  await load();
+  assert.equal(await event.getAttribute('aria-checked'), 'false');
+  await picture(page, 'participant-reminders');
+  await toggle(true);
+  await close();
+  return {persisted:true, independent:true, rapidToggle:true};
+}
+
 async function checkDocumentRetry(page) {
   const endpoint = origin + '/api/documents';
   const [listing] = await Promise.all([
@@ -222,6 +262,7 @@ async function main() {
             await destination(page,'profile','Профиль');
             await page.getByRole('button',{name:'Изменить профиль'}).waitFor();
             await picture(page,'participant-profile');
+            results.reminders = await checkReminders(page, picture);
           } else if(['leader','federal','coordinator','cell-leader','superuser'].includes(role)){
             await openAccountAction(page, 'switch');
             const sheet=page.getByRole('dialog'); await sheet.waitFor();

@@ -392,6 +392,7 @@ async def events(
         if result.get("events") or result.get("reset"):
             return result
         await session.commit()  # release the connection during the bounded wait
+        request.state.poll_wait_seconds = wait
         deadline = asyncio.get_running_loop().time() + wait
         while (remaining := deadline - asyncio.get_running_loop().time()) > 0:
             try:

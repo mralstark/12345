@@ -1,4 +1,4 @@
-"""Refuse old readers incompatible with drafts, identities or encrypted storage."""
+"""Refuse a rollback that would ignore opt-outs or expose incompatible data."""
 import ast
 import asyncio
 import hashlib
@@ -31,11 +31,39 @@ def archive_supports_web_identities(path):
         return source is not None and b'resolve_user_by_id' in source.read()
 
 
+def archive_honors_notification_preferences(path):
+    """Read the archived notifier's compatibility declaration without importing it."""
+    with tarfile.open(path, "r:gz") as archive:
+        member = next((item for item in archive if item.name.removeprefix("./") == "services/notifier.py"), None)
+        if member is None or not member.isfile():
+            return False
+        try:
+            tree = ast.parse(archive.extractfile(member).read().decode("utf-8-sig"))
+            for node in tree.body:
+                if (isinstance(node, ast.Assign) and len(node.targets) == 1
+                        and isinstance(node.targets[0], ast.Name)
+                        and node.targets[0].id == "NOTIFICATION_PREFERENCE_CATEGORIES"):
+                    categories = ast.literal_eval(node.value)
+                    return isinstance(categories, (tuple, list)) and {"events", "tasks", "birthdays"} <= set(categories)
+        except (ValueError, TypeError, SyntaxError, UnicodeError):
+            return False
+    return False
+
+
 async def safe_to_restore(path, *, before_messaging_inventory=False):
     filters_drafts = archive_filters_drafts(path)
     supports_web = archive_supports_web_identities(path)
     async with engine.connect() as conn:
         tables = await conn.run_sync(lambda c:set(inspect(c).get_table_names()))
+        # Both recovery paths restart the previous bot after switching code.
+        if "notification_preferences" in tables:
+            opted_out = await conn.scalar(text(
+                "SELECT 1 FROM notification_preferences "
+                "WHERE events IS FALSE OR tasks IS FALSE OR birthdays IS FALSE LIMIT 1"
+            ))
+            if opted_out and not archive_honors_notification_preferences(path):
+                print("Rollback refused: previous notifier cannot honor saved reminder opt-outs")
+                return False
         if "data_encryption_state" in tables and (await conn.execute(text("SELECT 1 FROM data_encryption_state LIMIT 1"))).first():
             with tarfile.open(path, "r:gz") as archive:
                 names = {name.removeprefix("./") for name in archive.getnames()}
@@ -91,7 +119,7 @@ async def main():
     finally:
         await engine.dispose()
     if not safe:
-        print("Rollback refused: previous code is incompatible with drafts, identities or the encrypted field inventory")
+        print("Rollback refused: check reminder preferences, drafts, identities and the encrypted field inventory")
         raise SystemExit(1)
 
 

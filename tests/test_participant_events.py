@@ -4,6 +4,7 @@
 ::list_my_events, set_rsvp)."""
 
 from datetime import timedelta
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -92,15 +93,19 @@ async def test_participant_rsvp_reflected_for_organizer(client, world, participa
 
 
 async def test_rsvp_confirms_before_telegram_notification(client, world, participant, monkeypatch):
+    monkeypatch.setattr("config.WEBAPP_URL", "https://cabinet.test")
     login(world["leader_moscow"])
     event = await _make_event(client, world["moscow"].id)
     login(participant)
     order = []
 
-    async def notify(telegram_id, message):
+    async def notify(telegram_id, message, *, reply_markup):
         order.append("telegram")
         assert telegram_id == participant.telegram_id
         assert event["title"] in message
+        button = reply_markup.inline_keyboard[0][0]
+        assert button.text == "Открыть событие"
+        assert parse_qs(urlsplit(button.web_app.url).query)["event"] == [str(event["id"])]
 
     async def observe_response(scope, receive, send):
         async def send_and_record(message):

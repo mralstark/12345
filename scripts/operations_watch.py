@@ -15,6 +15,9 @@ from urllib.parse import urlsplit
 from utils.bot_health import read_health, readiness_issues
 
 
+API_PROBES = {"/healthz": "https-health", "/readyz": "https-readiness"}
+
+
 def tls_context():
     context = ssl.create_default_context()
     context.minimum_version = ssl.TLSVersion.TLSv1_2
@@ -25,18 +28,29 @@ def health_url(url):
     connection = None
     try:
         parsed = urlsplit(url)
-        if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+        if (parsed.scheme != "https" or not parsed.hostname or parsed.port == 0
+                or parsed.username is not None or parsed.password is not None
+                or parsed.path not in API_PROBES or parsed.query or parsed.fragment):
             return False
         connection = http.client.HTTPSConnection(parsed.hostname, parsed.port or 443,
                                                 timeout=8, context=tls_context())
-        connection.request("GET", parsed.path or "/")
+        connection.request("GET", parsed.path)
         response = connection.getresponse()
-        return response.status == 200 and json.loads(response.read(1024)) == {"status": "ok"}
+        if response.status != 200:
+            return False
+        body = response.read(1025)
+        return len(body) <= 1024 and json.loads(body) == {"status": "ok"}
     except (OSError, ValueError, http.client.HTTPException):
         return False
     finally:
         if connection is not None:
             connection.close()
+
+
+def api_issues(webapp_url):
+    # Liveness can stay green while the API cannot read the encrypted database.
+    origin = (webapp_url or "").rstrip("/")
+    return [issue for path, issue in API_PROBES.items() if not health_url(origin + path)]
 
 
 def certificate_days(hostname):
@@ -111,8 +125,7 @@ def collect(backup_dir):
     for unit in ("bratstvo-api", "bratstvo-bot", "nginx", "postgresql"):
         if subprocess.run(["systemctl", "is-active", "--quiet", unit], timeout=5).returncode:
             issues.append("service:" + unit)
-    if not health_url((WEBAPP_URL or "").rstrip("/") + "/healthz"):
-        issues.append("https-health")
+    issues.extend(api_issues(WEBAPP_URL))
     try:
         if certificate_days(urlsplit(WEBAPP_URL).hostname) < 21:
             issues.append("tls-expiry")

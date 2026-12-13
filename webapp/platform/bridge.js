@@ -23,7 +23,6 @@ function applyLayoutWidth() {
 }
 applyLayoutWidth();
 window.addEventListener('resize', applyLayoutWidth);
-if (navigator.deviceMemory && navigator.deviceMemory <= 2) document.documentElement.classList.add('lightweight-glass');
 
 const THEME_KEY = 'bratstvo_theme';
 const systemLight = window.matchMedia('(prefers-color-scheme: light)');

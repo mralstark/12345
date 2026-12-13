@@ -214,7 +214,13 @@ async function geometry(page, scene, modal = false) {
         continue;
       }
       const iconRect = icon.getBoundingClientRect();
-      if (!close(centerX(iconRect), centerX(rect)) || !close(centerY(iconRect), centerY(rect))) {
+      const caption = button.querySelector('.tab__caption');
+      const labelRect = caption && visible(caption) ? caption.getBoundingClientRect() : null;
+      const contentY = labelRect ? (iconRect.top + labelRect.bottom) / 2 : centerY(iconRect);
+      if (labelRect && (!close(centerX(labelRect), centerX(rect)) || caption.scrollWidth > caption.clientWidth + 1)) {
+        problems.push('Подпись вкладки обрезана или смещена: ' + name);
+      }
+      if (!close(centerX(iconRect), centerX(rect)) || !close(contentY, centerY(rect))) {
         problems.push('Иконка смещена от центра кнопки: ' + name);
       }
     }

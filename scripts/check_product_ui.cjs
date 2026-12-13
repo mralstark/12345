@@ -166,6 +166,14 @@ async function scenario(browser, role, membership, width, variant = 'content', o
       BackButton: { isVisible: false, onClick(fn) {this.callback = fn;}, offClick() {}, show() { this.isVisible = true; }, hide() { this.isVisible = false; } },
     } };
   }, options.searchBack || '');
+  if (options.mode === 'preflight') await context.addInitScript(() => {
+    const calls = window.feedbackCalls = [];
+    window.Telegram.WebApp.HapticFeedback = {
+      selectionChanged() { calls.push('selection'); },
+      impactOccurred(kind) { calls.push(kind); },
+      notificationOccurred(kind) { calls.push(kind); },
+    };
+  });
   if (options.theme) await context.addInitScript(theme => localStorage.setItem('bratstvo_theme', theme), options.theme);
   const fixtureAccountCookie = 'fixture_cabinet_account';
   const setBrowserAccount = id => context.addCookies([
@@ -778,6 +786,10 @@ async function scenario(browser, role, membership, width, variant = 'content', o
   }
 
   async function runMicroInteractions() {
+    if (options.mode === 'preflight') return require('./check_preflight_ui.cjs')({page, context, settleMotion, goTab, origin});
+    if (options.mode === 'navigation-gestures') {
+      return require('./check_navigation_gestures.cjs')({page, context, settleMotion, goTab});
+    }
     if (options.themeSync) {
       const readGlass = () => page.evaluate(() => {
         const material = selector => {
@@ -1603,6 +1615,8 @@ async function scenario(browser, role, membership, width, variant = 'content', o
   try {
     if (microChecks) {
       for (const options of [
+        ...(browserEngine === 'chromium' ? [{mode:'navigation-gestures', width:390, searchBack:'telegram', reducedMotion:'no-preference'}] : []),
+        { mode:'preflight', width:390, searchBack:'telegram' },
         { mode:'home-shortcut', width:320, homeShortcut:true },
         { mode:'theme-telegram', width:390, searchBack:'telegram', themeSync:true },
         { mode:'private-loading', width:390, privateLoading:true },
@@ -1649,6 +1663,14 @@ async function scenario(browser, role, membership, width, variant = 'content', o
     if (!process.argv[3]) {
       results.push(await scenario(browser, 'participant', 'activist', 390, 'empty'));
       results.push(await scenario(browser, 'participant', 'activist', 390, 'error'));
+      if (browserEngine === 'chromium') {
+        for (const mode of ['preflight','navigation-gestures']) {
+          results.push(await scenario(browser, 'participant', 'activist', 390, 'content', {
+            mode, micro:true, longContent:true, searchBack:'telegram',
+            reducedMotion:mode === 'preflight' ? 'reduce' : 'no-preference',
+          }));
+        }
+      }
     }
     }
     const issues = results.flatMap(result => result.audits.flatMap(audit => [...audit.unnamed.map(target => ({ scenario: result.name, stage: audit.stage, type: 'unnamed', target })), ...audit.smallTargets.map(target => ({ scenario: result.name, stage: audit.stage, type: 'touch', ...target }))]));

@@ -6,6 +6,8 @@
 import asyncio
 import logging
 import json
+import re
+import time
 import uuid
 from contextlib import asynccontextmanager
 
@@ -177,10 +179,22 @@ async def check_cached_mutation_access(request: Request, body: bytes) -> JSONRes
     return None
 
 
+def _client_signal(raw: str) -> dict | None:
+    # This is optional telemetry, never an identity or a security decision.
+    match = re.fullmatch(r"(0|[1-9][0-9]{0,2}00)/(ok|runtime|promise)", raw)
+    if not match:
+        return None
+    ready_ms, problem = int(match[1]), match[2]
+    if ready_ms > 60000 or (ready_ms == 0 and problem == "ok"):
+        return None
+    return {"ready_ms": ready_ms or None, "problem": problem}
+
+
 @app.middleware("http")
 async def security_headers(request: Request, call_next):
     status_code = 500
-    operation = uuid.uuid4().hex if request.url.path.startswith("/api/messenger/") else None
+    operation = uuid.uuid4().hex if request.url.path.startswith("/api/") else None
+    started = time.monotonic()
     try:
         response = await idempotency_store.execute(
             request, call_next, authenticate=authenticate_cached_mutation, check_replay=check_cached_mutation_access,
@@ -188,6 +202,19 @@ async def security_headers(request: Request, call_next):
         status_code = response.status_code
     finally:
         actor_id = getattr(request.state, "audit_actor_id", None)
+        if operation:
+            elapsed = round((time.monotonic() - started) * 1000)
+            wait_ms = getattr(request.state, "poll_wait_seconds", 0) * 1000
+            if status_code >= 500 or elapsed >= 1500 + wait_ms:
+                # Only server-defined route templates can enter diagnostics.
+                route = getattr(request.scope.get("route"), "path", "unmatched")
+                audit_logger.warning("cabinet-api %s", json.dumps({
+                    "operation": operation, "route": route, "status": status_code, "elapsed_ms": elapsed,
+                }))
+            if actor_id is not None and request.method == "GET" and status_code == 200:
+                signal = _client_signal(request.headers.get("X-Cabinet-Signal", ""))
+                if signal:
+                    audit_logger.info("cabinet-client %s", json.dumps(signal))
         if (actor_id is not None and not getattr(request.state, "idempotency_replay", False)
                 and request.method in {"POST", "PUT", "PATCH", "DELETE"}):
             route = request.scope.get("route")

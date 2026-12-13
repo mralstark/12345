@@ -2,8 +2,11 @@ import os
 import time
 import ssl
 from pathlib import Path
+from unittest.mock import Mock, call, patch
 
-from scripts.operations_watch import backup_fresh, record_state, tls_context, health_url
+import pytest
+
+from scripts.operations_watch import api_issues, backup_fresh, record_state, tls_context, health_url
 from utils.bot_health import BotHealth
 
 
@@ -13,6 +16,44 @@ def test_monitor_requires_authenticated_modern_tls_and_https():
     assert context.check_hostname and context.verify_mode == ssl.CERT_REQUIRED
     assert health_url("file:///etc/passwd") is False
     assert health_url("http://example.test/healthz") is False
+
+
+@pytest.mark.parametrize("health,ready,expected", [
+    (200, 200, []),
+    (200, 503, ["https-readiness"]),
+    (500, 200, ["https-health"]),
+    (502, 302, ["https-health", "https-readiness"]),
+])
+def test_monitor_probes_liveness_and_readiness_independently(health, ready, expected):
+    with patch("scripts.operations_watch.http.client.HTTPSConnection") as https:
+        connection = https.return_value
+        connection.getresponse.side_effect = [
+            Mock(status=status, read=Mock(return_value=b'{"status":"ok"}'))
+            for status in (health, ready)
+        ]
+        assert api_issues("https://cabinet.example.test:8443/") == expected
+        assert [item.args for item in https.call_args_list] == [("cabinet.example.test", 8443)] * 2
+        assert connection.request.call_args_list == [call("GET", "/healthz"), call("GET", "/readyz")]
+        assert connection.close.call_count == 2
+
+
+@pytest.mark.parametrize("body", [
+    b'{"status":"unavailable"}', b"<html>not an API</html>", b'{"status":"ok"}' + b" " * 1024,
+])
+def test_monitor_rejects_invalid_ready_response(body):
+    with patch("scripts.operations_watch.http.client.HTTPSConnection") as https:
+        response = https.return_value.getresponse.return_value
+        response.status = 200
+        response.read.return_value = body
+        assert not health_url("https://cabinet.example.test/readyz")
+
+
+def test_monitor_never_probes_another_path_or_sends_credentials():
+    with patch("scripts.operations_watch.http.client.HTTPSConnection") as https:
+        for origin in (None, "https://user@cabinet.example.test", "https://cabinet.example.test/other",
+                       "https://cabinet.example.test/?query", "https://cabinet.example.test/#fragment"):
+            assert api_issues(origin) == ["https-health", "https-readiness"]
+        https.assert_not_called()
 
 
 def test_backup_age_and_authentication_are_both_required(tmp_path):

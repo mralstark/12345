@@ -1,0 +1,13 @@
+/* Keep the lifted page inside the visual viewport while the finger moves. */
+html:has([data-back-swipe]) { overflow-x: clip; }
+[data-back-swipe] {
+  transform: translate3d(var(--back-swipe-x), 0, 0);
+  will-change: transform;
+}
+@media (max-width: 767px) {
+  .modal__grabber { touch-action: pinch-zoom; }
+  .modal__header { touch-action: pan-x pinch-zoom; }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-back-swipe] { transform: none; will-change: auto; }
+}

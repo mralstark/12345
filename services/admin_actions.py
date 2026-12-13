@@ -49,6 +49,7 @@ from database.models import (
     NewsPost,
     NewsReaction,
     NewsView,
+    NotificationPreference,
     QuestActivity,
     SectionRead,
     Region,
@@ -506,6 +507,7 @@ EXCLUDE_HANDLES_USER_REFS = frozenset({
     "news_views.user_id",
     "quest_activity.actor_user_id",
     "section_reads.user_id",
+    "notification_preferences.user_id",
     "tasks.from_user_id",
     "tasks.to_user_id",
     "documents.author_id",
@@ -633,6 +635,7 @@ async def exclude_member(
         await _delete_all(session, NewsReaction, NewsReaction.user_id == user.id)
         await _delete_all(session, NewsView, NewsView.user_id == user.id)
         await _delete_all(session, SectionRead, SectionRead.user_id == user.id)
+        await _delete_all(session, NotificationPreference, NotificationPreference.user_id == user.id)
         await _delete_all(session, QuestActivity, QuestActivity.actor_user_id == user.id)
         for task in (
             await session.execute(select(Task).where((Task.from_user_id == user.id) | (Task.to_user_id == user.id)))
