@@ -87,6 +87,7 @@
       contextBar = el('div', 'chat-context');
     const attachments = el('div', 'chat-tags'),
       composeState = el('div', 'chat-compose-state'),
+      replyQuote = el('small', 'chat-reply-quote'),
       note = status(),
       confirmation = status(),
       lengthNotice = el('p', 'chat-status'),
@@ -172,6 +173,7 @@
         const label = el('div', 'chat-room-name');
         const identity = el('div', 'chat-room-identity');
         headingAvatar = el('span', 'chat-avatar');
+        headingAvatar.classList.add('chat-avatar--' + room.id % 4);
         headingAvatar.setAttribute('aria-hidden', 'true');
         headingText = el('h2');
         headingText.tabIndex = -1;
@@ -185,8 +187,10 @@
         );
       }
       headingText.textContent = room.title || ctx.kinds[room.kind] || 'Разговор';
+      headingText.title = headingText.textContent;
       headingAvatar.textContent = initials(headingText.textContent);
       subtitle.textContent = ctx.kinds[room.kind] || 'Разговор';
+      subtitle.classList.remove('chat-presence');
       contextBar.replaceChildren();
       contextBar.hidden = true;
       if (room.kind === 'task' && room.task) {
@@ -337,6 +341,7 @@
     }
     function renderLines({stick = false, focusId = null} = {}) {
       if (!valid()) return;
+      if (draft.reply) updateReplyQuote();
       if (draft.pending && messages.some((m) =>
         m.author_id === ctx.actor && m.client_message_id === draft.pending.client_message_id)) {
         pendingLine.hidden = true;
@@ -414,6 +419,7 @@
           if (when) time.dateTime = when.toISOString();
           footer.append(time);
           if (m.edited_at && !m.deleted) footer.append(el('span', '', 'Изменено'));
+          else if (bubble.lastElementChild?.classList.contains('chat-body')) bubble.classList.add('chat-bubble--text');
           if (m.author_id === ctx.actor && !m.deleted) {
             const state = delivery[m.delivery] ? m.delivery : 'sent';
             const label = delivery[state];
@@ -422,14 +428,15 @@
             receipt.append(ctx.icon(state === 'sent' ? 'check' : 'checks'), el('span', 'sr-only', label));
             footer.append(receipt);
           }
-          if (!m.deleted)
-            footer.append(
-              button('Действия с сообщением', () => messageMenu(m), {
-                className: 'chat-msg-actions',
-                icon: 'more',
-                iconOnly: true
-              })
-            );
+          if (!m.deleted) {
+            const actions = button('Действия с сообщением', () => messageMenu(m), {
+              className: 'chat-msg-actions',
+              icon: 'more',
+              iconOnly: true
+            });
+            actions.setAttribute('aria-haspopup', 'dialog');
+            footer.append(actions);
+          }
           bubble.append(footer);
           if (!m.deleted && m.reactions?.length) {
             const reacts = el('div', 'chat-reactions');
@@ -558,6 +565,7 @@
         if (!valid()) return;
         const present = members.items || [];
         const online = room.kind === 'direct' ? 'В сети' : 'В сети · ' + present.length;
+        subtitle.classList.toggle('chat-presence', present.length > 0);
         subtitle.textContent = present.some((member) => member.typing)
           ? 'Печатает…'
           : present.length
@@ -573,6 +581,7 @@
           const atEnd = nearBottom() && !historyMode;
           if (events.reset) {
             messages = [];
+            if (draft.reply) updateReplyQuote();
             historyKey = '';
             lines.replaceChildren();
             if (!document.hidden) notices.textContent = 'Обновляем историю…';
@@ -678,46 +687,98 @@
       const message = item && messages.find(m => m.id === Number(item.dataset.id));
       return message && lines.contains(item) ? {item, message} : null;
     }
-    lines.addEventListener('contextmenu', event => {
-      if (!pointerKeyboard.matches || !valid() || document.getSelection()?.toString()) return;
-      const target = targetedMessage(event);
-      if (!target || target.message.deleted) return;
-      event.preventDefault();
-      messageMenu(target.message);
-    }, {signal});
-    let replySwipe = null;
+    let replySwipe = null, holdTimer;
     function resetReplySwipe() {
+      clearTimeout(holdTimer);
       replySwipe?.item.style.removeProperty('--chat-reply-offset');
       replySwipe = null;
     }
-    lines.addEventListener('pointerdown', event => {
-      if (event.pointerType !== 'touch' || !event.isPrimary || draft.pending) return;
+    function currentMessageRow(id) {
+      // Delivery updates can replace the original bubble during a touch.
+      return lines.querySelector('li[data-id="' + Number(id) + '"]');
+    }
+    function openBubbleMenu(id, touch) {
+      if (!valid() || document.hidden || document.body.classList.contains('has-modal')) return;
+      const actions = currentMessageRow(id)?.querySelector('.chat-msg-actions');
+      if (!actions) return;
+      actions.focus({preventScroll: true});
+      actions.click();
+      if (!touch) return;
+      // The WebView may deliver the release click to an action underneath the
+      // finger in the newly opened sheet. A fresh press always starts normally.
+      const release = event => {
+        if (event.type === 'click') {
+          if (!event.isTrusted || !event.detail) return;
+          if (event.pointerId === touch.id ||
+              (Math.abs(event.clientX - touch.x) < 12 && Math.abs(event.clientY - touch.y) < 12)) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+          }
+        }
+        document.removeEventListener('click', release, true);
+        document.removeEventListener('pointerdown', release, true);
+      };
+      document.addEventListener('click', release, {capture:true, signal});
+      document.addEventListener('pointerdown', release, {capture:true, signal});
+    }
+    lines.addEventListener('contextmenu', event => {
       const target = targetedMessage(event);
-      if (!target || !canReply(target.message)) return;
+      if (!target || target.message.deleted || document.getSelection()?.toString()) return;
+      event.preventDefault();
+      const touch = replySwipe;
+      resetReplySwipe();
+      openBubbleMenu(target.message.id, touch);
+    }, {signal});
+    lines.addEventListener('keydown', event => {
+      if (!event.target.matches('.chat-msg-actions')) return;
+      if (event.key !== 'ContextMenu' && !(event.key === 'F10' && event.shiftKey)) return;
+      event.preventDefault();
+      event.target.click();
+    }, {signal});
+    lines.addEventListener('pointerdown', event => {
+      resetReplySwipe();
+      if (event.pointerType !== 'touch' || !event.isPrimary) return;
+      const target = targetedMessage(event);
+      if (!target || target.message.deleted) return;
       replySwipe = {...target, id: event.pointerId, x: event.clientX, y: event.clientY};
+      if (event.isTrusted) lines.setPointerCapture(event.pointerId);
+      holdTimer = setTimeout(() => {
+        const touch = replySwipe;
+        resetReplySwipe();
+        if (!document.getSelection()?.toString()) openBubbleMenu(target.message.id, touch);
+      }, 480);
     }, {signal});
     lines.addEventListener('pointermove', event => {
       if (replySwipe?.id !== event.pointerId) return;
       const left = replySwipe.x - event.clientX;
       const vertical = Math.abs(replySwipe.y - event.clientY);
+      if (Math.abs(left) > 8 || vertical > 8) clearTimeout(holdTimer);
       if (vertical > 15 && vertical > left) resetReplySwipe();
-      else if (left > 12) replySwipe.item.style.setProperty('--chat-reply-offset', -Math.min(left * .65, 50) + 'px');
-      else replySwipe.item.style.removeProperty('--chat-reply-offset');
+      else if (left > 12 && !draft.pending && canReply(replySwipe.message)) {
+        replySwipe.item.style.setProperty('--chat-reply-offset', -Math.min(left * .65, 50) + 'px');
+      } else replySwipe.item.style.removeProperty('--chat-reply-offset');
     }, {signal, passive: true});
     lines.addEventListener('pointerup', event => {
       if (replySwipe?.id !== event.pointerId) return;
       const {x, y, message} = replySwipe;
       resetReplySwipe();
-      if (!draft.pending && x - event.clientX >= 60 && Math.abs(y - event.clientY) <= 30) replyTo(message);
+      if (draft.pending || x - event.clientX < 60 || Math.abs(y - event.clientY) > 30) return;
+      const current = messages.find(candidate => candidate.id === message.id);
+      if (current && currentMessageRow(current.id)) replyTo(current);
     }, {signal});
     lines.addEventListener('pointercancel', resetReplySwipe, {signal});
+    lines.addEventListener('lostpointercapture', event => {
+      if (event.target === lines && replySwipe?.id === event.pointerId) resetReplySwipe();
+    }, {signal});
     function messageMenu(m) {
       dialog('Сообщение', (body, msg) => {
-        const tools = el('div', 'chat-options');
+        const tools = el('div', 'chat-options chat-message-options');
         body.append(tools);
-        const add = (name, action) => tools.append(button(name, action, {className: 'chat-option'}));
+        const add = (name, icon, action) => tools.append(button(name, action, {
+          className: icon === 'trash' ? 'chat-option chat-danger' : 'chat-option', icon
+        }));
         if (room.can_write && room.kind !== 'announcements') {
-          add('Ответить', () => {
+          add('Ответить', 'reply', () => {
             if (draft.pending) throw new Error('Сначала подтвердите предыдущую отправку.');
             ctx.closeModal(true);
             replyTo(m);
@@ -734,15 +795,15 @@
                 {className: 'chat-reaction'}
               )
             );
-          tools.append(emojis);
+          tools.prepend(emojis);
         }
         if (m.text)
-          add('Копировать текст', async () => {
+          add('Копировать текст', 'copy', async () => {
             await copy(m.text);
             ctx.closeModal(true);
             ctx.toast('Текст скопирован');
           });
-        add('Скопировать ссылку', async () => {
+        add('Скопировать ссылку', 'link', async () => {
           const url = new URL('/', location.origin);
           url.searchParams.set('conversation', room.id);
           url.searchParams.set('message', m.id);
@@ -751,14 +812,14 @@
           ctx.toast('Ссылка скопирована');
         });
         if (room.can_pin || room.can_manage || (room.kind === 'direct' && room.can_write))
-          add(m.pinned ? 'Открепить' : 'Закрепить', async () => {
+          add(m.pinned ? 'Открепить' : 'Закрепить', 'pin', async () => {
             await mutate('/messages/' + m.id + '/pin', m.pinned ? 'DELETE' : 'PUT');
             if (valid()) ctx.closeModal(true);
           });
         const age = Date.now() - (stamp(m.created_at)?.getTime() || 0);
         if (m.author_id === ctx.actor && room.can_write && age < 24 * 3600000) {
           if (room.kind !== 'announcements')
-            add('Редактировать', () => {
+            add('Редактировать', 'compose', () => {
               if (draft.pending || draft.text || draft.files?.length)
                 throw new Error('Сначала отправьте или очистите черновик.');
               ctx.closeModal(true);
@@ -770,7 +831,7 @@
               paintComposer();
               text.focus();
             });
-          add('Удалить для всех', () =>
+          add('Удалить для всех', 'trash', () =>
             confirm(
               'Удалить сообщение?',
               'В истории останется отметка об удалении.',
@@ -780,7 +841,7 @@
           );
         }
         if (m.author_id !== ctx.actor)
-          add('Пожаловаться', () =>
+          add('Пожаловаться', 'flag', () =>
             dialog('Жалоба на сообщение', (box) => {
               const reason = el('textarea');
               reason.rows = 3;
@@ -1174,6 +1235,13 @@
         if (valid()) paintComposer();
       }
     }
+    function updateReplyQuote() {
+      // Only show content from the room's current, authorized history slice.
+      const source = messages.find(message => message.id === draft.reply);
+      const quote = source && !source.deleted ? source.text || 'Вложение' : '';
+      replyQuote.textContent = Array.from(quote).slice(0, 100).join('');
+      replyQuote.hidden = !quote;
+    }
     function paintComposer() {
       composeState.replaceChildren();
       attachments.replaceChildren();
@@ -1228,8 +1296,15 @@
           button('Проверить и повторить', retry, {className: 'chat-link'})
         );
       } else if (draft.edit || draft.reply) {
+        const context = el('div', 'chat-compose-context');
+        context.append(el('span', '', draft.edit ? 'Редактирование' : 'Ответ на сообщение'));
+        if (draft.reply) {
+          updateReplyQuote();
+          context.append(replyQuote);
+        }
         composeState.append(
-          el('span', '', draft.edit ? 'Редактирование' : 'Ответ на сообщение'),
+          ctx.icon(draft.edit ? 'compose' : 'reply'),
+          context,
           button(
             'Отменить',
             () => {
@@ -1241,8 +1316,9 @@
               draft.reply = null;
               save();
               paintComposer();
+              text.focus({preventScroll: true});
             },
-            {className: 'chat-link'}
+            {className: 'chat-link', icon: 'close', iconOnly: true}
           )
         );
       }

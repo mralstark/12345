@@ -150,9 +150,15 @@ async function main() {
       });
       const replying = p.room.locator('.chat-compose-state');
       await replying.getByText('Ответ на сообщение', {exact:true}).waitFor();
+      assert.equal(await replying.locator('.chat-reply-quote').textContent(), reply + '\nВключу в повестку');
       await replying.getByRole('button', {name:'Отменить', exact:true}).click();
+      await replying.locator('.chat-reply-quote').waitFor({state:'detached'});
       const actions = await msgMenu(p, sample);
       await actions.getByRole('button', {name: '👍', exact: true}).click();
+      // The recipient may see the update before the sender finishes syncing.
+      // Finish both sides before the next scenario interrupts the sender's network.
+      await actions.waitFor({state: 'hidden'});
+      await findItem(p, sample).getByRole('button', {name: '👍 1', exact: true}).waitFor();
       await l.room.getByRole('button', {name: '👍 1', exact: true}).waitFor();
     });
     await check('M03/M09 · Потерянный ACK и перезагрузка', async () => {
@@ -408,7 +414,7 @@ async function main() {
         .getByRole('button', {name: 'Отправить на проверку', exact: true})
         .click();
       await p.page.getByRole('dialog').getByText('Задача отправлена на проверку',{exact:true}).waitFor();
-      await p.page.locator('#taskClose').click();
+      await p.page.locator('#modalCloseX').click();
       await p.page.getByRole('dialog').waitFor({state: 'hidden'});
       // Re-enter through the manager's summary, just as a reviewer would.
       // The untouched fixture task is still active, but was never submitted.
@@ -437,7 +443,7 @@ async function main() {
       await p.page.screenshot({path: path.join(out, 'task-return-reason.png')});
       await corrected.getByRole('button', {name: 'Отправить на проверку', exact: true}).click();
       await corrected.getByText('Задача отправлена на проверку',{exact:true}).waitFor();
-      await corrected.locator('#taskClose').click();
+      await corrected.locator('#modalCloseX').click();
       await corrected.waitFor({state: 'hidden'});
       const accept = await card(l);
       await accept.getByRole('button', {name: 'Одобрить выполнение', exact: true}).click();

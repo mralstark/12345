@@ -127,10 +127,10 @@ async function cellDetail(cellId, initialTab = 'members') {
   // стало: он пересказывал название окна (вуз, от которого ячейка и
   // произошла) и считал мероприятия, список которых лежит рядом.
   const tabsHtml = () =>
-    '<div class="chips cell__tabs">' +
+    '<div class="chips cell__tabs" data-glass-segments="cell" role="group" aria-label="Разделы ячейки">' +
     [['members', 'Состав · ' + cell.members_total], ['events', 'Мероприятия'], ['links', 'Соцсети']]
       .map(([id, label]) =>
-        '<button type="button" class="chip' + (tab === id ? ' chip--active' : '') + '" data-ctab="' + id + '">' +
+        '<button type="button" class="chip' + (tab === id ? ' chip--active' : '') + '" aria-pressed="' + (tab === id) + '" data-ctab="' + id + '">' +
         esc(label) + '</button>').join('') +
     '</div>';
 

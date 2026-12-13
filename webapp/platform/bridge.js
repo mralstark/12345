@@ -38,11 +38,29 @@ function applyTheme() {
   const theme = themeChoice === 'system' ? system : themeChoice;
   document.documentElement.dataset.theme = theme;
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.content = theme === 'light' ? '#fff0df' : '#110d0b';
+  const scene = theme === 'light' ? '#f2f2f2' : '#181818';
+  if (meta) meta.content = scene;
+  // Match the native areas above and below the WebView, including on overscroll.
+  if (tg?.initData && tg.isVersionAtLeast) {
+    try {
+      if (tg.isVersionAtLeast('6.1')) tg.setBackgroundColor?.(scene);
+      if (tg.isVersionAtLeast('6.9')) tg.setHeaderColor?.(scene);
+      if (tg.isVersionAtLeast('7.10')) tg.setBottomBarColor?.(scene);
+    } catch (_) { /* A host that lacks a colour API still gets the CSS theme. */ }
+  }
 }
 applyTheme();
 systemLight.addEventListener?.('change', applyTheme);
 tg?.onEvent?.('themeChanged', applyTheme);
+
+// Text fields match :focus-visible even on a tap. Preserve their keyboard
+// focus ring without drawing a second rim around a touch-activated search box.
+document.addEventListener('pointerdown', event => {
+  document.documentElement.toggleAttribute('data-touch-input', event.pointerType === 'touch');
+}, {capture: true, passive: true});
+document.addEventListener('keydown', event => {
+  if (event.key === 'Tab' || event.key === 'F6') document.documentElement.removeAttribute('data-touch-input');
+}, true);
 
 // Show the greeting only during a real wait for the first screen.
 // Fast launches should not even request a full-screen photograph.

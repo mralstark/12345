@@ -15,6 +15,95 @@ const browserEngine = process.env.PRODUCT_BROWSER || 'chromium';
 const borderlessChecks = process.env.PRODUCT_BORDERLESS_CHECK === '1';
 fs.mkdirSync(screenshotDir, { recursive: true });
 const cover = '<svg xmlns="http://www.w3.org/2000/svg" width="900" height="500"><rect width="900" height="500" fill="#302b22"/><path d="M0 450 900 80M100 500 900 170" stroke="#b49a68" stroke-width="2"/></svg>';
+const lensPhases = [0, .12, .18, .3, .44, .54, .66, .72, .84, .9, 1];
+
+function assertLensMotion(motion, label) {
+  assert(motion, `${label} must animate`);
+  assert.equal(motion.duration, 780, `${label} must use the previous dock timing`);
+  assert.deepEqual(motion.offsets, lensPhases, `${label} must keep the previous motion phases`);
+  assert(motion.transformOnly && motion.minimumOpacity < .9, `${label} must stretch and lighten without changing layout`);
+  assert(motion.arrivalScale >= 1.04 && motion.finalScale === 1, `${label} must grow briefly then settle at button size`);
+  assert(Math.hypot(motion.finalX - motion.initialX, motion.finalY - motion.initialY) > 5, `${label} must travel between buttons`);
+}
+
+async function observeSurfaceMotion(page) {
+  await page.evaluate(() => {
+    const animate = Element.prototype.animate;
+    window.fixtureSurfaceMotions = [];
+    Element.prototype.animate = function (frames, options) {
+      const target = this.matches('#view') ? 'page' : this.matches('.page-cover') ? 'cover' :
+        this.matches('.modal') ? 'sheet' : this.matches('.tabs__marker') ? 'dock' :
+        this.matches('.segment-selection') ? 'segment' : null;
+      if (target) {
+        const first = new DOMMatrixReadOnly(frames[0].transform);
+        const last = new DOMMatrixReadOnly(frames.at(-1).transform);
+        const ghost = document.querySelector('.page-ghost');
+        const previousPage = ghost?.querySelector('.page-ghost__page');
+        let coverAlpha;
+        if (target === 'cover') {
+          const canvas = document.createElement('canvas').getContext('2d');
+          canvas.fillStyle = getComputedStyle(this).backgroundColor;
+          canvas.fillRect(0, 0, 1, 1);
+          coverAlpha = canvas.getImageData(0, 0, 1, 1).data[3];
+        }
+        const marker = target === 'dock' || target === 'segment';
+        const props = ['transform', 'easing', 'offset'];
+        if (marker) props.push('opacity');
+        const arrival = marker && new DOMMatrixReadOnly(frames.find(frame => frame.offset === .84)?.transform);
+        window.fixtureSurfaceMotions.push({
+          target, duration: options.duration,
+          transformOnly: frames.every(frame => Object.keys(frame).every(key => props.includes(key))),
+          initialX: first.m41, initialY: first.m42, finalX: last.m41, finalY: last.m42,
+          offsets: frames.map(frame => frame.offset), minimumOpacity: Math.min(...frames.map(frame => frame.opacity ?? 1)),
+          arrivalScale: arrival ? Math.max(arrival.m11, arrival.m22) : null, finalScale: Math.max(last.m11, last.m22),
+          coverAlpha, ghostInert: Boolean(ghost?.inert && ghost.getAttribute('aria-hidden') === 'true'),
+          previousPageStatic: Boolean(previousPage && !previousPage.getAnimations().length),
+        });
+      }
+      return animate.call(this, frames, options);
+    };
+  });
+}
+
+async function selectionGeometry(group, selectedSelector, markerSelector) {
+  return group.evaluate((node, { selectedSelector, markerSelector }) => {
+    const button = node.querySelector(selectedSelector);
+    const markers = node.querySelectorAll(markerSelector);
+    if (!button || markers.length !== 1) return { count: markers.length, selected: Boolean(button) };
+    const marker = markers[0];
+    const buttonRect = button.getBoundingClientRect();
+    const markerRect = marker.getBoundingClientRect();
+    const groupRect = node.getBoundingClientRect();
+    const style = getComputedStyle(marker);
+    const canvas = document.createElement('canvas').getContext('2d');
+    canvas.fillStyle = style.backgroundColor;
+    canvas.fillRect(0, 0, 1, 1);
+    return {
+      count: markers.length,
+      hidden: marker.getAttribute('aria-hidden') === 'true',
+      interactive: style.pointerEvents !== 'none',
+      focused: button === document.activeElement,
+      centered: Math.abs(buttonRect.x + buttonRect.width / 2 - markerRect.x - markerRect.width / 2) <= 2 &&
+        Math.abs(buttonRect.y + buttonRect.height / 2 - markerRect.y - markerRect.height / 2) <= 2,
+      inset: markerRect.width > 0 && markerRect.height > 0 &&
+        markerRect.width <= buttonRect.width + 1 && markerRect.height <= buttonRect.height + 1,
+      contained: markerRect.left >= groupRect.left - 1 && markerRect.right <= groupRect.right + 1 &&
+        markerRect.top >= groupRect.top - 1 && markerRect.bottom <= groupRect.bottom + 1,
+      image: style.backgroundImage,
+      face: [...canvas.getImageData(0, 0, 1, 1).data],
+      opacity: Number(style.opacity),
+      buttonHeight: buttonRect.height,
+      buttonWidth: buttonRect.width,
+    };
+  }, { selectedSelector, markerSelector });
+}
+
+function assertSelectionGeometry(state, label) {
+  assert(state.count === 1 && state.hidden && !state.interactive && state.centered && state.inset && state.contained,
+    `${label} must use one decorative marker centered behind its selected button ${JSON.stringify(state)}`);
+  assert(state.buttonWidth >= 43.5 && state.buttonHeight >= 43.5, `${label} must preserve its 44px touch target`);
+  assert.equal(state.opacity, 1, `${label} must settle on the active button`);
+}
 
 async function scenario(browser, role, membership, width, variant = 'content', options = {}) {
   const manager = ['leader', 'coordinator', 'superuser'].includes(role);
@@ -67,7 +156,11 @@ async function scenario(browser, role, membership, width, variant = 'content', o
     hasTouch: Boolean(options.touchCheck || options.searchBack), isMobile: Boolean(options.touchCheck || options.searchBack) });
   await context.addInitScript(searchHost => {
     if (searchHost === 'browser') return;
-    window.Telegram = { WebApp: { initData: 'synthetic-only', ready() {}, expand() {}, onEvent() {},
+    window.Telegram = { WebApp: { initData: 'synthetic-only', ready() {}, expand() {},
+      onEvent(name, fn) { if (name === 'themeChanged') this.themeChanged = fn; },
+      setHeaderColor(color) { this.header = color; },
+      setBackgroundColor(color) { this.background = color; },
+      setBottomBarColor(color) { this.bottom = color; },
       isVersionAtLeast(version) { return searchHost === 'telegram' && Number(version) <= 8; }, openLink() {},
       BackButton: { isVisible: false, onClick(fn) {this.callback = fn;}, offClick() {}, show() { this.isVisible = true; }, hide() { this.isVisible = false; } },
     } };
@@ -280,11 +373,12 @@ async function scenario(browser, role, membership, width, variant = 'content', o
 
   async function audit(stage) {
     await page.evaluate(() => document.fonts.ready);
-    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     // Entry transforms briefly scale a 44px control below its resting size.
     // Measure hit targets after that bounded animation, not midway through it.
     await page.waitForFunction(() => ['#view','#tabs','#modalRoot'].every(selector =>
-      !document.querySelector(selector)?.getAnimations({subtree:true}).some(animation => animation.playState === 'running')));
+      !document.querySelector(selector)?.getAnimations({subtree:true})
+        .some(animation => animation.pending || animation.playState === 'running')));
     const result = await page.evaluate(() => {
       const visible = node => {
         const r = node.getBoundingClientRect();
@@ -355,9 +449,11 @@ async function scenario(browser, role, membership, width, variant = 'content', o
   }
 
   async function settleMotion() {
-    await page.waitForFunction(() => !document.querySelector('.page-ghost, .page-cover') &&
-      !document.querySelector('#view')?.getAnimations({subtree:true}).some(animation => animation.playState === 'running'));
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await page.waitForFunction(() => !document.querySelector('.page-ghost, .page-cover') &&
+      ['#view', '#tabs'].every(selector =>
+        !document.querySelector(selector)?.getAnimations({subtree:true})
+          .some(animation => animation.pending || animation.playState === 'running')));
   }
 
   async function checkSelectionMaterials(useTouch) {
@@ -369,26 +465,61 @@ async function scenario(browser, role, membership, width, variant = 'content', o
     await activate(all);
     await page.waitForFunction(() => document.querySelector('[data-task-filter="all"]')?.getAttribute('aria-pressed') === 'true');
     await settleMotion();
-    const state = await page.evaluate(() => {
-      const selected = document.querySelector('#tabs [aria-current="page"]');
-      const material = node => {
-        const s = getComputedStyle(node);
-        return {image:s.backgroundImage,color:s.backgroundColor};
-      };
-      return {current:selected?.dataset.tab,currentCount:document.querySelectorAll('#tabs [aria-current="page"]').length,
-        marker:Boolean(document.querySelector('#tabs .tabs__marker')), tab:selected && material(selected),
-        idleTab:material(document.querySelector('#tabs [data-tab="home"]')),
-        selected:material(document.querySelector('[data-task-filter="all"]')),idle:material(document.querySelector('[data-task-filter="active"]'))};
+    const dock = page.locator('#tabs');
+    assert.equal(await dock.locator('[aria-current="page"]').count(), 1);
+    assert.equal(await tab.getAttribute('aria-current'), 'page');
+    assert.equal(await active.getAttribute('aria-pressed'), 'false');
+    const dockState = await selectionGeometry(dock, '[aria-current="page"]', '.tabs__marker');
+    const filter = page.locator('.tasks-filters[data-glass-segments]');
+    const filterState = await selectionGeometry(filter, '[aria-pressed="true"]', '.segment-selection');
+    assertSelectionGeometry(dockState, 'Dock');
+    assertSelectionGeometry(filterState, 'Task filter');
+    assert.match(dockState.image, /gradient\(/, 'Dock must retain the previous Liquid Glass highlight');
+    const [red, green, blue, alpha] = dockState.face;
+    assert(red > green && green > blue && alpha > 0 && alpha < 255, 'Dock lens must keep its translucent copper material');
+    const selectedButton = await all.evaluate(node => {
+      const style = getComputedStyle(node);
+      return {image: style.backgroundImage, color: style.backgroundColor};
     });
-    assert.equal(state.current,'tasks'); assert.equal(state.currentCount,1);
-    assert.equal(await active.getAttribute('aria-pressed'),'false');
-    assert.equal(state.marker,false,'The dock must not add a marker behind the selected section');
-    assert.deepEqual(state.tab,state.idleTab,'The selected dock button must have the same surface as an idle one');
-    assert.equal(state.tab.image,'none');
-    assert.match(state.tab.color,/^(transparent|rgba\(0,\s*0,\s*0,\s*0\))$/);
-    assert.equal(state.selected.image,'none'); assert.equal(state.idle.image,'none');
-    assert.notEqual(state.selected.color,state.idle.color,'The selected filter must be distinguishable from its neighbour');
-    return state;
+    assert.equal(selectedButton.image, 'none');
+    assert.match(selectedButton.color, /^(transparent|rgba\(0,\s*0,\s*0,\s*0\))$/,
+      'The selected filter uses only its sliding marker as the background');
+    return {dock: dockState, filter: filterState};
+  }
+
+  async function checkSliderDrags() {
+    const device = await context.newCDPSession(page);
+    const touch = (type, point) => device.send('Input.dispatchTouchEvent', {type, touchPoints:point ? [point] : []});
+    const center = async selector => {
+      const {x, y, width, height} = await page.locator(selector).boundingBox();
+      return {x:x + width / 2, y:y + height / 2};
+    };
+    async function drag(from, to, marker, cancel) {
+      const start = await center(from), end = await center(to);
+      const half = {x:(start.x + end.x) / 2, y:start.y};
+      await touch('touchStart', start);
+      await touch('touchMove', half);
+      await page.waitForFunction(({marker, x}) => {
+        const box = document.querySelector(marker).getBoundingClientRect();
+        return Math.abs(box.left + box.width / 2 - x) < 4;
+      }, {marker, x:half.x}, {timeout:3000});
+      assert(await page.locator(from).evaluate(node => node.matches('[aria-current="page"],[aria-pressed="true"]')),
+        'The preview must leave the current screen or filter selected until release');
+      await touch('touchMove', end);
+      await touch(cancel ? 'touchCancel' : 'touchEnd');
+      await settleMotion();
+    }
+    try {
+      const all = '[data-task-filter="all"]', active = '[data-task-filter="active"]';
+      await drag(all, active, '.tasks-filters .segment-selection', true);
+      assert.equal(await page.locator(all).getAttribute('aria-pressed'), 'true');
+      assertSelectionGeometry(await selectionGeometry(page.locator('.tasks-filters'), '[aria-pressed="true"]', '.segment-selection'), 'Cancelled filter');
+      await drag(all, active, '.tasks-filters .segment-selection', false);
+      assert.equal(await page.locator(active).getAttribute('aria-pressed'), 'true');
+      await drag('#tabs [data-tab="tasks"]', '#tabs [data-tab="home"]', '#tabs .tabs__marker', false);
+      await page.locator('#view[data-screen="home"]').waitFor();
+      assertSelectionGeometry(await selectionGeometry(page.locator('#tabs'), '[aria-current="page"]', '.tabs__marker'), 'Dragged dock');
+    } finally { await device.detach(); }
   }
 
   async function runHoverChecks() {
@@ -423,11 +554,81 @@ async function scenario(browser, role, membership, width, variant = 'content', o
     await inspect('#pCancel', 'ghost-cancel'); await inspect('#pSave', 'primary-save');
     await page.locator('#pCancel').click(); await page.locator('#pEditPhoto').click();
     await page.locator('#pAvatarDrop').click(); await page.locator('#confirmYes').waitFor();
-    await inspect('#confirmYes', 'danger-confirm', 'rgb(255, 181, 171)'); await page.locator('#confirmNo').click();
+    await inspect('#confirmYes', 'danger-confirm', 'rgb(255, 170, 167)'); await page.locator('#confirmNo').click();
     evidence.selection = await checkSelectionMaterials(false);
     await inspect('[data-task-filter="all"]','selected-task-filter');
     assert.equal(requests.filter(request => request.method === 'DELETE').length, 0, 'Hover must not delete the avatar');
     fs.writeFileSync(path.join(output, 'hover-evidence.json'), JSON.stringify(evidence, null, 2));
+    return evidence;
+  }
+
+  async function checkPeriodSlider() {
+    const evidence = microProgress = { mode: options.mode };
+    await openAccountAction(page, 'switch');
+    await page.locator('[data-cabinet="own"]').click();
+    const group = page.locator('#view[data-screen="analytics"] .period-selector__kinds[data-glass-segments]');
+    await group.locator('.segment-selection').waitFor();
+    await settleMotion();
+    const currentPeriod = '[aria-pressed="true"]';
+    evidence.initial = await selectionGeometry(group, currentPeriod, '.segment-selection');
+    assertSelectionGeometry(evidence.initial, 'Initial analytics period');
+    await observeSurfaceMotion(page);
+
+    async function choosePeriod(kind) {
+      const marker = await group.locator('.segment-selection').elementHandle();
+      const button = group.locator(`[data-an-kind="${kind}"]`);
+      await button.focus();
+      try {
+        const [response] = await Promise.all([
+          page.waitForResponse(response => {
+            const url = new URL(response.url());
+            return url.pathname === '/api/analytics/regions' && url.searchParams.get('period') === kind;
+          }),
+          page.keyboard.press('Enter'),
+        ]);
+        assert(response.ok(), 'Period must fetch analytics for the chosen selection');
+        await group.locator(`[data-an-kind="${kind}"]${currentPeriod}`).waitFor();
+        await settleMotion();
+        assert.equal(await group.locator(currentPeriod).count(), 1);
+        assert(await marker.evaluate(node => node === document.querySelector('#view .period-selector__kinds > .segment-selection')),
+          'Analytics refresh must retain the marker so it can glide from its prior selection');
+        const state = await selectionGeometry(group, currentPeriod, '.segment-selection');
+        assertSelectionGeometry(state, `Analytics period ${kind}`);
+        assert(state.focused, 'Selecting an analytics period must preserve keyboard focus');
+        return state;
+      } finally {
+        await marker.dispose();
+      }
+    }
+
+    evidence.year = await choosePeriod('year');
+    evidence.travel = await page.evaluate(() => window.fixtureSurfaceMotions.find(({target}) => target === 'segment') || null);
+    if (options.reducedMotion === 'reduce') assert.equal(evidence.travel, null, 'Reduced motion must snap the analytics marker to the selected period');
+    else assertLensMotion(evidence.travel, 'Analytics period lens');
+
+    if (options.reducedTransparency) {
+      assert.equal(evidence.year.face[3], 255, 'Reduced transparency needs opaque analytics selection');
+      assert.equal(evidence.year.image, 'none');
+      const dock = await selectionGeometry(page.locator('#tabs'), '[aria-current="page"]', '.tabs__marker');
+      assertSelectionGeometry(dock, 'Reduced-transparency dock');
+      assert.equal(dock.face[3], 255, 'Reduced transparency needs an opaque dock selection');
+      assert.equal(dock.image, 'none');
+    }
+
+    await page.setViewportSize({width:320, height:940});
+    await page.evaluate(() => {document.documentElement.style.fontSize = '125%';});
+    await settleMotion();
+    evidence.narrow = await choosePeriod('all');
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
+      'An analytics lens crossing a wrapped row must not create horizontal overflow');
+
+    await page.setViewportSize({width:1440, height:940});
+    await page.evaluate(() => {document.documentElement.style.removeProperty('font-size');});
+    await settleMotion();
+    evidence.desktopPeriod = await selectionGeometry(group, currentPeriod, '.segment-selection');
+    evidence.desktopDock = await selectionGeometry(page.locator('#tabs'), '[aria-current="page"]', '.tabs__marker');
+    assertSelectionGeometry(evidence.desktopPeriod, 'Analytics period after resizing to desktop');
+    assertSelectionGeometry(evidence.desktopDock, 'Vertical dock after resizing to desktop');
     return evidence;
   }
 
@@ -527,7 +728,59 @@ async function scenario(browser, role, membership, width, variant = 'content', o
   }
 
   async function runMicroInteractions() {
+    if (options.themeSync) {
+      const glass = await page.evaluate(() => {
+        const material = selector => {
+          const css = getComputedStyle(document.querySelector(selector));
+          return { color: css.backgroundColor, filter: css.backdropFilter || css.webkitBackdropFilter || 'none' };
+        };
+        return {
+          wallpaper: getComputedStyle(document.body, '::before').backgroundImage,
+          crest: getComputedStyle(document.body, '::after').backgroundImage,
+          panel: material('.post'), dock: material('#tabs'), control: material('#feedSearchToggle'),
+          supportsBlur: CSS.supports('backdrop-filter','blur(1px)') || CSS.supports('-webkit-backdrop-filter','blur(1px)'),
+        };
+      });
+      assert(glass.wallpaper.includes('graphite-folds-') && glass.crest.includes('emblem-transparent.png'));
+      if (glass.supportsBlur) {
+        for (const {color, filter} of [glass.panel, glass.dock, glass.control]) {
+          const [red, green, blue, alpha] = color.match(/[\d.]+/g).map(Number);
+          assert(red === green && green === blue && alpha > 0 && alpha < 1, 'Expected translucent neutral glass: ' + color);
+          assert(filter.includes('blur('), 'The outer glass surface should blur its backdrop');
+        }
+      }
+      async function expectTheme(theme) {
+        const colors = await page.evaluate(() => {
+          const app = window.Telegram.WebApp;
+          return [document.documentElement.dataset.theme, document.querySelector('meta[name="theme-color"]').content,
+            app.header, app.background, app.bottom];
+        });
+        const color = theme === 'dark' ? '#181818' : '#f2f2f2';
+        assert.deepEqual(colors, [theme, color, color, color, color]);
+      }
+      const hostTheme = theme => page.evaluate(value => {
+        const host = window.Telegram.WebApp;
+        host.colorScheme = value;
+        host.themeChanged();
+      }, theme);
+      await expectTheme('dark');
+      await page.locator('.home-profile').tap();
+      await page.locator('#profileAppearance .segment-selection').waitFor();
+      await hostTheme('light');
+      await expectTheme('dark');
+      await page.locator('[data-appearance="system"]').tap();
+      await expectTheme('light');
+      await hostTheme('dark');
+      await expectTheme('dark');
+      await page.locator('[data-appearance="light"]').tap();
+      await expectTheme('light');
+      await page.reload({waitUntil:'domcontentloaded'});
+      await page.locator('#feedRecent').waitFor();
+      await expectTheme('light');
+      return {mode:options.mode, matchesHost:true, preservesExplicitChoice:true, glass};
+    }
     if (options.academyLoading) return checkAcademyLoading();
+    if (options.periodSlider) return checkPeriodSlider();
     if (options.browserAccountSwitch) {
       const evidence = microProgress = {mode:options.mode, navigationFailures:[]};
       page.on('requestfailed', request => {
@@ -797,6 +1050,7 @@ async function scenario(browser, role, membership, width, variant = 'content', o
       assert.equal(await page.locator('html').getAttribute('data-fixture-pointer-type'), 'touch',
         'The first tap must dispatch a trusted touch pointer event');
       await audit('touch-tasks');
+      if (browserEngine === 'chromium') await checkSliderDrags();
       return {mode:'touch',selection};
     }
     const motion = microProgress = { mode: options.mode };
@@ -835,34 +1089,7 @@ async function scenario(browser, role, membership, width, variant = 'content', o
     assert(motion.newsScroll > 400, 'Long fixture must make news scrollable');
     motion.chrome = await page.locator('#tabs').evaluate(node => { const style = getComputedStyle(node); return { backdrop: style.backdropFilter || style.webkitBackdropFilter, background: style.backgroundColor, image: style.backgroundImage }; });
     await page.screenshot({ path: path.join(screenshotDir, name + '-scroll-news.png') });
-    await page.evaluate(() => {
-      const animate = Element.prototype.animate;
-      window.fixtureSurfaceMotions = [];
-      Element.prototype.animate = function (frames, options) {
-        const target = this.matches('#view') ? 'page' : this.matches('.page-cover') ? 'cover' : this.matches('.modal') ? 'sheet' : null;
-        if (target) {
-          const first = new DOMMatrixReadOnly(frames[0].transform);
-          const last = new DOMMatrixReadOnly(frames.at(-1).transform);
-          const ghost = document.querySelector('.page-ghost');
-          const previousPage = ghost?.querySelector('.page-ghost__page');
-          let coverAlpha;
-          if (target === 'cover') {
-            const canvas = document.createElement('canvas').getContext('2d');
-            canvas.fillStyle = getComputedStyle(this).backgroundColor;
-            canvas.fillRect(0, 0, 1, 1);
-            coverAlpha = canvas.getImageData(0, 0, 1, 1).data[3];
-          }
-          window.fixtureSurfaceMotions.push({
-            target, duration: options.duration,
-            transformOnly: frames.every(frame => Object.keys(frame).every(key => ['transform','easing','offset'].includes(key))),
-            initialX: first.m41, initialY: first.m42, finalX: last.m41, finalY: last.m42,
-            coverAlpha, ghostInert: Boolean(ghost?.inert && ghost.getAttribute('aria-hidden') === 'true'),
-            previousPageStatic: Boolean(previousPage && !previousPage.getAnimations().length),
-          });
-        }
-        return animate.call(this, frames, options);
-      };
-    });
+    await observeSurfaceMotion(page);
     const counterRefresh = page.waitForResponse(response => new URL(response.url()).pathname === '/api/me');
     const taskTab = page.locator('#tabs [data-tab="tasks"]');
     const pointerTarget = await taskTab.locator('svg').elementHandle();
@@ -882,6 +1109,8 @@ async function scenario(browser, role, membership, width, variant = 'content', o
     await pointerTarget.dispose();
     motion.keyboardNavigationFocus = await page.evaluate(() => document.activeElement?.dataset.tab);
     assert.equal(motion.keyboardNavigationFocus, 'tasks', 'Keyboard navigation and counter refresh must retain focus on the task tab');
+    motion.dockSelection = await selectionGeometry(page.locator('#tabs'), '[aria-current="page"]', '.tabs__marker');
+    assertSelectionGeometry(motion.dockSelection, 'Dock after keyboard navigation and counter refresh');
     await page.evaluate(() => scrollTo(0, 350));
     motion.tasksScroll = await page.evaluate(() => scrollY);
     assert(motion.tasksScroll > 200, 'Long fixture must make tasks scrollable');
@@ -900,7 +1129,7 @@ async function scenario(browser, role, membership, width, variant = 'content', o
     motion.restoredTasksScroll = await page.evaluate(() => scrollY);
     assert(Math.abs(motion.restoredTasksScroll - motion.tasksScroll) <= 3, 'Tasks scroll position must survive a tab round trip: ' + JSON.stringify({expected:motion.tasksScroll,actual:motion.restoredTasksScroll}));
     await page.locator('[data-task="1"]').click();
-    await page.locator('#taskClose').waitFor();
+    await page.locator('#modal [data-task-status-actions]').waitFor({state:'attached'});
     motion.backgroundInertDuringModal = await page.locator('#view').evaluate(node => node.inert);
     assert(motion.backgroundInertDuringModal, 'Modal must isolate the background');
     await page.keyboard.press('Escape');
@@ -909,10 +1138,12 @@ async function scenario(browser, role, membership, width, variant = 'content', o
     await page.waitForFunction(() => !document.querySelector('.modal-backdrop'));
     const surfaceMotions = await page.evaluate(() => window.fixtureSurfaceMotions);
     if (options.reducedMotion === 'reduce') {
-      assert.deepEqual(surfaceMotions, [], 'Reduced motion must skip page and sheet animations');
+      assert.deepEqual(surfaceMotions, [], 'Reduced motion must skip the dock, page and sheet animations');
     } else {
       const incoming = surfaceMotions.find(({target}) => target === 'page');
       const cover = surfaceMotions.find(({target}) => target === 'cover');
+      motion.navigationLens = surfaceMotions.find(({target}) => target === 'dock');
+      assertLensMotion(motion.navigationLens, 'Dock lens');
       const [opening, closing] = surfaceMotions.filter(({target}) => target === 'sheet');
       assert(incoming && incoming.initialX > 0 && incoming.finalX === 0 && incoming.initialY === 0 && incoming.finalY === 0,
         'The new screen must move in from the right and settle without a vertical jump');
@@ -1147,6 +1378,7 @@ async function scenario(browser, role, membership, width, variant = 'content', o
       const shortcut = page.locator('[data-work-queue="myEvents"]');
       await shortcut.waitFor();
       const initial = await shortcut.elementHandle();
+      const profile = await page.locator('.home-profile').elementHandle();
       await shortcut.focus();
       const position = await shortcut.boundingBox();
       releaseHomeNews();
@@ -1156,6 +1388,9 @@ async function scenario(browser, role, membership, width, variant = 'content', o
       'Loading and retry states must keep the actual focused event shortcut mounted');
       assert(Math.abs((await shortcut.boundingBox()).y - position.y) <= 1,
         'The home shortcut must stay in the same position while news loads');
+      assert(await profile.evaluate(node => node === document.querySelector('.home-profile')),
+        'The first press on the home profile button must survive the news response');
+      await profile.dispose();
       await initial.dispose();
       assert.deepEqual(errors, [], name + ' JS errors');
       return { name, role, membership, width, variant, passed: true, errors, audits, loadedAssets };
@@ -1202,18 +1437,18 @@ async function scenario(browser, role, membership, width, variant = 'content', o
     if (!empty) {
       await page.locator('[data-task="1"]').focus();
       await page.keyboard.press('Enter');
-      await page.locator('#taskClose').waitFor();
+      await page.locator('#modal [data-task-status-actions]').waitFor({state:'attached'});
       await audit('task-modal');
       await page.keyboard.press('Escape');
       assert.equal(await page.locator('.modal-backdrop').count(), 0);
       await page.locator('[data-task="1"]').click();
-      await page.locator('#taskClose').waitFor();
+      await page.locator('#modal [data-task-status-actions]').waitFor({state:'attached'});
       await page.locator('[data-status="in_progress"]').click();
       await page.locator('[data-task="1"] .badge').filter({ hasText: 'В работе' }).waitFor();
       assert.equal(statusChanges, 1);
       assert.equal(taskUnread, false);
       if (await page.getByText('Задача в работе',{exact:true}).isVisible()) {
-        await page.locator('#taskClose').click();
+        await page.locator('#modalCloseX').click();
         await page.locator('#modal').waitFor({state:'hidden'});
       }
     }
@@ -1305,6 +1540,7 @@ async function scenario(browser, role, membership, width, variant = 'content', o
     if (microChecks) {
       for (const options of [
         { mode:'home-shortcut', width:320, homeShortcut:true },
+        { mode:'theme-telegram', width:390, searchBack:'telegram', themeSync:true },
         { mode:'private-loading', width:390, privateLoading:true },
         { mode:'cabinet-loading', role:'leader', width:390, cabinetLoading:true, reducedMotion:'no-preference' },
         { mode:'academy-loading-browser', width:390, searchBack:'browser', academyLoading:'verify' },
@@ -1321,6 +1557,9 @@ async function scenario(browser, role, membership, width, variant = 'content', o
         { mode: 'reduced-motion', reducedMotion: 'reduce', theme: 'dark' },
         { mode: 'reduced-motion-light', reducedMotion: 'reduce', theme: 'light' },
         { mode: 'reduced-transparency', reducedMotion: 'reduce', reducedTransparency: true },
+        { mode: 'period-slider', role: 'superuser', periodSlider: true, reducedMotion: 'no-preference' },
+        { mode: 'period-slider-reduced-motion', role: 'superuser', periodSlider: true, reducedMotion: 'reduce' },
+        { mode: 'period-slider-opaque', role: 'superuser', periodSlider: true, reducedMotion: 'reduce', reducedTransparency: true },
         { mode: 'management-search', role: 'superuser', reducedMotion: 'no-preference', moreSearch: true },
         { mode: 'pending-dialog', reducedMotion: 'no-preference', pendingDialog: true },
         { mode: 'task-authoring', role: 'superuser', reducedMotion: 'no-preference', authoring: true },

@@ -11,9 +11,11 @@ import {
   api
 } from "./core/http.js";
 import {
-  canEdit, compactAction, esc, fail, meHasRole,
+  bindSearchClear, canEdit, compactAction, esc, fail, meHasRole,
   toast
 } from "./ui/format.js";
+import { moveGlassSlider } from "./ui/glass-slider.js";
+import "./ui/glass-optics.js";
 import {
   cabinetSections, displayedScreenKey, finishPageTransition,
   loadScreenModule, motionPreference, on, pageTransition, pendingSectionAction, rememberSectionAction,
@@ -226,6 +228,7 @@ const TAB_ICON_PATHS = {
   arrowLeft: '<path d="m10 5-7 7 7 7M3 12h18"/>',
   arrowRight: '<path d="m14 5 7 7-7 7M3 12h18"/>',
   logout: '<path d="M11 4H5v16h6m4-12 4 4-4 4m-6-4h10"/>',
+  pin: '<path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="3"/>',
   key: '<circle cx="7.5" cy="7.5" r="4.5"/><path d="m10.7 10.7 9 9m-5.5-5.5 2-2m.7 4.7 2-2"/>',
   link: '<path d="M10 13a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1.5 1.5M14 11a4 4 0 0 0-5.7 0l-3 3a4 4 0 1 0 5.7 5.7l1.5-1.5"/>',
   repeat: '<path d="M20 6v5h-5m5 0a8 8 0 1 0-2 7"/>',
@@ -286,7 +289,7 @@ const TAB_ICONS = {
   plus: 'plus', upload: 'upload', edit: 'edit', search: 'search', arrowLeft: 'arrowLeft', chevron: 'chevron',
   book: 'book', download: 'download', filter: 'filter', close: 'close', trash: 'trash', more: 'more',
   arrowRight: 'arrowRight', key: 'key', link: 'link', academy: 'academy',
-  repeat: 'repeat', check: 'check',
+  repeat: 'repeat', check: 'check', logout: 'logout', pin: 'pin',
 };
 
 function tabIcon(id) {
@@ -304,6 +307,11 @@ function navigationCapacity() {
 }
 
 const dock = document.getElementById('tabs');
+const dockMarker = document.createElement('span');
+dockMarker.className = 'tabs__marker';
+dockMarker.setAttribute('aria-hidden', 'true');
+dock.appendChild(dockMarker);
+
 function syncDockLayout() {
   const capacity = navigationCapacity();
   document.documentElement.classList.toggle('large-navigation', capacity === 3);
@@ -312,6 +320,8 @@ function syncDockLayout() {
     return;
   }
   document.documentElement.style.setProperty('--dock-height', dock.getBoundingClientRect().height + 'px');
+  const active = dock.querySelector('.tab--active');
+  moveGlassSlider(dockMarker, active, active?.dataset.tab || active?.id, active?.querySelector('.tab__icon'));
 }
 
 if (window.ResizeObserver) new ResizeObserver(syncDockLayout).observe(dock, {box:'border-box'});
@@ -455,10 +465,10 @@ function moreSheet(items, extraItems) {
       '<span class="sr-only">Новых: ' + esc(badge) + '</span>' : tabIcon('chevron')) + '</span>';
   const accountRow = (action, label, icon, suffix = tail(), attrs = '') =>
     '<button type="button" class="more-list__item" data-account-action="' + action + '" ' + attrs + '>' +
-    icon + '<span class="more-list__label">' + esc(label) + '</span>' + suffix + '</button>';
+    icon + '<span class="more-list__label" title="' + esc(label) + '">' + esc(label) + '</span>' + suffix + '</button>';
   const cabinetAction = current && cabinets.length > 1
     ? accountRow('switch', current.short, cabinetIcon(current.kind), tail(otherCabinetAlerts(cabinets)),
-      'aria-haspopup="dialog" title="' + esc(current.label + '. Сменить кабинет') + '"')
+      'aria-haspopup="dialog" aria-description="Сменить кабинет" title="' + esc(current.label + '. Сменить кабинет') + '"')
     : '';
   const cabinetContext = current && !cabinetAction && state.cabinetMode !== 'personal'
     ? '<p class="section-account__context">' + cabinetIcon(current.kind) + '<span>' + esc(current.label) + '</span></p>'
@@ -469,9 +479,11 @@ function moreSheet(items, extraItems) {
   const sessionActions = (canManageLogin ? accountRow('login', 'Способы входа', tabIcon('key')) : '') +
     (usesBrowserSession() ? accountRow('logout', 'Выйти', tabIcon('logout'), '<span class="more-list__tail"></span>') : '');
   const group = (rows) => rows ? '<div class="more-list more-list--sections section-account">' + rows + '</div>' : '';
-  modal('Разделы', cabinetContext + group(cabinetAction + profileAction) +
-    '<div class="field"><label for="sectionSearch">Найти раздел или действие</label>' +
-    '<input id="sectionSearch" type="search" placeholder="Отчёт, состав, задачи…" /></div>' +
+  const search = actions.length || extraItems.length > 2
+    ? '<div class="more-search">' + tabIcon('search') +
+      '<input id="sectionSearch" type="search" aria-label="Найти раздел или действие" placeholder="Поиск по разделам" autocomplete="off"></div>'
+    : '';
+  modal('Разделы', search + cabinetContext + group(cabinetAction + profileAction) +
     '<div class="more-list more-list--sections" role="group" aria-label="Разделы и действия">' + actions.map(action =>
       '<button type="button" class="more-list__item" hidden data-action="' + action.id + '" title="' + esc(action.label) +
       '" data-search="' + esc(action.label + ' ' + action.terms) + '">' + tabIcon('plus') +
@@ -481,18 +493,25 @@ function moreSheet(items, extraItems) {
       ' data-more="' + item.id + '" title="' + esc(item.label) + '">' + tabIcon(item.id) +
       '<span class="more-list__label" data-search="' + esc(item.label + ' ' + (sectionHelp[item.id] || '')) + '">' +
       esc(item.label) + '</span>' + tail(item.badge) + '</button>').join('') +
-    '</div><p id="sectionSearchEmpty" hidden>Ничего не найдено. Попробуйте другое слово.</p>' + group(sessionActions), (root) => {
-      document.getElementById('sectionSearch').oninput = event => {
-        const words = event.target.value.toLocaleLowerCase('ru').replace(/ё/g, 'е').match(/[а-яa-z0-9]+/g) || []; let found = 0;
-        root.querySelectorAll('[data-more],[data-action]').forEach(button => {
-          const source = button.matches('[data-action]') ? button : button.querySelector('[data-search]');
-          const text = source.dataset.search.toLocaleLowerCase('ru').replace(/ё/g, 'е');
-          const matches = words.every(word => text.includes(word) || word.length > 4 && text.includes(word.slice(0, -2)));
-          button.hidden = words.length ? !matches : !additional.has(button.dataset.more);
-          if (!button.hidden) found++;
+    '</div><p id="sectionSearchEmpty" role="status" hidden>Ничего не найдено</p>' + group(sessionActions), (root) => {
+      const field = root.querySelector('#sectionSearch');
+      if (field) {
+        bindSearchClear(field, tabIcon('close'));
+        const normalize = value => value.toLocaleLowerCase('ru').replace(/ё/g, 'е');
+        const choices = [...root.querySelectorAll('.more-list__item')].map(button => {
+          const label = button.querySelector('.more-list__label');
+          const text = button.dataset.search || label.dataset.search || [label.textContent, button.title].join(' ');
+          return {button, text:normalize(text), initial:button.hidden};
         });
-        document.getElementById('sectionSearchEmpty').hidden = !words.length || Boolean(found);
-      };
+        field.oninput = () => {
+          const words = normalize(field.value).match(/[а-яa-z0-9]+/g) || [];
+          for (const {button, text, initial} of choices) {
+            button.hidden = words.length ? !words.every(word =>
+              text.includes(word) || word.length > 4 && text.includes(word.slice(0, -2))) : initial;
+          }
+          root.querySelector('#sectionSearchEmpty').hidden = !words.length || choices.some(({button}) => !button.hidden);
+        };
+      }
       on('[data-account-action="switch"]', 'click', cabinetSheet, root);
       on('[data-account-action="login"]', 'click', loginSettings, root);
       on('[data-account-action="logout"]', 'click', logoutBrowser, root);
@@ -1012,10 +1031,11 @@ function workQueueHtml() {
   return '<nav class="work-queue" aria-label="' + (personal ? 'Быстрые действия' : 'Требуют внимания') + '">' +
     items.map(([id, label, count]) => {
       const number = Number(count);
-      const name = id === 'myEvents' && number > 0 ? ' aria-label="События. Новых: ' + number + '"' : '';
-      return '<button type="button" class="work-queue__item" data-work-queue="' + id + '"' + name + '>' +
-        tabIcon(id) + '<span>' + label + '</span>' +
-        (number > 0 ? '<strong>' + number + '</strong>' : '') + tabIcon('chevron') + '</button>';
+      const description = personal && number > 0 ? ' aria-description="Новых: ' + number + '"' : '';
+      const caption = personal && id === 'tasks' ? 'Задачи' : label;
+      return '<button type="button" class="work-queue__item" data-work-queue="' + id + '"' + description + '>' +
+        tabIcon(id) + '<span>' + caption + '</span>' +
+        (number > 0 ? '<strong>' + (personal && number > 99 ? '99+' : number) + '</strong>' : '') + tabIcon('chevron') + '</button>';
     }).join('') + '</nav>';
 }
 

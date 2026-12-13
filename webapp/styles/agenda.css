@@ -1,0 +1,181 @@
+/* The title gets the full row. Status and due date stay together below it. */
+.product-ui .tasks-toolbar:empty,
+.product-ui .tasks-segment-count:empty,
+.product-ui [data-task-status-actions]:empty {
+  display: none;
+}
+
+.product-ui[data-liquid-glass] .tasks-filters,
+.product-ui[data-liquid-glass] .glass-segments.agenda-period {
+  inline-size: min(100%, 28rem);
+  gap: 2px;
+}
+
+.product-ui[data-liquid-glass] :is(.tasks-filters, .agenda-period) > .chip {
+  flex: 1 1 auto;
+  padding-inline: clamp(6px, 2.4vw, 14px);
+}
+
+.product-ui .task-list .task-item,
+.product-ui .card--rows :is(.management-event-row, .participant-event, .agenda-event) {
+  gap: 12px;
+  padding-block: 14px;
+  border-radius: 0;
+}
+
+.product-ui :is(.task-item, .management-event-row, .participant-event, .agenda-event) > .tab__icon {
+  flex: none;
+  inline-size: 16px;
+  block-size: 16px;
+  color: var(--hint);
+}
+
+.product-ui :is(.task-item, .management-event-row, .participant-event, .agenda-event) .row__title {
+  font-weight: 600;
+  line-height: 1.32;
+  overflow-wrap: anywhere;
+}
+
+.product-ui :is(.management-event-row, .participant-event, .agenda-event) .row__title > .tab__icon {
+  inline-size: 1em;
+  block-size: 1em;
+  vertical-align: -.16em;
+  color: var(--hint);
+}
+
+.product-ui .task-summary,
+.product-ui .task-summary time {
+  display: flex;
+  align-items: center;
+  gap: 6px 12px;
+  flex-wrap: wrap;
+  font-size: .8125rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--hint);
+}
+
+.product-ui .task-item .task-summary { margin-block-start: 8px; }
+.product-ui .task-summary time { gap: 5px; }
+.product-ui .task-summary time .tab__icon { inline-size: 16px; block-size: 16px; }
+.product-ui .task-summary .badge { font-size: .75rem; font-weight: 600; line-height: 1.3; }
+.product-ui .task-summary .badge--new { color: var(--accent); background: var(--accent-soft); }
+.product-ui .task-summary .badge--overdue + time { color: var(--danger); }
+.product-ui .task-unread { background: var(--accent); }
+.product-ui .task-empty > h2 { margin: 0; font-size: 1.125rem; }
+.product-ui .task-empty > .btn { margin-block-start: 12px; }
+
+.product-ui .task-people {
+  margin-block-end: 0;
+  background: var(--control-fill);
+  padding-inline: 14px;
+  border-radius: 16px;
+}
+
+.product-ui .task-people > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  padding-block: 11px;
+  gap: 3px 12px;
+}
+
+.product-ui .task-people > div + div { border-top: 1px solid var(--border); }
+.product-ui .task-people dt { font-size: .875rem; color: var(--hint); }
+.product-ui .task-people dd { margin: 0 0 0 auto; text-align: end; overflow-wrap: anywhere; }
+.product-ui .modal__header > .agenda-back { order: -1; }
+.product-ui .agenda-description { margin-block-end: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.product-ui [data-task-review-note] :is(h3, p) { margin: 0; overflow-wrap: anywhere; }
+.product-ui [data-task-review-note] p { margin-block-start: 6px; white-space: pre-wrap; }
+.product-ui [data-task-status-feedback]:not(:empty) { margin-block-start: 14px; color: var(--text); }
+
+.product-ui .event-card-actions,
+.product-ui [data-task-status-actions] {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.product-ui .event-card-actions > button,
+.product-ui[data-liquid-glass] [data-task-status-actions] > .btn {
+  flex: 1 0 auto;
+  min-block-size: 46px;
+}
+
+.product-ui[data-liquid-glass] [data-task-status-actions] > #taskDiscuss { flex-basis: 100%; }
+
+/* Dates stay in a stable column, including when an event name wraps. */
+.product-ui .agenda-date {
+  flex: 0 0 3rem;
+  display: grid;
+  place-items: center;
+  align-content: center;
+  min-block-size: 3.25rem;
+  padding-block: 5px;
+  border-radius: 14px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: .8125rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
+.product-ui .agenda-date > span:first-child { font-size: 1.25rem; }
+.product-ui .agenda-date small { font-size: .6875rem; }
+.product-ui .participant-event__answer:not([hidden]) {
+  display: block;
+  margin-block-start: 4px;
+  color: var(--hint);
+  font-size: .8125rem;
+  font-weight: 600;
+}
+.product-ui[data-liquid-glass] .participant-event__answer[data-going="true"] { color: var(--success); }
+
+.product-ui .event-when-where { display: grid; gap: 8px; }
+.product-ui .event-when-where > div { display: flex; align-items: start; gap: 10px; }
+.product-ui .event-when-where > div:first-child { font-weight: 600; }
+.product-ui .event-when-where .tab__icon { inline-size: 20px; block-size: 20px; margin-block-start: 2px; color: var(--accent); }
+.product-ui .event-details .row { padding-block: 11px; }
+.product-ui #participantEventDetails .agenda-description { margin-block-start: 14px; }
+
+/* Day buttons keep their full touch area while the number marks today. */
+.product-ui[data-liquid-glass] .calendar__grid button.calendar__day {
+  position: relative;
+  padding: 3px 0 7px;
+  min-block-size: max(44px, 2.5rem);
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+
+.product-ui[data-liquid-glass] .calendar__grid button.calendar__day:active { background: var(--control-fill); }
+.product-ui .calendar__day-num {
+  display: grid;
+  place-items: center;
+  min-inline-size: 2em;
+  min-block-size: 2em;
+  border-radius: 50%;
+}
+.product-ui .calendar__day--today .calendar__day-num { background: var(--button); color: var(--button-text); font-weight: 700; }
+.product-ui .calendar__day-dots { position: absolute; inset-block-end: 3px; gap: 3px; }
+.product-ui .calendar__dot { inline-size: 5px; block-size: 5px; }
+.product-ui .calendar__dot--task { background: var(--glass-silver); border-radius: 1px; }
+
+.product-ui .agenda-layout,
+.product-ui .agenda-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+  min-width: 0;
+}
+.product-ui .agenda-layout .card { margin-block: 0; }
+
+@media (min-width: 860px) {
+  .product-ui .agenda-layout { grid-template-columns: minmax(0, 1fr) minmax(22rem, .85fr); }
+  .product-ui .agenda-layout--manager { grid-template-columns: minmax(22rem, .85fr) minmax(0, 1fr); }
+}
+
+@media (forced-colors: active) {
+  .product-ui .calendar__day--today .calendar__day-num { outline: 2px solid Highlight; }
+}

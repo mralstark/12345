@@ -1,0 +1,149 @@
+/* Keep the account identity together. Contact and study rows share one inset. */
+.product-ui .profile-identity .profile-top {
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding-block: 4px 18px;
+  border: none;
+  text-align: center;
+}
+
+.profile-identity .profile-top__name,
+.profile-identity .role-line {
+  justify-content: center;
+  align-items: center;
+  gap: 7px;
+}
+
+.profile-identity .pf-name {
+  flex: 0 1 auto;
+  font: 650 clamp(1.5rem, 3.2vw, 2rem)/1.15 var(--font-reading);
+  letter-spacing: -.025em;
+  text-wrap: balance;
+}
+
+.profile-identity .role-line > span { min-inline-size: 0; overflow-wrap: anywhere; }
+.profile-identity .row__sub { font-size: .875rem; overflow-wrap: anywhere; }
+
+.profile-avatar {
+  position: relative;
+  display: grid;
+  border-radius: 50%;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.profile-avatar .avatar {
+  inline-size: 84px;
+  block-size: 84px;
+  border: 0;
+  box-shadow: none;
+}
+
+.profile-avatar .avatar--letter, .avatar-edit .avatar--letter {
+  background: var(--profile-initials);
+  color: white;
+  font: 600 1.75rem/1 var(--font-reading);
+  letter-spacing: -.04em;
+}
+
+.profile-avatar__edit {
+  position: absolute;
+  inset: auto -1px -1px auto;
+  display: grid;
+  place-items: center;
+  inline-size: 30px;
+  block-size: 30px;
+  border-radius: 50%;
+  background: var(--button);
+  color: var(--button-text);
+}
+.profile-avatar__edit .tab__icon { inline-size: 16px; block-size: 16px; stroke-width: 2; }
+
+.product-ui .profile-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 7rem), 1fr));
+  gap: 8px;
+  max-inline-size: 29rem;
+  margin-inline: auto;
+}
+.product-ui[data-liquid-glass] .profile-actions .btn { padding-inline: 8px; }
+.product-ui .profile-actions .btn .tab__icon { flex: none; }
+
+.product-ui .profile-details { gap: 20px; }
+.profile-details .section-title {
+  margin: 0 12px;
+  color: var(--hint);
+  font-size: .875rem;
+  line-height: 1.35;
+  letter-spacing: normal;
+}
+.profile-details .card__note { margin: 0; padding: 0 12px; }
+
+.profile-setting {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-block-size: 52px;
+  padding: 10px 0;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.profile-setting .tab__icon { flex: none; width: 18px; height: 18px; color: var(--hint); }
+.profile-setting .tab__icon:last-child { margin-inline-start: auto; }
+.profile-contact {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  min-inline-size: 0;
+  gap: 2px 12px;
+}
+.profile-contact > span { color: var(--hint); overflow-wrap: anywhere; }
+.profile-contact .profile-contact__add { color: var(--accent); }
+.profile-setting.profile-login {
+  padding-inline: 16px;
+  border-radius: var(--radius);
+  background: var(--liquid-panel);
+}
+.profile-login .tab__icon:first-child { color: var(--accent); }
+
+.profile-setting:active, .profile-avatar:active { background-color: var(--local-selection); }
+@media (hover: hover) {
+  .profile-setting:hover, .profile-avatar:hover { background-color: var(--local-selection); }
+}
+
+.product-ui[data-liquid-glass] .profile-details .profile-theme {
+  inline-size: 100%;
+  gap: 2px;
+  margin: 0;
+  padding: 3px;
+}
+.product-ui[data-liquid-glass] .profile-theme > .chip {
+  flex: 1 1 auto;
+  min-block-size: 44px;
+  padding: 6px 8px;
+}
+.product-ui .profile-form .field { min-width: 0; }
+.profile-form .chips:empty { display: none; }
+.product-ui[data-liquid-glass] .profile-form .chips .chip {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+@media (min-width: 640px) {
+  .product-ui .profile-form {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 16px;
+  }
+  .profile-form > :not(.field), .profile-form > .field:has(+ [data-profile-conflict]) { grid-column: 1 / -1; }
+  .profile-form .profile-actions { width: 100%; }
+}

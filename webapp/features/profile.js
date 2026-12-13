@@ -57,12 +57,18 @@ function shortName(fullName) {
   return parts.slice(0, 2).join(' ');
 }
 
+function profileAvatar(url, name, large = false) {
+  const classes = large ? 'avatar avatar--lg' : 'avatar';
+  if (url) return '<img class="' + classes + '" src="' + esc(url) + '" alt="">';
+  const initials = shortName(name).split(' ').map(part => Array.from(part)[0]).join('').toLocaleUpperCase('ru');
+  return '<span class="' + classes + ' avatar--letter">' + esc(initials || '?') + '</span>';
+}
+
 function profileHeadHtml(data, name, editablePhoto = false) {
-  const avatar = data.avatar
-    ? '<img class="avatar avatar--lg" src="' + esc(data.avatar) + '" alt="">'
-    : '<span class="avatar avatar--lg avatar--letter" aria-hidden="true">' + esc((name || '?').trim()[0] || '?') + '</span>';
+  const avatar = profileAvatar(data.avatar, name, true);
   return '<div class="profile-top">' +
-    (editablePhoto ? '<div class="profile-photo-control"><div id="pPhotoPreview" aria-hidden="true">' + avatar + '</div><button type="button" class="photo-edit-trigger" id="pEditPhoto" aria-label="Изменить фото профиля">Фото</button></div>' : avatar) +
+    (editablePhoto ? '<button type="button" class="profile-avatar" id="pEditPhoto" aria-haspopup="dialog"><span class="sr-only">Изменить фото профиля </span>' +
+      '<span id="pPhotoPreview">' + avatar + '</span><span class="profile-avatar__edit">' + tabIcon('edit') + '</span></button>' : avatar) +
     '<div class="profile-top__main">' +
     '<div class="profile-top__name"><h1 class="pf-name">' + esc(name) + '</h1>' +
     memberBadgeHtml(data.is_member) + '</div>' +
@@ -78,68 +84,69 @@ async function renderProfile(gen) {
   const profile = await api('/profile/me');
 
   setView(
-    // Фамилия и имя, как в ленте и в чужом профиле: отчество осталось бы
-    // единственным местом, где человек выглядит иначе, чем везде.
-    profileHeadHtml(profile, shortName(profile.full_name), true) +
-    '<div class="btn-row"><button class="btn" id="pEdit">Изменить профиль</button><button class="btn btn--ghost" data-section-go="shop">' + tabIcon('shop') + 'Магазин</button>' +
-    (state.authOptions && (state.authOptions.vk || state.authOptions.vk_mini) ? '<button type="button" class="btn btn--ghost btn--block" id="profileLoginSettings">Способы входа</button>' : '') +
-    '</div><div id="profileTabBody" class="ptab-body"></div>'
+    '<div class="profile-identity">' + profileHeadHtml(profile, shortName(profile.full_name), true) +
+      '<div class="profile-actions">' +
+      '<button class="btn" id="pEdit" type="button" aria-label="Изменить профиль">' + tabIcon('edit') + 'Изменить</button>' +
+      '<button class="btn btn--ghost" type="button" data-section-go="shop">' + tabIcon('shop') + 'Магазин</button>' +
+      '</div></div>' +
+    '<div id="profileTabBody" class="ptab-body profile-details">' + myAboutHtml(profile) + '</div>'
   , gen);
 
-  // Вкладок больше нет: публикации ушли вместе с личными постами, и
-  // выбирать стало не из чего — в профиле осталось «О себе».
-  const body = document.getElementById('profileTabBody');
-  body.innerHTML = myAboutHtml(profile);
-  wireProfileTabBody(profile);
   document.getElementById('pEditPhoto').onclick = () => openProfilePhoto(profile, gen);
   const loginSettingsButton = document.getElementById('profileLoginSettings');
   if (loginSettingsButton) loginSettingsButton.onclick = () => loginSettings().catch(fail);
 
-  document.getElementById('pEdit').onclick = () => {
+  function edit(fieldId) {
     state.profileEdit = true;
-    startRender(renderProfile);
-  };
+    startRender(generation => renderProfileForm(generation, fieldId));
+  }
+  document.getElementById('pEdit').onclick = () => edit();
+  const body = document.getElementById('profileTabBody');
+  body.querySelectorAll('[data-edit-contact]').forEach(button => {
+    button.onclick = () => edit(button.dataset.editContact);
+  });
+  const themes = body.querySelectorAll('[data-appearance]');
+  themes.forEach(button => {
+    button.onclick = () => {
+      setThemeChoice(button.dataset.appearance);
+      try { localStorage.setItem(THEME_KEY, themeChoice); } catch (_) {}
+      applyTheme();
+      for (const option of themes) {
+        const selected = option === button;
+        option.classList.toggle('chip--active', selected);
+        option.setAttribute('aria-pressed', String(selected));
+      }
+    };
+  });
 }
 
-// «Мои данные» — короткая сверка: человек смотрит, что о нём записано, и
-// правит, если устарело. Не витрина: смотреть её, кроме него, некому.
-//
-// Отсюда убраны две вещи. «Рассказ о себе» писался для тех, кто откроет
-// чужой профиль, — открывать его больше неоткуда, и текст уходил в пустоту:
-// руководство его не видит даже в «Составе», там для заметок своё поле.
-// Переключатель телефона прятал номер от тех же несуществующих читателей, а
-// руководство видит номер в «Составе» при любом его положении — то есть он
-// ничего не переключал.
-function myAboutHtml(profile) {
-  return (profile.education && profile.education.length
-      ? section('Учёба', '<div class="card card--rows">' + rowsHtml(profile.education) + '</div>')
-      : '') +
+function contactRow(label, field, value) {
+  const id = field === 'pTelegram' && !value ? ' id="pAskTelegram"' : '';
+  return '<button type="button" class="profile-setting"' + id + ' data-edit-contact="' + field + '">' +
+    '<span class="profile-contact">' + label +
+    (value ? '<span>' + esc(value) + '</span>' : '<span class="profile-contact__add">Добавить</span>') +
+    '</span>' + tabIcon('chevron') + '</button>';
+}
 
-    section('Контакты',
-      '<div class="card card--rows">' +
-      '<div class="row"><div class="row__main">' +
-      '<div class="row__title">Телеграм</div>' +
-      '</div>' +
-      '<div class="row__side">' +
-      (profile.telegram_username ? esc(profile.telegram_username) : '<span class="row__sub">не указан</span>') +
-      '</div></div>' +
-      '<div class="row"><div class="row__main">' +
-      '<div class="row__title">Телефон</div></div>' +
-      '<div class="row__side">' +
-      (profile.phone ? esc(profile.phone) : '<span class="row__sub">не указан</span>') +
-      '</div></div>' +
-      '</div>' +
-      '<div class="card__note">Эти данные видит руководство. ' +
-      'Если что-то устарело, поправьте кнопкой выше.</div>' +
-      (profile.telegram_username ? '' :
-        '<div class="notice">' +
-        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="12" cy="12" r="9"></circle><path d="M12 8v5M12 16v.01"></path></svg>' +
-        '<div>' +
-        '<button type="button" class="btn btn--small" id="pAskTelegram">Добавить Telegram</button></div></div>'));
+function myAboutHtml(profile) {
+  const appearance = [['light', 'Светлая'], ['dark', 'Тёмная'], ['system', 'Авто']].map(([value, name]) =>
+    '<button type="button" class="chip' + (themeChoice === value ? ' chip--active' : '') +
+    '" data-appearance="' + value + '" aria-pressed="' + (themeChoice === value) + '">' + name +
+    (value === 'system' ? '<span class="sr-only">, как в системе</span>' : '') + '</button>').join('');
+  return section('Контакты', '<div class="card card--rows">' +
+    contactRow('Telegram', 'pTelegram', profile.telegram_username) +
+    contactRow('Телефон', 'pPhone', profile.phone) +
+    '</div><div class="card__note">Контакты видны руководству.</div>') +
+    (profile.education?.length ? section('Учёба', '<div class="card card--rows">' + rowsHtml(profile.education) + '</div>') : '') +
+    section('Оформление', '<div class="chips profile-theme" id="profileAppearance" data-glass-segments="appearance" ' +
+      'role="group" aria-label="Тема оформления">' + appearance + '</div>') +
+    (state.authOptions?.vk || state.authOptions?.vk_mini
+      ? '<button type="button" class="profile-setting profile-login" id="profileLoginSettings" aria-haspopup="dialog">' +
+        tabIcon('key') + '<span>Способы входа</span>' + tabIcon('chevron') + '</button>' : '');
 }
 
 function section(title, html) {
-  return '<div class="psection"><div class="section-title">' + esc(title) + '</div>' + html + '</div>';
+  return '<section class="psection"><h2 class="section-title">' + esc(title) + '</h2>' + html + '</section>';
 }
 
 function rowsHtml(rows) {
@@ -148,31 +155,10 @@ function rowsHtml(rows) {
     '<div class="row__side">' + esc(row.value) + '</div></div>').join('');
 }
 
-function wireProfileTabBody(profile) {
-  const body = document.getElementById('profileTabBody');
-  body.insertAdjacentHTML('beforeend', '<div class="psection appearance-setting field"><label for="profileAppearance">Оформление</label><select id="profileAppearance"><option value="dark">Графитовое</option><option value="light">Светлое</option><option value="system">Как в системе</option></select></div>');
-  const appearance = document.getElementById('profileAppearance');
-  appearance.value = themeChoice;
-  appearance.onchange = () => {
-    setThemeChoice(appearance.value);
-    try { localStorage.setItem(THEME_KEY, themeChoice); } catch (_) {}
-    applyTheme();
-  };
-  const ask = document.getElementById('pAskTelegram');
-  if (ask) ask.onclick = () => {
-    state.profileEdit = true;
-    startRender(renderProfile);
-  };
-}
-
 function openProfilePhoto(profile, gen) {
-  function avatarMarkup(url) {
-    return url ? '<img class="avatar" src="' + esc(url) + '" alt="">' :
-      '<span class="avatar avatar--letter">' + esc((profile.full_name || '?').trim()[0] || '?') + '</span>';
-  }
   modal('Фото профиля',
     '<div class="avatar-edit">' +
-    '<span id="pAvatarPreview">' + avatarMarkup(profile.avatar) + '</span>' +
+    '<span id="pAvatarPreview">' + profileAvatar(profile.avatar, profile.full_name) + '</span>' +
     '<div class="btn-row">' +
     '<button class="btn btn--small" id="pAvatarPick">Сменить фото</button>' +
     '<button class="btn btn--small btn--ghost" id="pAvatarDrop"' + (profile.avatar ? '' : ' hidden') + '>Убрать</button>' +
@@ -181,7 +167,7 @@ function openProfilePhoto(profile, gen) {
     '</div>' +
     '<div role="status" id="pAvatarStatus" class="field-hint"></div>' +
     '<button class="btn btn--ghost btn--small" id="pAvatarRetry" hidden>Повторить</button>',
-    () => wireProfilePhoto(profile, gen, avatarMarkup));
+    () => wireProfilePhoto(profile, gen));
 }
 
 let profileDraft = null;
@@ -202,7 +188,7 @@ const profileColumns = {
   pWorkplace:['workplace'],
 };
 const profileFields = Object.keys(profileColumns);
-async function renderProfileForm(gen) {
+async function renderProfileForm(gen, focusField) {
   const profile = await api('/profile/me');
   const owner = state.me.id;
   if (gen !== viewGen) throw STALE_RENDER;
@@ -221,15 +207,16 @@ async function renderProfileForm(gen) {
   }
   const draft = profileDraft;
   setView(
-    '<div class="card">' +
-    '<div class="field"><label>Телефон</label><input id="pPhone" value="' + esc(profile.phone || '') + '" /></div>' +
-    '<div class="field"><label>Telegram</label><input id="pTelegram" placeholder="@qwerty" value="' + esc(profile.telegram_username || '') + '" /></div>' +
+    '<header class="screen-heading"><h1>Профиль</h1></header>' +
+    '<div class="card profile-form">' +
+    '<div class="field"><label>Телефон</label><input id="pPhone" type="tel" autocomplete="tel" value="' + esc(profile.phone || '') + '" /></div>' +
+    '<div class="field"><label>Telegram</label><input id="pTelegram" autocapitalize="none" spellcheck="false" placeholder="@username" value="' + esc(profile.telegram_username || '') + '" /></div>' +
     // Ручной ввод, а не календарь: нативное поле с датой рисуется системным
     // шрифтом, со своей кнопкой и своей минимальной шириной — на телефоне оно
     // вылезало за край карточки. Во всём остальном приложении дату вводят
     // так же (см. applyDateMask).
     '<div class="field"><label>Дата рождения</label><input id="pBirth" placeholder="20.02.2000" inputmode="numeric" value="' + esc(isoToRuDate(profile.birth_date)) + '" /></div>' +
-    '<div class="field"><label>ВУЗ</label><input id="pUniversityInput" placeholder="Начните вводить название" autocomplete="off" value="' +
+    '<div class="field"><label>Вуз</label><input id="pUniversityInput" placeholder="Начните вводить название" autocomplete="off" value="' +
       esc(profile.university_name || '') + '" />' +
       '<div id="pUniversitySuggestions" class="chips" style="margin-top:var(--space-8)"></div></div>' +
     '<div class="field"><label>Факультет</label><input id="pFaculty" value="' + esc(profile.faculty || '') + '" /></div>' +
@@ -246,8 +233,8 @@ async function renderProfileForm(gen) {
     }).join('') +
     '</select></div>' +
     '<div class="field"><label>Место работы</label><input id="pWorkplace" value="' + esc(profile.workplace || '') + '" /></div>' +
-    '<div class="btn-row"><button class="btn" id="pSave">Сохранить</button>' +
-    '<button class="btn btn--ghost" id="pCancel">Отмена</button></div>' +
+    '<div class="btn-row profile-actions"><button class="btn btn--ghost" id="pCancel">Отмена</button>' +
+    '<button class="btn" id="pSave">Сохранить</button></div>' +
     '</div>'
   , gen);
   applyPhoneMask(document.getElementById('pPhone'));
@@ -260,9 +247,12 @@ async function renderProfileForm(gen) {
   }
   if (!('pUniversityInput' in draft.values)) draft.university = profile.university_id;
   wireProfileFields(profile, gen, draft, initial);
+  if (focusField && !draft.saving && !draft.error && !document.querySelector('#view [data-profile-conflict]')) {
+    document.getElementById(focusField).focus();
+  }
 }
 
-function wireProfilePhoto(profile, gen, avatarMarkup) {
+function wireProfilePhoto(profile, gen) {
   const avatarFile = document.getElementById('pAvatarFile');
   const avatarPick = document.getElementById('pAvatarPick');
   const avatarDrop = document.getElementById('pAvatarDrop');
@@ -282,10 +272,10 @@ function wireProfilePhoto(profile, gen, avatarMarkup) {
       profile.avatar = url;
       if (gen === viewGen) {
         const headPhoto = document.getElementById('pPhotoPreview');
-        if (headPhoto) headPhoto.innerHTML = avatarMarkup(url).replace('class="avatar','class="avatar avatar--lg');
+        if (headPhoto) headPhoto.innerHTML = profileAvatar(url, profile.full_name, true);
       }
       if (!preview.isConnected) return;
-      preview.innerHTML = avatarMarkup(url);
+      preview.innerHTML = profileAvatar(url, profile.full_name);
       avatarDrop.hidden = !result.avatar;
       avatarStatus.textContent = file ? 'Фото обновлено' : 'Фото убрано';
       avatarRetry.onclick = null;
@@ -502,6 +492,6 @@ function wireProfileFields(profile, gen, draft, initial) {
 }
 
 export {
-  profileDraftKey, profileHeadHtml, rememberProfileDraft, renderProfile, rowsHtml,
+  profileAvatar, profileDraftKey, profileHeadHtml, rememberProfileDraft, renderProfile, rowsHtml,
   section
 };

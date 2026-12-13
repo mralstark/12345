@@ -105,7 +105,7 @@ async function renderAcademy(gen) {
   const sections = [['library','Библиотека','book'],['vocabulary','Словарь','documents']];
   if (me.ball && me.ball.invited) sections.push(['ball','Подготовка к балу','myEvents']);
   setView('<div class="academy-layout">' +
-    '<div class="chips academy-sections" aria-label="Разделы Академии">' +
+    '<div class="chips academy-sections" data-glass-segments="academy" role="group" aria-label="Разделы Академии">' +
     sections.map(sectionButton).join('') + '</div>' +
     (state.cabinetMode !== 'personal' && me.ball && me.ball.can_manage
       ? '<div class="academy-ball-manage"><button class="btn btn--small btn--ghost" data-section-go="ballManage">' + tabIcon('people') + '<span>Участники бала</span></button></div>' : '') +
@@ -172,8 +172,10 @@ async function renderAcademy(gen) {
     '<div id="academySearchEmpty" class="academy-empty academy-result-empty" role="status" hidden><p>Ничего не найдено</p>' +
     '<button type="button" class="btn btn--ghost btn--small" id="academyResetSearch">Сбросить поиск</button></div></section>';
   function sectionButton([id,label,icon]) {
+    const short = id === 'ball' ? 'Бал' : label;
     return '<button type="button" class="chip' + (section === id ? ' chip--active' : '') + '" data-academy-section="' + id +
-      '" aria-controls="academyContent" aria-pressed="' + (section === id) + '"><span class="academy-section-icon">' + tabIcon(icon) + '</span><span>' + label + '</span></button>';
+      '" aria-controls="academyContent" aria-pressed="' + (section === id) + '" aria-label="' + esc(label) + '">' +
+      '<span class="academy-section-icon">' + tabIcon(icon) + '</span><span>' + esc(short) + '</span></button>';
   }
   function syncPreparationButton() {
     if (!preparationButtonContainer || !preparationButtonContainer.isConnected) return;

@@ -170,12 +170,13 @@ async function renderMembers(gen) {
   const restoreSearchFocus = previousSearch && document.activeElement === previousSearch;
   const activeControl = previousSearch && view().contains(document.activeElement) ? document.activeElement : null;
   const focusedMember = activeControl?.dataset.member;
+  const focusedStatus = activeControl?.dataset.status;
   const restoreAddFocus = activeControl?.id === 'addMember';
   const selection = restoreSearchFocus
     ? [previousSearch.selectionStart, previousSearch.selectionEnd, previousSearch.selectionDirection] : null;
   clearTimeout(state.membersSearchTimer);
 
-  const chips = '<div class="chips management-status-filters" role="group" aria-label="Статус участника">' +
+  const chips = '<div class="chips management-status-filters" data-glass-segments="member-status" role="group" aria-label="Статус участника">' +
     '<button class="chip' + (filter.status === '' ? ' chip--active' : '') + '" aria-pressed="' + !filter.status + '" data-status="">Все · ' + data.total + '</button>' +
     data.counts.map((row) =>
       '<button class="chip' + (filter.status === row.status ? ' chip--active' : '') +
@@ -195,12 +196,13 @@ async function renderMembers(gen) {
       : '<div class="empty">В составе пока нет участников</div>');
 
   const editable = canEdit();
-  const actions = (editable ? '<button type="button" class="btn" id="addMember">' + tabIcon('plus') + 'Добавить участника</button>' : '') +
-    (data.new_purchases ? '<button type="button" class="btn btn--ghost" id="membersNewPurchases">Новые покупки · ' + data.new_purchases + '</button>' : '');
   setView(
+    '<div class="members-toolbar">' +
     '<div class="field management-search"><label for="memberSearch" class="sr-only">Поиск по ФИО</label>' + tabIcon('search') +
     '<input id="memberSearch" data-scope="' + esc(scope) + '" type="search" placeholder="Поиск по ФИО" value="' + esc(searchValue) + '" /></div>' +
-    (actions ? '<div class="btn-row management-actions">' + actions + '</div>' : '') +
+    (editable ? '<button type="button" class="btn-icon btn-icon--accent" id="addMember" aria-label="Добавить участника" title="Добавить участника">' +
+      tabIcon('plus') + '</button>' : '') + '</div>' +
+    (data.new_purchases ? '<button type="button" class="btn btn--ghost" id="membersNewPurchases">Новые покупки · ' + data.new_purchases + '</button>' : '') +
     chips +
     '<div class="card card--rows">' + rows + '</div>'
   , gen);
@@ -249,6 +251,7 @@ async function renderMembers(gen) {
       view().querySelector('[data-member], #membersReset');
     target?.focus({preventScroll:true});
   } else if (restoreAddFocus) document.getElementById('addMember')?.focus({preventScroll:true});
+  else if (focusedStatus !== undefined) view().querySelector('[data-status][aria-pressed="true"]')?.focus({preventScroll:true});
 }
 
 function memberEducationLine(member) {

@@ -29,19 +29,19 @@ async function renderAnalytics(gen) {
   const period = state.analyticsPeriod;
   const data = await api('/analytics/regions?period=' + period.kind + '&offset=' + period.offset);
   const previousFocus = document.activeElement;
-  const headings = ['Состав', 'Новых', 'Баланс', 'Доходы', 'Расходы'];
-  const head = '<tr><th scope="col">Регион</th>' + headings.map(label => '<th scope="col" class="num">' + label + '</th>').join('') +
-    '<th scope="col" class="num">Мероприятия<br><small>проведено / всего</small></th></tr>';
-  const body = data.items.map((row) =>
-    '<tr data-region="' + row.region_id + '"><th scope="row"><button type="button" class="analytics-region"><span>' +
-    esc(row.region) + '</span>' + tabIcon('chevron') + '</button>' +
-    (row.leader ? '<div class="row__sub">' + esc(row.leader) + '</div>' : '') + '</th>' +
-    '<td class="num">' + row.members_total + '</td>' +
-    '<td class="num">' + row.new_members + '</td>' +
-    '<td class="num">' + money(row.balance) + '</td>' +
-    '<td class="num">' + money(row.income) + '</td>' +
-    '<td class="num">' + money(row.expense) + '</td>' +
-    '<td class="num">' + row.events_done + ' / ' + row.events_total + '</td></tr>').join('');
+  const headings = ['Состав', 'Новых', 'Доходы', 'Расходы', 'Баланс', 'Мероприятия'];
+  const head = '<tr><th scope="col">Регион</th>' + headings.map(label =>
+    '<th scope="col" class="num">' + label +
+    (label === 'Мероприятия' ? '<br><small>проведено / всего</small>' : '') + '</th>').join('') + '</tr>';
+  const body = data.items.map(row => {
+    const values = [row.members_total, row.new_members, money(row.income), money(row.expense),
+      money(row.balance), row.events_done + ' / ' + row.events_total];
+    return '<tr data-region="' + esc(row.region_id) + '"><th scope="row"><button type="button" class="analytics-region"><span>' +
+      esc(row.region) + '</span>' + tabIcon('chevron') + '</button>' +
+      (row.leader ? '<div class="row__sub">' + esc(row.leader) + '</div>' : '') + '</th>' +
+      values.map((value, index) => '<td class="num"><span class="comparison-label" aria-hidden="true">' +
+        headings[index] + '</span>' + esc(value) + '</td>').join('') + '</tr>';
+  }).join('');
 
   setView(workQueueHtml() +
     periodControls(period, 'an', data.period_label) +
@@ -51,7 +51,7 @@ async function renderAnalytics(gen) {
       ['Баланс за всё время', money(data.totals.balance || 0)],
     ]) +
     '<section class="card analytics-comparison"><h2 class="card__title">Сравнение регионов</h2>' +
-    (body ? '<div class="table-scroll" role="region" aria-label="Сравнение регионов: таблица с горизонтальной прокруткой" tabindex="0">' +
+    (body ? '<div class="table-scroll" role="region" aria-label="Сравнение регионов" tabindex="0">' +
       '<table><thead>' + head + '</thead><tbody>' + body + '</tbody></table></div>' :
       '<p class="empty">Нет доступных регионов</p>') + '</section>'
   , gen);

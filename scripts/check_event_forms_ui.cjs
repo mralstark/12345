@@ -419,12 +419,12 @@ async function scenario(browser, host, width, loadingCheck = loadingMode) {
     await page.locator('#evDescription').fill('Подготовить вопросы для встречи');
     await back();
     await expectText('#modalTitle',previousDay);
-    await click('#agendaClose');
+    await click('#modalCloseX');
     await openDay(dayB);
     await click('#agendaAdd');
     assert.equal(await page.locator('#evDate').inputValue(),dayB);
     assert.equal(await page.locator('#evTitle').inputValue(),'');
-    await click('#evCancel'); await click('#agendaClose');
+    await click('#evCancel'); await click('#modalCloseX');
     await openDay(dayA); await click('#agendaAdd');
     assert.equal(await page.locator('#evTitle').inputValue(),title);
     check('Черновик и возврат привязаны к выбранному дню',{dayA,dayB});
@@ -474,7 +474,7 @@ async function scenario(browser, host, width, loadingCheck = loadingMode) {
     await expectText('#modal','Библиотека учебного отделения');
     handleWrite = null;
     assert.equal(writes.filter(w => w.method === 'PATCH').length,1);
-    await click('#evClose');
+    await click('#modalCloseX');
     await expectText('[data-event="7"]','Изменённая читательская встреча');
     await openCard();
     check('Возврат из редактирования и сохранённое место',{location:first.location});
@@ -514,7 +514,7 @@ async function scenario(browser, host, width, loadingCheck = loadingMode) {
     const pending = new Promise(resolve => { arrived = resolve; });
     handleWrite = async route => { arrived(); await new Promise(resolve => {complete=resolve;}); return route.fulfill({status:503,json:{detail:'Учебный сбой старого запроса'}}); };
     await click('#attSave'); await pending;
-    await back(); await click('#evClose');
+    await back(); await click('#modalCloseX');
     await click('#addEvent');
     await page.locator('#evTitle').fill('Следующее мероприятие');
     const received = page.waitForResponse(r => r.url().endsWith('/attendance'));

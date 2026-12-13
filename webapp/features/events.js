@@ -240,8 +240,9 @@ function dayAgendaModal(iso, dayEvents, options) {
   }
   const managerRows = () => dayEvents.length ? dayEvents.map(item => item.kind === 'task' ? agendaTaskRow(item) :
     '<button type="button" class="row row--clickable agenda-event" data-agenda-event="' + item.id + '">' +
-    '<span class="row__main"><span class="row__title">' + esc(item.title) + (item.is_recurring ? ' 🔁' : '') + '</span>' +
-    '<span class="row__sub">' + esc(item.status_label) + '</span></span></button>').join('') :
+    '<span class="row__main">' + eventRowTitle(item) +
+    '<span class="row__sub">' + esc([item.time, item.location, item.status_label].filter(Boolean).join(' · ')) +
+    '</span></span>' + tabIcon('chevron') + '</button>').join('') :
     '<div class="empty">Ничего не назначено</div>';
   const dismiss = options.restoreDayFocus ? () => {
     closeModal();
@@ -252,8 +253,7 @@ function dayAgendaModal(iso, dayEvents, options) {
     '<div class="card card--rows"' + (options.showRsvp ? ' id="participantAgenda" data-agenda-date="' + esc(iso) + '"' : '') + '>' +
     (options.showRsvp ? participantDayRows(dayEvents) : managerRows()) + '</div>' +
     (options.canCreate ? '<button class="btn btn--block" id="agendaAdd" title="Создать на этот день">' +
-      compactAction('Создать на этот день', tabIcon('plus')) + '</button>' : '') +
-    (options.showRsvp ? '' : '<div class="btn-row"><button class="btn btn--ghost" id="agendaClose">Закрыть</button></div>'),
+      compactAction('Создать на этот день', tabIcon('plus'), 'Создать событие') + '</button>' : ''),
     () => {
       if (options.showRsvp) {
         const agenda = document.getElementById('participantAgenda');
@@ -264,7 +264,6 @@ function dayAgendaModal(iso, dayEvents, options) {
           else openEvent(button);
         };
       } else {
-        document.getElementById('agendaClose').onclick = closeModal;
         const dialog = document.getElementById('modal');
         on('[data-agenda-task]', 'click', event => openTask(event.currentTarget), dialog);
         on('[data-agenda-event]', 'click', event => openEvent(event.currentTarget), dialog);
@@ -277,13 +276,39 @@ function dayAgendaModal(iso, dayEvents, options) {
 
 // --- Мероприятия ----------------------------------------------------------
 
+const eventListMonth = new Intl.DateTimeFormat('ru-RU', {month:'short'});
+const eventListWeekday = new Intl.DateTimeFormat('ru-RU', {weekday:'long'});
+const eventPeriods = [['upcoming', 'Будущие'], ['past', 'Прошлые'], ['all', 'Все']];
+
+function eventWeekday(iso) {
+  const day = eventListWeekday.format(new Date(iso + 'T00:00:00'));
+  return day[0].toUpperCase() + day.slice(1);
+}
+
+function eventDateTile(iso) {
+  const date = new Date(iso + 'T00:00:00');
+  const year = date.getFullYear() === new Date().getFullYear() ? '' : '<small>' + date.getFullYear() + '</small>';
+  return '<time class="agenda-date" datetime="' + esc(iso) + '" aria-label="' + esc(dateRu(iso)) + '">' +
+    '<span>' + date.getDate() + '</span>' +
+    '<span>' + eventListMonth.format(date).replace(/\.$/, '') + '</span>' + year + '</time>';
+}
+
+function eventRowTitle(event) {
+  return '<span class="row__title">' + esc(event.title) + (event.is_recurring
+    ? ' ' + tabIcon('repeat') + '<span class="sr-only"> Повторяющееся мероприятие</span>' : '') + '</span>';
+}
+
+function eventBackButton(button, label) {
+  button.classList.add('agenda-back');
+  button.innerHTML = tabIcon('arrowLeft');
+  button.setAttribute('aria-label', label);
+}
+
 function renderEventRows(items) {
   return items.length ? items.map((event) => {
-    const when = dateRu(event.date) + (event.time ? ', ' + event.time : '');
-    const details = [when, event.location, event.status_label].filter(Boolean).join(' · ');
+    const details = [eventWeekday(event.date), event.time, event.location, event.status_label].filter(Boolean).join(' · ');
     return '<button type="button" class="row row--clickable management-event-row" data-event="' + event.id + '">' +
-      '<span class="row__main"><span class="row__title">' + esc(event.title) +
-      (event.is_recurring ? ' <span aria-hidden="true">🔁</span><span class="sr-only"> Повторяющееся мероприятие</span>' : '') + '</span>' +
+      eventDateTile(event.date) + '<span class="row__main">' + eventRowTitle(event) +
       '<span class="row__sub">' + esc(details) + '</span></span>' + tabIcon('chevron') + '</button>';
   }).join('') : '<div class="empty">Мероприятий нет</div>';
 }
@@ -302,17 +327,18 @@ async function renderEvents(gen) {
   const listRequest = state.eventsScope === 'all' ? calendarRequest : api(eventsPath + state.eventsScope);
   const [calendarData, listData, deadlines] = await Promise.all([calendarRequest, listRequest, taskDeadlines(true)]);
   const calendarItems = calendarData.items.concat(deadlines);
+  const focusedScope = focusedControlSelector(view(), ['data-scope']);
 
   setView(
     (canEdit() ? '<div class="btn-row management-actions"><button type="button" class="btn" id="addEvent" title="Создать мероприятие">' +
       compactAction('Создать мероприятие', tabIcon('plus'), 'Создать') + '</button></div>' : '') +
-    '<div class="card" id="calRoot"></div>' +
-    '<div class="chips management-status-filters" role="group" aria-label="Период мероприятий">' +
-    [['upcoming', 'Предстоящие'], ['past', 'Прошедшие'], ['all', 'Все']].map((s2) =>
+    '<div class="agenda-layout agenda-layout--manager"><div class="card" id="calRoot"></div>' +
+    '<div class="agenda-list"><div class="chips management-status-filters agenda-period" data-glass-segments="event-period" role="group" aria-label="Период мероприятий">' +
+    eventPeriods.map((s2) =>
       '<button class="chip' + (state.eventsScope === s2[0] ? ' chip--active' : '') +
       '" aria-pressed="' + (state.eventsScope === s2[0]) + '" data-scope="' + s2[0] + '">' + s2[1] + '</button>').join('') +
     '</div>' +
-    '<div class="card card--rows">' + renderEventRows(listData.items) + '</div>'
+    '<div class="card card--rows">' + renderEventRows(listData.items) + '</div></div></div>'
   , gen);
 
   if (canEdit()) document.getElementById('addEvent').onclick = () => eventForm(null).catch(fail);
@@ -325,9 +351,12 @@ async function renderEvents(gen) {
     }),
   });
   acknowledgeSection('events', calendarData.seen_cursor, state.regionId);
-  on('[data-scope]', 'click', (event) => {
-    state.eventsScope = event.currentTarget.dataset.scope;
-    startRender(renderEvents);
+  if (focusedScope) view().querySelector(focusedScope)?.focus({preventScroll:true});
+  view().querySelectorAll('[data-scope]').forEach(button => {
+    button.onclick = () => {
+      state.eventsScope = button.dataset.scope;
+      startRender(renderEvents);
+    };
   });
   on('[data-event]', 'click', (event) => eventCard(Number(event.currentTarget.dataset.event)).catch(fail), view());
 }
@@ -340,7 +369,6 @@ const pendingRsvps = new Map();
 const participantEventLimits = new Map();
 const PARTICIPANT_EVENT_FIRST_PAGE = 5;
 const PARTICIPANT_EVENT_PAGE_SIZE = 20;
-const eventListDay = new Intl.DateTimeFormat('ru-RU', {day:'numeric', month:'short'});
 const eventCount = new Intl.PluralRules('ru-RU');
 
 function participantAnswer(going, eventStatus) {
@@ -382,17 +410,16 @@ function participantEventScopes(items, timeZone) {
 }
 
 function participantEventRow(event, agenda = false) {
-  const sameYear = event.date.slice(0,4) === todayIsoLocal().slice(0,4);
-  const day = agenda ? '' : sameYear ? eventListDay.format(new Date(event.date + 'T00:00:00')) : dateRu(event.date);
-  const details = [day, event.time || (agenda ? '' : 'Время не указано'),
+  const details = [agenda ? '' : eventWeekday(event.date), event.time,
     event.location, event.status === 'planned' ? '' : event.status_label].filter(Boolean).join(' · ');
   const dataAttribute = agenda ? 'data-agenda-event' : 'data-my-event';
   return '<button type="button" class="row row--clickable participant-event' + (agenda ? ' agenda-event' : '') +
     '" ' + dataAttribute + '="' + esc(event.id) + '">' +
-    '<span class="row__main"><span class="row__title">' + esc(event.title) + (agenda && event.is_recurring ? ' 🔁' : '') + '</span>' +
-    '<span class="row__sub participant-event__meta">' + esc(details) +
-    '<span class="participant-event__answer"' + (event.going == null ? ' hidden' : '') + '>' + (details ? ' · ' : '') +
-    '<span data-event-answer>' + esc(participantAnswer(event.going, event.status)) + '</span></span></span></span></button>';
+    (agenda ? '' : eventDateTile(event.date)) + '<span class="row__main">' + eventRowTitle(event) +
+    (details ? '<span class="row__sub participant-event__meta">' + esc(details) + '</span>' : '') +
+    '<span class="participant-event__answer" data-going="' + (event.status === 'planned' && event.going === true) + '"' + (event.going == null ? ' hidden' : '') + '>' +
+    '<span data-event-answer>' + esc(participantAnswer(event.going, event.status)) + '</span></span></span>' +
+    tabIcon('chevron') + '</button>';
 }
 
 function participantEventGroup(title, kind, rows, heading = 'h2') {
@@ -425,16 +452,17 @@ async function renderParticipantEvents(gen) {
   const visibleCount = () => limits[state.myEventsScope] ?? PARTICIPANT_EVENT_FIRST_PAGE;
 
   setView(
-    '<div class="chips" role="group" aria-label="Период мероприятий">' +
-    [['upcoming', 'Предстоящие'], ['past', 'Прошедшие'], ['all', 'Все']].map((v) =>
+    '<div class="agenda-layout"><div class="agenda-list">' +
+    '<div class="chips agenda-period" data-glass-segments="event-period" role="group" aria-label="Период мероприятий">' +
+    eventPeriods.map((v) =>
       '<button class="chip' + (state.myEventsScope === v[0] ? ' chip--active' : '') +
       '" aria-pressed="' + (state.myEventsScope === v[0]) + '" data-my-scope="' + v[0] + '">' + v[1] + '</button>').join('') +
     '</div>' +
     '<div class="card card--rows" id="myEventList"></div>' +
     '<button class="btn btn--ghost" id="myEventsMore" aria-controls="myEventList" hidden></button>' +
-    '<p class="sr-only" id="myEventsListFeedback" role="status"></p>' +
+    '<p class="sr-only" id="myEventsListFeedback" role="status"></p></div>' +
     '<div class="card" id="calRootMine" aria-busy="true">' +
-    '<div class="screen-loading" role="status">Загружаем календарь…</div></div>'
+    '<div class="screen-loading" role="status">Загружаем календарь…</div></div></div>'
   , gen);
 
   const calendar = document.getElementById('calRootMine');
@@ -502,6 +530,7 @@ async function renderParticipantEvents(gen) {
     for (const answer of [listAnswer, dayAnswer]) {
       if (!answer) continue;
       answer.textContent = participantAnswer(going, current.status);
+      answer.parentElement.dataset.going = String(current.status === 'planned' && going === true);
       answer.parentElement.hidden = going == null;
     }
   };
@@ -611,7 +640,7 @@ function participantEventCard(event, updateAnswer, back = closeModal) {
     '<div class="row"><div class="row__main">Организатор</div><div class="row__side">' + esc(eventOrganizerLabel(event)) + '</div></div>' +
     (event.responsible_name ? '<div class="row"><div class="row__main">Ответственный</div><div class="row__side">' + esc(event.responsible_name) + '</div></div>' : '') +
     eventContactRow(event) + '</div>' +
-    (event.description ? '<div class="card">' + esc(event.description) + '</div>' : '');
+    (event.description ? '<p class="agenda-description">' + esc(event.description) + '</p>' : '');
 
   modal(event.title,
     '<div id="participantEventTime">' + eventWhenWhere(event) + '</div>' +
@@ -648,6 +677,7 @@ function participantEventCard(event, updateAnswer, back = closeModal) {
       const close = dialog.querySelector('#modalCloseX');
       close.setAttribute('aria-label', backLabel);
       close.title = backLabel;
+      if (!fromList) eventBackButton(close, backLabel);
       const current = () => screenScopeKey() === scope && isCurrentDialog(dialog);
       let expanded = false;
       let cleared = false;
@@ -804,9 +834,9 @@ const unavailableRsvp = Symbol('unavailable RSVP');
 const unavailableEventSnapshots = new WeakSet();
 
 function eventWhenWhere(event) {
-  return '<div class="event-when-where"><div>' + dateRu(event.date) +
-    (event.time ? ' · ' + esc(event.time) : '') + '</div>' +
-    (event.location ? '<div>' + esc(event.location) + '</div>' : '') + '</div>';
+  return '<div class="event-when-where"><div>' + tabIcon('myEvents') + '<span>' + dateRu(event.date) +
+    (event.time ? ' · ' + esc(event.time) : ' · Время не указано') + '</span></div>' +
+    (event.location ? '<div>' + tabIcon('pin') + '<span>' + esc(event.location) + '</span></div>' : '') + '</div>';
 }
 
 async function eventCard(eventId, onBack = closeModal) {
@@ -831,10 +861,10 @@ function showEventCard(event, onBack) {
 
   modal(event.title,
     eventWhenWhere(event) +
-    '<div class="stack">' +
+    '<div class="event-card-actions">' +
     (editable ? '<button class="btn btn--block" id="evAttendance">Отметить посещение</button>' : '') +
-    (messengerOwner && event.region_id ? '<button type="button" class="btn btn--ghost" id="evRegionChat">Чат региона</button>' : '') +
-    '<button class="btn btn--ghost btn--block" id="evTasks">' + tabIcon('tasks') + '<span>Задачи' + (event.tasks.length ? ' (' + tasksDone + '/' + event.tasks.length + ')' : '') + '</span></button></div>' +
+    (messengerOwner && event.region_id ? '<button type="button" class="btn btn--ghost" id="evRegionChat">' + tabIcon('messenger') + 'Чат региона</button>' : '') +
+    '<button class="btn btn--ghost" id="evTasks">' + tabIcon('tasks') + '<span>Задачи' + (event.tasks.length ? ' (' + tasksDone + '/' + event.tasks.length + ')' : '') + '</span></button></div>' +
     '<div class="card event-details">' +
     '<div class="row"><div class="row__main">Статус</div><div class="row__side">' + esc(event.status_label) + '</div></div>' +
     '<div class="row"><div class="row__main">Организатор</div><div class="row__side">' + esc(eventOrganizerLabel(event)) + '</div></div>' +
@@ -844,15 +874,13 @@ function showEventCard(event, onBack) {
     budgetBlock +
     '<div class="row"><div class="row__main">Всего посетителей</div><div class="row__side">' + (event.total_attendees == null ? 'Не указано' : event.total_attendees) + '</div></div>' +
     '<div class="row"><div class="row__main">Отмечено членов отделения</div><div class="row__side">' + event.attended_member_ids.length + ' из ' + event.members.length + '</div></div>' +
-    (event.tasks.length ? '<div class="row"><div class="row__main">Задачи</div><div class="row__side">' + tasksDone + ' из ' + event.tasks.length + ' закрыто</div></div>' : '') +
     '</div>' +
-    (event.description ? '<div class="card">' + esc(event.description) + '</div>' : '') +
-    '<div class="btn-row">' +
-    (editable ? '<button class="btn btn--ghost" id="evEdit">' + tabIcon('edit') + '<span>Изменить</span></button>' : '') +
-    (editable ? '<button class="btn btn--danger" id="evDelete">Удалить</button>' : '') +
-    '<button class="btn btn--ghost" id="evClose">Закрыть</button></div>',
+    (event.description ? '<p class="agenda-description">' + esc(event.description) + '</p>' : '') +
+    (editable ? '<div class="btn-row">' +
+      '<button class="btn btn--ghost" id="evEdit">' + tabIcon('edit') + '<span>Изменить</span></button>' +
+      '<button class="btn btn--danger" id="evDelete">' + tabIcon('trash') + 'Удалить</button></div>' : ''),
     () => {
-      document.getElementById('evClose').onclick = onBack;
+      if (onBack !== closeModal) eventBackButton(document.getElementById('modalCloseX'), 'К событиям дня');
       const eventChat=document.getElementById('evRegionChat');
       if(eventChat)eventChat.onclick=()=>{closeModal(true);enterMessenger({kind:'region',context_id:Number(event.region_id)});};
       document.getElementById('evTasks').onclick = () => eventTasksModal(event, editable,returnToEvent).catch(fail);
@@ -898,10 +926,10 @@ async function eventTasksModal(event, editable, back) {
   const closed = t => t.status === 'done' || t.status === 'cancelled';
   const sorted = [...data.items].sort((a, b) => Number(closed(a)) - Number(closed(b)));
 
-  const rows = sorted.length ? sorted.map((t, i) =>
+  const rows = sorted.length ? sorted.map(t =>
     '<div class="task-row"><div class="row">' +
     '<div class="row__main">' +
-    '<div class="row__title">' + (i + 1) + '. ' + esc(t.title) + '</div>' +
+    '<div class="row__title">' + esc(t.title) + '</div>' +
     '<div class="row__sub">' + dateRu(t.due_date) +
     ' · ' + esc(t.assignee_name || 'без исполнителя') + '</div>' +
     '</div>' +
@@ -921,11 +949,10 @@ async function eventTasksModal(event, editable, back) {
 
   modal('Задачи — ' + event.title,
     '<div class="card">' + rows + '</div>' +
-    (editable ? '<button class="btn btn--block" id="etAdd">+ Добавить задачу</button>' : '') +
-    '<div class="btn-row"><button class="btn btn--ghost" id="etsClose">Закрыть</button></div>',
+    (editable ? '<button class="btn btn--block" id="etAdd">' + tabIcon('plus') + 'Добавить задачу</button>' : ''),
     () => {
       const originDialog = document.getElementById('modal');
-      document.getElementById('etsClose').onclick = back;
+      eventBackButton(originDialog.querySelector('#modalCloseX'), 'К событию');
       if (!editable) return;
       document.getElementById('etAdd').onclick = () => eventTaskForm(event, null, reopen);
       on('[data-task-status]', 'change', async (ev) => {

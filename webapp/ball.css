@@ -38,7 +38,7 @@
 .course-cover { display:grid; border-radius:.9rem; overflow:hidden; background:var(--glass-panel,var(--surface)); min-height:3.5rem; }
 .course-cover > img, .course-cover > .course-play { grid-area:1/1; }
 .course-cover > img { display:block; width:100%; max-height:55vh; aspect-ratio:16/9; object-fit:contain; background:#141414; }
-.course-play { justify-self:center; align-self:center; min-height:46px; max-width:90%; margin:.5rem; display:inline-flex; align-items:center; gap:.6rem; padding:.68rem 1.05rem; background:rgba(22,22,25,.89); border:1px solid #ffffff50; border-radius:2rem; color:#fff; font:inherit; font-weight:600; cursor:pointer; }
+.course-play { justify-self:center; align-self:center; min-height:46px; max-width:90%; margin:.5rem; display:inline-flex; align-items:center; gap:.6rem; padding:.68rem 1.05rem; background:rgba(22,22,25,.89); border:0; border-radius:2rem; color:#fff; font:inherit; font-weight:600; cursor:pointer; }
 .course-play:disabled { opacity:.76; }
 .course-media video, .course-media audio { display:block; width:100%; max-height:58vh; border-radius:.8rem; }
 .course-media video { background:#151518; object-fit:contain; }
@@ -46,7 +46,7 @@
 .course-playback, .course-next, .course-marks { display:flex; flex-wrap:wrap; gap:.5rem; align-items:center; }
 .course-playback { margin-top:.35rem; }
 .course-playback button, .course-retry-frame { background:var(--control-fill); padding:.3rem .78rem; min-height:44px; border-radius:.75rem; font-size:.875rem; }
-.course-playback [aria-pressed=true], .ball-course .course-marks [aria-pressed=true] { color:var(--accent); background:var(--accent-soft); box-shadow:inset 0 0 0 1px var(--accent); }
+.course-playback [aria-pressed=true], .ball-course .course-marks [aria-pressed=true] { color:var(--accent); background:var(--accent-soft); }
 .course-instruction, .course-answer { line-height:1.55; }
 .course-instruction h3, .course-answer h3 { margin:.85rem 0 .25rem; }
 .course-practice { position:relative; display:grid; gap:.5rem; margin:.85rem 0 1.25rem; }
@@ -68,7 +68,7 @@
 .course-zoomed { display:block; width:100%; max-height:68vh; object-fit:contain; }
 .course-choice { display:block; width:100%; min-height:48px; border-radius:.85rem; padding:.7rem; background:transparent; line-height:1.35; text-align:left; }
 .course-choice small { display:block; margin-top:.3rem; font-size:.74rem; }
-.course-choice.is-correct { color:var(--accent); box-shadow:inset 0 0 0 1px var(--accent); }
+.course-choice.is-correct { color:var(--success); background:var(--control-fill); }
 .course-answer:not(:empty) { margin-top:1rem; padding:1rem; border-radius:.85rem; background:var(--glass-panel,var(--surface)); }
 .course-answer h3:first-child { margin-top:0; }
 .course-answer h4 { margin:.65rem 0 .2rem; }
@@ -121,7 +121,6 @@ body[data-liquid-glass] .ball-course {
 
 body[data-liquid-glass] .ball-course :is(.course-list, .course-cover, .course-option, .course-answer:not(:empty), .course-mark-status:not(:empty)) {
   background: var(--course-panel-face);
-  box-shadow: inset 0 0 0 1px var(--liquid-glass-edge);
 }
 
 body[data-liquid-glass] .ball-course :is(.course-list, .course-answer:not(:empty)) {
@@ -131,11 +130,9 @@ body[data-liquid-glass] .ball-course :is(.course-list, .course-answer:not(:empty
 
 body[data-liquid-glass] .course-resume {
   background: linear-gradient(var(--liquid-lens-face), var(--liquid-lens-face)), var(--liquid-glass-solid);
-  box-shadow: inset 0 0 0 1px var(--liquid-glass-edge);
 }
 
 body[data-liquid-glass] .course-play {
-  border-color: var(--liquid-glass-edge);
   color: var(--liquid-lens-ink);
   background: linear-gradient(var(--liquid-lens-face), var(--liquid-lens-face)), var(--liquid-glass-solid);
   box-shadow: var(--liquid-glass-bevel);
@@ -143,13 +140,11 @@ body[data-liquid-glass] .course-play {
 
 body[data-liquid-glass] :is(.course-playback button, .course-retry-frame) {
   background: var(--liquid-glass-solid);
-  box-shadow: inset 0 0 0 1px var(--liquid-glass-edge);
 }
 
 body[data-liquid-glass] :is(.course-playback, .course-marks) [aria-pressed='true'] {
   background: linear-gradient(var(--liquid-lens-face), var(--liquid-lens-face)), var(--liquid-glass-solid);
   color: var(--liquid-lens-ink);
-  box-shadow: inset 0 0 0 1px var(--liquid-glass-focus);
 }
 
 body[data-liquid-glass] .ball-management .ball-person + .ball-person {

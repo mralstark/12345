@@ -94,9 +94,9 @@ function tokenCard(item, purchasesOpen) {
 async function shopTokensBody() {
   const data = await api('/shop');
   if (!state.shopFilter) state.shopFilter = TOKEN_FILTERS[0][0];
-  const filterTabs = '<div class="chips" style="margin-bottom:var(--space-12)">' +
+  const filterTabs = '<div class="chips" data-glass-segments="shop-token-filter" role="group" aria-label="Категория товаров за звёзды" style="margin-bottom:var(--space-12)">' +
     TOKEN_FILTERS.map((f) => '<button type="button" class="chip' + (state.shopFilter === f[0] ? ' chip--active' : '') +
-      '" data-shop-filter="' + f[0] + '">' + f[1] + '</button>').join('') + '</div>';
+      '" aria-pressed="' + (state.shopFilter === f[0]) + '" data-shop-filter="' + f[0] + '">' + f[1] + '</button>').join('') + '</div>';
   const filtered = data.items.filter((item) => item.kind === state.shopFilter);
   return {
     html: '<div class="card" style="text-align:center"><div class="card__title">Баланс</div><div style="font-size:22px">⭐ ' + data.stars + '</div></div>' +
@@ -188,9 +188,9 @@ function merchModal(item) {
 
 function shopRublesBody() {
   if (!state.shopFilter) state.shopFilter = RUBLE_FILTERS[0][0];
-  const filterTabs = '<div class="chips" style="margin-bottom:var(--space-12)">' +
+  const filterTabs = '<div class="chips" data-glass-segments="shop-ruble-filter" role="group" aria-label="Категория товаров за рубли" style="margin-bottom:var(--space-12)">' +
     RUBLE_FILTERS.map((f) => '<button type="button" class="chip' + (state.shopFilter === f[0] ? ' chip--active' : '') +
-      '" data-shop-filter="' + f[0] + '">' + f[1] + '</button>').join('') + '</div>';
+      '" aria-pressed="' + (state.shopFilter === f[0]) + '" data-shop-filter="' + f[0] + '">' + f[1] + '</button>').join('') + '</div>';
   const filtered = RUBLE_MERCH.filter((item) => item.category === state.shopFilter);
   const samples = filtered.filter((item) => item.sample).length;
   return {
@@ -222,9 +222,9 @@ function shopRublesBody() {
 
 async function renderShop(gen) {
   if (!state.shopTab) state.shopTab = 'tokens';
-  const tabsHtml = '<div class="chips" style="margin-bottom:var(--space-12)">' +
-    '<button type="button" class="chip' + (state.shopTab === 'tokens' ? ' chip--active' : '') + '" data-shop-tab="tokens">За звёзды</button>' +
-    '<button type="button" class="chip' + (state.shopTab === 'rubles' ? ' chip--active' : '') + '" data-shop-tab="rubles">Рубли</button>' +
+  const tabsHtml = '<div class="chips" data-glass-segments="shop-currency" role="group" aria-label="Оплата в магазине" style="margin-bottom:var(--space-12)">' +
+    '<button type="button" class="chip' + (state.shopTab === 'tokens' ? ' chip--active' : '') + '" aria-pressed="' + (state.shopTab === 'tokens') + '" data-shop-tab="tokens">За звёзды</button>' +
+    '<button type="button" class="chip' + (state.shopTab === 'rubles' ? ' chip--active' : '') + '" aria-pressed="' + (state.shopTab === 'rubles') + '" data-shop-tab="rubles">Рубли</button>' +
     '</div>';
   const body = state.shopTab === 'tokens' ? await shopTokensBody() : shopRublesBody();
   setView((state.cabinetMode === 'personal' ? '<header class="shop-header"><button class="btn-icon" data-section-go="profile" aria-label="Вернуться в профиль" title="В профиль">' + tabIcon('arrowLeft') + '</button><h1>Магазин</h1></header>' : '') + tabsHtml + body.html, gen);

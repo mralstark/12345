@@ -63,6 +63,10 @@ const scenarios = [
       await page.setViewportSize({ width: 320, height: 720 });
       await page.evaluate(() => { document.documentElement.style.fontSize = '125%'; });
       assert.equal(await page.getByText('Как считаются новые участники', { exact: true }).count(), 0);
+      const comparison = page.getByRole('region', {name:/Сравнение регионов/});
+      assert(await comparison.evaluate(node => node.scrollWidth <= node.clientWidth + 1),
+        'На телефоне для сравнения регионов не нужна горизонтальная прокрутка');
+      assert.equal(await comparison.locator('tbody tr').first().locator('td:visible').count(), 6);
       const previous = page.getByRole('button', { name: 'Предыдущий период', exact: true });
       const next = page.getByRole('button', { name: 'Следующий период', exact: true });
       const period = page.locator('#anPeriodLabel');
