@@ -104,7 +104,17 @@
       lines = el('ol', 'chat-lines'),
       olderBtn = button('Раньше', () => pageHistory('before'), {className: 'chat-page'}),
       laterBtn = button('Позже', () => pageHistory('after'), {className: 'chat-page'});
-    const newer = button('К новым сообщениям', jumpToLatest, {className: 'chat-new', icon: 'down'});
+    const jumpTools = el('div', 'chat-jumps');
+    const newer = button('К новым сообщениям', jumpToLatest, {className: 'chat-new', icon: 'down', iconOnly: true});
+    const jumpCount = el('span', 'chat-jump-count');
+    jumpCount.hidden = true;
+    jumpCount.setAttribute('aria-hidden', 'true');
+    newer.append(jumpCount);
+    // Keep only identifiers and geometry, never messages from a discarded page.
+    const quoteTrail = [];
+    const toReply = button('К ответу', returnToReply, {className:'chat-quote-return', icon:'reply', iconOnly:true});
+    toReply.hidden = true;
+    jumpTools.append(toReply, newer);
     const composer = el('form', 'chat-composer'),
       invitation = el('div', 'chat-invitation'),
       contextBar = el('div', 'chat-context');
@@ -145,6 +155,9 @@
     send.hidden = true;
     const attach = button('Добавить к сообщению', openAttachments, {className: 'chat-attach', icon: 'file', iconOnly: true});
     const mic = button('Голосовое сообщение', voiceMenu, {className: 'chat-mic', icon: 'mic', iconOnly: true});
+    const findInChat = button('Искать в этом чате', () => ctx.search(room.id),
+      {className:'chat-button chat-find-in-room', icon:'search', iconOnly:true});
+    findInChat.setAttribute('aria-haspopup', 'dialog');
     attach.setAttribute('aria-haspopup', 'dialog');
     mic.setAttribute('aria-haspopup', 'dialog');
     const filePicker = input('file'),
@@ -166,7 +179,7 @@
     composeLine.append(attach, text, action);
     composer.append(composeState, attachments, filePicker, voicePicker, composeLine, lengthNotice, note, confirmation);
     root.replaceChildren(wrap);
-    wrap.append(head, contextBar, notices, stream, newer, invitation, composer);
+    wrap.append(head, contextBar, notices, stream, jumpTools, invitation, composer);
     function save() {
       if (valid()) ctx.drafts.set(room.id, draft);
     }
@@ -204,6 +217,7 @@
         head.append(
           button(ctx.backLabel, ctx.back, {icon: 'back', iconOnly: true}),
           identity,
+          findInChat,
           button('Действия с чатом', roomMenu, {icon: 'more', iconOnly: true})
         );
       }
@@ -238,6 +252,8 @@
     function setConsent() {
       const previous = readyToWrite;
       readyToWrite = Boolean(room.can_write);
+      findInChat.hidden = room.state !== 'active' || Boolean(room.awaiting_acceptance);
+      wrap.classList.toggle('chat-room--writable', readyToWrite && room.kind !== 'announcements');
       composer.hidden = !readyToWrite || room.kind === 'announcements';
       invitation.replaceChildren();
       invitation.hidden = true;
@@ -434,19 +450,26 @@
       if (changed) {
         const focused = document.activeElement?.closest('[data-id]')?.dataset.id;
         historyKey = sig;
+        // The shared toolbar must not retain an off-screen message subtree.
+        quick.remove();
         lines.replaceChildren();
         let day = '';
+        const now = new Date();
+        const today = dateFmt.format(now);
+        const yesterday = dateFmt.format(now.setDate(now.getDate() - 1));
         let previous = null;
         for (const m of messages) {
           const item = el('li', 'chat-message' + (m.author_id === ctx.actor ? ' chat-message--own' : ''));
           item.dataset.id = m.id;
           const when = stamp(m.created_at),
             tag = when ? dateFmt.format(when) : '';
-          const grouped = tag && tag === day && previous?.when &&
+          const grouped = tag && tag === day && previous?.when && m.seq !== unreadStart &&
             !m.deleted && !previous.message.deleted && m.author_id === previous.message.author_id &&
             when - previous.when <= groupingWindow;
           if (tag && tag !== day) {
-            item.append(el('div', 'chat-day', tag));
+          const date = el('div', 'chat-day', tag === today ? 'Сегодня' : tag === yesterday ? 'Вчера' : tag);
+            date.title = tag;
+            item.append(date);
             day = tag;
           }
           if (m.seq === unreadStart)
@@ -463,7 +486,8 @@
             if (m.reply.deleted) {
               bubble.append(el('small', 'chat-muted', 'Ответ на удалённое сообщение'));
             } else {
-              const quote = button('', () => load(m.reply.id), {className: 'chat-quote'});
+              const quote = button('', () => followQuote(m.id, m.reply.id), {className: 'chat-quote'});
+              quote.title = 'Перейти к сообщению';
               quote.append(
                 el('strong', 'chat-reply-name', m.reply.author_name || 'Участник'),
                 el('span', 'chat-reply-quote', excerpt(m.reply))
@@ -529,7 +553,7 @@
                 className: 'chat-reaction'
               });
               act.setAttribute('aria-pressed', String(r.mine));
-              act.disabled = !room.can_write;
+              act.disabled = !room.can_write || room.kind === 'announcements';
               reacts.append(act);
             }
             bubble.append(reacts);
@@ -554,7 +578,10 @@
       } else if (stick) stream.scrollTop = stream.scrollHeight;
       else if (anchor?.id) restoreAnchor(anchor.id, anchor.offset);
       newer.hidden = !historyMode && !freshCount && nearBottom();
-      newer.lastChild.textContent = freshCount ? 'Новые сообщения · ' + freshCount : 'К новым сообщениям';
+      newer.title = freshCount ? 'Новые сообщения · ' + freshCount : 'К новым сообщениям';
+      newer.setAttribute('aria-label', newer.title);
+      jumpCount.hidden = !freshCount;
+      jumpCount.textContent = freshCount > 99 ? '99+' : String(freshCount);
       void acknowledge();
     }
     async function load(around = null, quiet = false) {
@@ -594,6 +621,7 @@
           stick: !around && (!quiet || (stick && nearBottom())),
           focusId: firstNew?.id || (quiet ? null : around)
         });
+        return true;
       } catch (e) {
         if (quiet) throw e;
         if (valid() && version === loadingToken) failure(e);
@@ -633,7 +661,44 @@
         manualLoads--;
       }
     }
+    function locateMessage(id, offset) {
+      const item = currentMessageRow(id);
+      if (!item) return false;
+      const top = stream.getBoundingClientRect().top;
+      stream.scrollTop += item.getBoundingClientRect().top - top - offset;
+      lines.querySelector('.chat-referenced')?.classList.remove('chat-referenced');
+      item.classList.add('chat-referenced');
+      return true;
+    }
+    async function followQuote(from, target) {
+      const origin = currentMessageRow(from);
+      if (!valid() || !origin || manualLoads) return;
+      const offset = origin.getBoundingClientRect().top - stream.getBoundingClientRect().top;
+      const local = Boolean(currentMessageRow(target));
+      if (!local && !(await load(target))) return;
+      if (!valid() || !locateMessage(target, 32)) return;
+      quoteTrail.push({id:from, offset});
+      if (quoteTrail.length > 12) quoteTrail.shift();
+      toReply.hidden = false;
+      if (!local || !nearBottom()) newer.hidden = false;
+      if (document.activeElement === document.body || document.activeElement?.closest('.chat-quote')) {
+        toReply.focus({preventScroll:true});
+      }
+    }
+    async function returnToReply() {
+      const origin = quoteTrail.at(-1);
+      if (!valid() || !origin || manualLoads) return;
+      if (!currentMessageRow(origin.id) && !(await load(origin.id))) return;
+      if (!valid() || quoteTrail.at(-1) !== origin) return;
+      quoteTrail.pop();
+      toReply.hidden = !quoteTrail.length;
+      if (!locateMessage(origin.id, origin.offset)) return;
+      const quote = currentMessageRow(origin.id).querySelector('.chat-quote');
+      (quote || stream).focus({preventScroll:true});
+    }
     function jumpToLatest() {
+      quoteTrail.length = 0;
+      toReply.hidden = true;
       // Scrolling up within the current page needs no request or history reset.
       if (!historyMode && !freshCount && !later) {
         stream.scrollTop = stream.scrollHeight;
@@ -643,6 +708,8 @@
       return latest();
     }
     async function latest() {
+      quoteTrail.length = 0;
+      toReply.hidden = true;
       historyMode = false;
       await load();
     }
@@ -725,11 +792,45 @@
       }
       return data;
     }
-    function reaction(m, emoji, enabled) {
-      return mutate(
-        '/messages/' + m.id + '/reactions/' + encodeURIComponent(emoji),
-        enabled ? 'PUT' : 'DELETE'
-      );
+    const reacting = new Set();
+    async function reaction(m, emoji, enabled) {
+      if (!valid() || m.deleted || !room.can_write || room.kind === 'announcements') return;
+      const key = m.id + ':' + emoji;
+      if (reacting.has(key)) return;
+      reacting.add(key);
+      try {
+        const updated = await req('/messages/' + m.id + '/reactions/' + encodeURIComponent(emoji),
+          {method:enabled ? 'PUT' : 'DELETE'});
+        if (!valid()) return;
+        // Paint the committed reaction without waiting for the next long poll.
+        // A later edit, deletion or a different page takes precedence.
+        deferSync = true;
+        const index = messages.findIndex(item => item.id === m.id);
+        if (index >= 0 && !messages[index].deleted && updated.id === m.id &&
+            updated.conversation_id === room.id && updated.version > messages[index].version) {
+          messages[index] = updated;
+          renderLines({stick: !historyMode && nearBottom()});
+        }
+        return true;
+      } finally {
+        reacting.delete(key);
+      }
+    }
+    async function quickHeart(id) {
+      const message = messages.find(row => row.id === id);
+      if (!message || !valid() || !room.can_write || room.kind === 'announcements') return;
+      const enable = !message.reactions?.some(r => r.mine && r.emoji === '❤️');
+      try {
+        if (!(await reaction(message, '❤️', enable)) || !enable || !valid()) return;
+        const bubble = currentMessageRow(id)?.querySelector('.chat-bubble');
+        if (!bubble || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+        const pulse = el('span', 'chat-heart-pulse', '❤️');
+        pulse.setAttribute('aria-hidden', 'true');
+        bubble.append(pulse);
+        pulse.addEventListener('animationend', () => pulse.remove(), {once:true});
+      } catch (error) {
+        if (valid()) ctx.toast(error.message || 'Не удалось поставить реакцию');
+      }
     }
     function dialog(title, build) {
       ctx.sheet(title, (body, msg, scope) => {
@@ -791,14 +892,42 @@
       text.focus({preventScroll: true});
     }
     function targetedMessage(event) {
-      if (event.target.closest('button, a, input, textarea, audio, video')) return null;
+      if (event.target.closest('button, a, input, textarea, img, audio, video, [contenteditable], [role="button"]')) return null;
       const item = event.target.closest('.chat-bubble')?.closest('li[data-id]');
       const message = item && messages.find(m => m.id === Number(item.dataset.id));
       return message && lines.contains(item) ? {item, message} : null;
     }
-    let replySwipe = null, holdTimer;
+    // Reuse a single pair of desktop actions instead of mounting two buttons
+    // and a vector icon on every row in the history window.
+    const quick = el('div', 'chat-quick');
+    const quickMessage = () => messages.find(m => m.id === Number(quick.closest('li[data-id]')?.dataset.id));
+    const quickReply = button('Ответить на сообщение', () => {
+      const m = quickMessage();
+      if (m && canReply(m)) replyTo(m);
+    }, {className:'chat-button', icon:'reply', iconOnly:true});
+    const heart = button('Сердце', () => quickHeart(quickMessage()?.id), {className:'chat-button chat-heart', iconOnly:true});
+    heart.append(el('span', '', '♡'));
+    quick.append(quickReply, heart);
+    function showQuick(event) {
+      if (!valid() || !pointerKeyboard.matches || !room.can_write || room.kind === 'announcements' ||
+          document.getSelection()?.toString() || quick.contains(event.target)) return;
+      const target = targetedMessage(event);
+      if (!target || target.message.deleted) return;
+      const bubble = target.item.querySelector('.chat-bubble');
+      if (quick.parentNode !== bubble) bubble.append(quick);
+      quickReply.disabled = !canReply(target.message) || Boolean(draft.pending);
+      const reacted = target.message.reactions?.some(r => r.mine && r.emoji === '❤️');
+      heart.setAttribute('aria-pressed', String(Boolean(reacted)));
+      heart.firstChild.textContent = reacted ? '♥' : '♡';
+    }
+    lines.addEventListener('pointerover', showQuick, {signal});
+    const swipeIndicator = el('span', 'chat-swipe-reply');
+    swipeIndicator.setAttribute('aria-hidden', 'true');
+    swipeIndicator.append(ctx.icon('reply'));
+    let replySwipe = null, holdTimer, lastTap = null;
     function resetReplySwipe() {
       clearTimeout(holdTimer);
+      swipeIndicator.remove();
       replySwipe?.item.style.removeProperty('--chat-reply-offset');
       replySwipe = null;
     }
@@ -846,10 +975,13 @@
     }, {signal});
     lines.addEventListener('pointerdown', event => {
       resetReplySwipe();
-      if (event.pointerType !== 'touch' || !event.isPrimary) return;
+      if (event.pointerType !== 'touch' || !event.isPrimary || document.getSelection()?.toString()) {
+        lastTap = null;
+        return;
+      }
       const target = targetedMessage(event);
-      if (!target || target.message.deleted) return;
-      replySwipe = {...target, id: event.pointerId, x: event.clientX, y: event.clientY};
+      if (!target || target.message.deleted) { lastTap = null; return; }
+      replySwipe = {...target, id: event.pointerId, x: event.clientX, y: event.clientY, start:event.timeStamp};
       if (event.isTrusted) lines.setPointerCapture(event.pointerId);
       holdTimer = setTimeout(() => {
         const touch = replySwipe;
@@ -861,21 +993,43 @@
       if (replySwipe?.id !== event.pointerId) return;
       const left = replySwipe.x - event.clientX;
       const vertical = Math.abs(replySwipe.y - event.clientY);
-      if (Math.abs(left) > 8 || vertical > 8) clearTimeout(holdTimer);
+      if (Math.abs(left) > 8 || vertical > 8) {
+        clearTimeout(holdTimer);
+        replySwipe.moved = true;
+        lastTap = null;
+      }
       if (vertical > 15 && vertical > left) resetReplySwipe();
       else if (left > 12 && !draft.pending && canReply(replySwipe.message)) {
+        if (swipeIndicator.parentNode !== replySwipe.item) replySwipe.item.append(swipeIndicator);
+        swipeIndicator.classList.toggle('chat-swipe-reply--ready', left >= 60 && vertical <= 30);
         replySwipe.item.style.setProperty('--chat-reply-offset', -Math.min(left * .65, 50) + 'px');
-      } else replySwipe.item.style.removeProperty('--chat-reply-offset');
+      } else {
+        swipeIndicator.remove();
+        replySwipe.item.style.removeProperty('--chat-reply-offset');
+      }
     }, {signal, passive: true});
     lines.addEventListener('pointerup', event => {
       if (replySwipe?.id !== event.pointerId) return;
-      const {x, y, message} = replySwipe;
+      const {x, y, message, start, moved} = replySwipe;
       resetReplySwipe();
-      if (draft.pending || x - event.clientX < 60 || Math.abs(y - event.clientY) > 30) return;
+      if (document.getSelection()?.toString() || document.hidden || !valid()) return;
       const current = messages.find(candidate => candidate.id === message.id);
-      if (current && currentMessageRow(current.id)) replyTo(current);
+      if (!current || current.deleted || !currentMessageRow(current.id)) return;
+      if (!moved && event.timeStamp - start <= 260 && Math.hypot(event.clientX - x, event.clientY - y) < 9) {
+        const second = lastTap?.messageId === current.id && event.timeStamp - lastTap.time < 320 &&
+          Math.hypot(x - lastTap.x, y - lastTap.y) < 24;
+        lastTap = second ? null : {messageId:current.id, x, y, time:event.timeStamp};
+        if (second) void quickHeart(current.id);
+        return;
+      }
+      lastTap = null;
+      if (draft.pending || x - event.clientX < 60 || Math.abs(y - event.clientY) > 30) return;
+      replyTo(current);
     }, {signal});
-    lines.addEventListener('pointercancel', resetReplySwipe, {signal});
+    lines.addEventListener('pointercancel', () => {
+      lastTap = null;
+      resetReplySwipe();
+    }, {signal});
     lines.addEventListener('lostpointercapture', event => {
       if (event.target === lines && replySwipe?.id === event.pointerId) resetReplySwipe();
     }, {signal});
@@ -899,17 +1053,17 @@
             replyTo(m);
           });
           const emojis = el('div', 'chat-reactions');
-          for (const emoji of ['👍', '❤️', '👏', '🎉', '👀', '✅'])
-            emojis.append(
-              button(
-                emoji,
-                async () => {
-                  await reaction(m, emoji, !m.reactions?.find((r) => r.emoji === emoji)?.mine);
-                  if (valid()) ctx.closeModal(true);
-                },
-                {className: 'chat-reaction'}
-              )
-            );
+          emojis.setAttribute('role', 'group');
+          emojis.setAttribute('aria-label', 'Реакции');
+          for (const emoji of ['👍', '❤️', '🔥', '👏', '🎉', '👀', '✅', '😂', '🙏', '👎']) {
+            const mine = Boolean(m.reactions?.some(r => r.emoji === emoji && r.mine));
+            const choice = button(emoji, async () => {
+              await reaction(m, emoji, !mine);
+              if (valid() && !scope.aborted) ctx.closeModal(true);
+            }, {className: 'chat-reaction'});
+            choice.setAttribute('aria-pressed', String(mine));
+            emojis.append(choice);
+          }
           tools.prepend(emojis);
         }
         if (m.text)
@@ -1430,6 +1584,10 @@
         pendingLine.append(bubble);
         if (follow) stream.scrollTop = stream.scrollHeight;
       }
+      updateInput(locked);
+      paintContext(locked);
+    }
+    function updateInput(locked) {
       text.readOnly = sendBusy && Boolean(draft.edit);
       if (!nativeComposerSizing) {
         text.style.height = 'auto';
@@ -1460,6 +1618,8 @@
         !hasContent;
       attach.disabled = mic.disabled =
         locked || !readyToWrite || recording || recordPending || uploading || Boolean(rawFile) || Boolean(draft.edit);
+    }
+    function paintContext(locked) {
       if (draft.pending && !sendBusy) {
         composeState.append(
           el('span', '', 'В очереди · отправка не подтверждена'),
@@ -1562,7 +1722,9 @@
       if (draft.pending) draft.nextText = text.value;
       else draft.text = text.value;
       save();
-      paintComposer();
+      // Typing a caption must not replace the active recorder, voice player,
+      // queued message or reply preview on each key stroke.
+      updateInput(Boolean(draft.pending) || sendBusy);
       if (room.can_write && !document.hidden && Date.now() - typingAt > 2800) {
         typingAt = Date.now();
         presenceAt = typingAt;
@@ -1570,6 +1732,14 @@
       }
     };
     text.onkeydown = (e) => {
+      if (e.key === 'Escape' && draft.reply && !draft.pending && !draft.edit && !sendBusy && !e.isComposing) {
+        e.preventDefault();
+        e.stopPropagation();
+        draft.reply = null;
+        save();
+        paintComposer();
+        return;
+      }
       if (e.key !== 'Enter' || e.shiftKey || e.altKey || e.isComposing || e.keyCode === 229) return;
       if (!(pointerKeyboard.matches || e.ctrlKey || e.metaKey)) return;
       e.preventDefault();

@@ -256,6 +256,7 @@ const TAB_ICON_PATHS = {
   inbox: '<path d="M4 13h4l1.5 3h5L16 13h4"/><path d="M4 13 6.5 5h11L20 13v6H4z"/>',
   more: '<circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/>',
   star: '<path d="M12 3l2.4 5 5.6.8-4 3.9.9 5.5-4.9-2.6L7.1 18.2l.9-5.5-4-3.9L9.6 8z"/>',
+  ball: '<path d="M9 17V6l11-2v11M9 10l11-2"/><ellipse cx="6" cy="17.5" rx="3" ry="2.5"/><ellipse cx="17" cy="15.5" rx="3" ry="2.5"/>',
 };
 
 const TAB_ICONS = {
@@ -279,6 +280,8 @@ const TAB_ICONS = {
   applications: 'inbox',
   bureau: 'star',
   star: 'star',
+  ball: 'ball',
+  practice: 'checks',
   news: 'news',
   character: 'book',
   academyManage: 'shield',
@@ -490,6 +493,9 @@ function moreSheet(items, extraItems) {
   const profileAction = canOpenProfile
     ? accountRow('profile', 'Профиль', tabIcon('profile'), tail(), activeId === 'profile' ? 'aria-current="page"' : '')
     : '';
+  const practice = state.cabinetMode === 'personal' && state.me?.ball?.invited && has('character')
+    ? accountRow('ball', 'Подготовка к балу', tabIcon('ball'), tail(), 'data-search="бал танцы репетиция подготовка"')
+    : '';
   const sessionActions = (canManageLogin ? accountRow('login', 'Способы входа', tabIcon('key')) : '') +
     (usesBrowserSession() ? accountRow('logout', 'Выйти', tabIcon('logout'), '<span class="more-list__tail"></span>') : '');
   const group = (rows) => rows ? '<div class="more-list more-list--sections section-account">' + rows + '</div>' : '';
@@ -498,7 +504,7 @@ function moreSheet(items, extraItems) {
       '<input id="sectionSearch" type="search" aria-label="Найти раздел или действие" placeholder="Поиск по разделам" autocomplete="off"></div>'
     : '';
   modal('Разделы', search + cabinetContext + group(cabinetAction + profileAction) +
-    '<div class="more-list more-list--sections" role="group" aria-label="Разделы и действия">' + actions.map(action =>
+    '<div class="more-list more-list--sections" role="group" aria-label="Разделы и действия">' + practice + actions.map(action =>
       '<button type="button" class="more-list__item" hidden data-action="' + action.id + '" title="' + esc(action.label) +
       '" data-search="' + esc(action.label + ' ' + action.terms) + '">' + tabIcon('plus') +
       '<span class="more-list__label">' + esc(action.label) + '</span>' + tail() + '</button>').join('') + items.map(item =>
@@ -530,6 +536,16 @@ function moreSheet(items, extraItems) {
       on('[data-account-action="login"]', 'click', loginSettings, root);
       on('[data-account-action="logout"]', 'click', logoutBrowser, root);
       on('[data-account-action="profile"]', 'click', () => { closeModal(true); goSection('profile', true); }, root);
+      on('[data-account-action="ball"]', 'click', () => {
+        closeModal(true);
+        // The Academy renderer revalidates the invitation before requesting the course.
+        requestNavigation(() => {
+          state.academySection = 'ball';
+          state.tab = 'character';
+          renderTabs();
+          renderTab();
+        });
+      }, root);
       on('[data-more]', 'click', event => { const id = event.currentTarget.dataset.more; closeModal(true); goSection(id, id === 'tasks'); }, root);
       on('[data-action]', 'click', event => {
         const action = actions.find(item => item.id === event.currentTarget.dataset.action);
