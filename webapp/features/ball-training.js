@@ -46,6 +46,11 @@ export function createTraining(entries, matches) {
     ['all', 'Все', () => true],
   ];
   let selected = null, preset = '', queue = [], index = 0;
+  const groups = new Map();
+  for (const entry of entries) {
+    if (!groups.has(entry.item)) groups.set(entry.item, []);
+    groups.get(entry.item).push(entry);
+  }
   function applyPreset(id) {
     const rule = presets.find(([key]) => key === id);
     if (rule) {
@@ -60,18 +65,32 @@ export function createTraining(entries, matches) {
         key + '" aria-pressed="false">' + title + '</button>').join('');
     let previous;
     const steps = entries.map(({item,step}, i) => {
-      const title = previous === item ? '' : '<h3>' + esc(item.title) + '</h3>';
+      const title = previous === item ? '' : '<h3><button type="button" class="dance-select-group" ' +
+        'data-course-action="pick-dance" data-value="' + i + '" aria-pressed="false">' +
+        '<span class="dance-pick-mark">' + tabIcon('check') + '</span><span>' + esc(item.title) +
+        '</span><small></small></button></h3>';
       previous = item;
       return title + '<button type="button" class="dance-pick" data-course-action="pick" data-value="' + i +
         '" aria-pressed="false"><span class="dance-pick-mark">' + tabIcon('check') + '</span><span>' +
         esc(step.title) + '</span><small>' + duration([entries[i]]) + '</small></button>';
     }).join('');
     return '<div class="dance-presets chips" data-glass-segments="training" role="group" aria-label="Выбрать фрагменты">' +
-      choices + '</div><div class="dance-plan-controls"><span role="status"></span>' +
+      choices + '</div><div class="dance-plan-controls">' +
+      '<button type="button" class="btn-icon" data-course-action="clear-plan" aria-label="Снять все отметки выбора" title="Снять все отметки выбора">' +
+      tabIcon('close') + '</button><span role="status"></span>' +
       '<button type="button" data-course-action="start-plan" class="btn">Начать</button></div>' +
       '<div class="dance-picker">' + steps + '</div>';
   }
   function sync(root) {
+    for (const control of root.querySelectorAll('[data-course-action="pick-dance"]')) {
+      const {item} = entries[Number(control.dataset.value)];
+      const group = groups.get(item);
+      const count = group.filter(entry => selected.has(entry)).length;
+      const full = count === group.length;
+      control.setAttribute('aria-pressed', full ? 'true' : count ? 'mixed' : 'false');
+      control.title = (full ? 'Снять выбор' : 'Выбрать весь танец') + ' «' + item.title + '»';
+      control.querySelector('small').textContent = count + '/' + group.length;
+    }
     for (const control of root.querySelectorAll('[data-course-action="pick"]')) {
       control.setAttribute('aria-pressed',String(selected.has(entries[Number(control.dataset.value)])));
     }
@@ -85,10 +104,24 @@ export function createTraining(entries, matches) {
     const controls = root.querySelector('.dance-plan-controls');
     controls.querySelector('[role=status]').textContent = selected.size
       ? 'Выбрано ' + selected.size + ' · ' + duration([...selected]) : 'Выберите фрагменты';
-    controls.querySelector('button').disabled = !selected.size;
+    const empty = !selected.size;
+    const clear = controls.querySelector('[data-course-action="clear-plan"]');
+    if (empty && document.activeElement === clear) root.querySelector('.dance-select-group')?.focus({preventScroll:true});
+    clear.hidden = empty;
+    controls.querySelector('[data-course-action="start-plan"]').disabled = empty;
   }
   function edit(root, action, id) {
     if (action === 'preset') applyPreset(id);
+    else if (action === 'clear-plan') selected.clear();
+    else if (action === 'pick-dance') {
+      const group = groups.get(entries[Number(id)]?.item);
+      if (!group) return;
+      const full = group.every(entry => selected.has(entry));
+      for (const entry of group) {
+        if (full) selected.delete(entry);
+        else selected.add(entry);
+      }
+    }
     else {
       const entry = entries[Number(id)];
       if (!entry) return;
@@ -97,8 +130,11 @@ export function createTraining(entries, matches) {
     }
     sync(root);
   }
-  function start() {
-    queue = entries.filter(entry => selected.has(entry));
+  function start(remaining = false) {
+    const next = remaining ? queue.filter(({item,step}) => !matches('practiced',item.id,step.id)) :
+      entries.filter(entry => selected.has(entry));
+    if (!next.length) return null;
+    queue = next;
     index = 0;
     return queue[0];
   }
@@ -109,10 +145,15 @@ export function createTraining(entries, matches) {
   }
   function finish() {
     const count = queue.filter(({item,step}) => matches('practiced',item.id,step.id)).length;
+    const left = queue.length - count;
+    const form = new Intl.PluralRules('ru').select(left);
+    const word = form === 'one' ? 'фрагмент' : form === 'few' ? 'фрагмента' : 'фрагментов';
     return '<div class="dance-result"><span aria-hidden="true">' + tabIcon('ball') + '</span>' +
       '<h2 tabindex="-1">Тренировка завершена</h2>' +
-      '<p>Пройдено фрагментов ' + count + ' из ' + queue.length + '</p>' +
-      progressBar(count,queue.length,'Пройдено в подборке') + '</div>';
+      '<p>Пройдено ' + count + ' из ' + queue.length + '</p>' +
+      progressBar(count,queue.length,'Пройдено в подборке') +
+      (count && left ? '<button type="button" class="btn" data-course-action="remaining">' +
+        'Пройти ещё ' + left + ' ' + word + '</button>' : '') + '</div>';
   }
   return {setup, sync, edit, start, move, finish,
     reset: () => { selected = null; queue = []; },

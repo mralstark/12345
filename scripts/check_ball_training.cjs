@@ -56,8 +56,30 @@ module.exports = async function checkTraining({page, width, output}) {
   await page.locator('#tabMore').click();
   await page.locator('#modal [data-account-action="ball"]').click();
   await heading('Танцы к балу');
+  const sections = page.locator('.academy-sections [data-academy-section]');
+  assert(await sections.evaluateAll(nodes => nodes.length >= 3 && nodes.every(n => {
+    const r = n.getBoundingClientRect(), icon = n.querySelector('svg')?.getBoundingClientRect();
+    return n.title && n.title === n.getAttribute('aria-label') && !n.innerText.trim() &&
+      icon?.width >= 20 && r.height >= 44 && r.width >= 44 &&
+      Math.abs(r.x + r.width / 2 - icon.x - icon.width / 2) < 1.5;
+  })), 'Each Academy tab needs only a centered icon and an accessible name');
   await action('plan').click();
   await heading('Моя тренировка');
+  assert.equal(await selected(),1);
+  const firstGroup = action('pick-dance').first();
+  assert.equal(await firstGroup.getAttribute('aria-pressed'),'mixed');
+  await firstGroup.click();
+  assert.equal(await selected(),2);
+  assert.equal(await firstGroup.getAttribute('aria-pressed'),'true');
+  await firstGroup.click();
+  assert.equal(await selected(),0);
+  assert(await action('start-plan').isDisabled());
+  await action('pick-dance').last().click();
+  assert.equal(await selected(),1);
+  await action('clear-plan').click();
+  assert.equal(await selected(),0);
+  assert(await action('clear-plan').isHidden());
+  await action('preset').filter({hasText:'На повтор'}).click();
   assert.equal(await selected(),1);
   await action('pick').first().click();
   assert(await action('start-plan').isDisabled());

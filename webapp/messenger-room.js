@@ -158,6 +158,20 @@
     const findInChat = button('Искать в этом чате', () => ctx.search(room.id),
       {className:'chat-button chat-find-in-room', icon:'search', iconOnly:true});
     findInChat.setAttribute('aria-haspopup', 'dialog');
+    let searchHit = ctx.searchHit, matchIndex = 0;
+    const matchesBar = el('div', 'chat-matches');
+    matchesBar.hidden = true;
+    matchesBar.setAttribute('role','group');
+    matchesBar.setAttribute('aria-label','Совпадения в сообщении');
+    const matchNumber = el('span', 'chat-match-number');
+    matchNumber.setAttribute('role','status');
+    matchesBar.append(
+      el('span','chat-match-label','В сообщении'),
+      matchNumber,
+      button('Предыдущее совпадение', () => moveMatch(-1), {icon:'down', iconOnly:true}),
+      button('Следующее совпадение', () => moveMatch(1), {icon:'down', iconOnly:true}),
+      button('Убрать подсветку', clearMatches, {icon:'close', iconOnly:true})
+    );
     attach.setAttribute('aria-haspopup', 'dialog');
     mic.setAttribute('aria-haspopup', 'dialog');
     const filePicker = input('file'),
@@ -179,7 +193,18 @@
     composeLine.append(attach, text, action);
     composer.append(composeState, attachments, filePicker, voicePicker, composeLine, lengthNotice, note, confirmation);
     root.replaceChildren(wrap);
-    wrap.append(head, contextBar, notices, stream, jumpTools, invitation, composer);
+    wrap.append(head, contextBar, notices, matchesBar, stream, jumpTools, invitation, composer);
+    wrap.addEventListener('keydown', event => {
+      if (event.defaultPrevented || event.isComposing || event.altKey || !valid() ||
+          document.body.classList.contains('has-modal')) return;
+      if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.code === 'KeyF' && !findInChat.hidden) {
+        event.preventDefault();
+        findInChat.click();
+      } else if (event.key === 'F3' && !matchesBar.hidden) {
+        event.preventDefault();
+        moveMatch(event.shiftKey ? -1 : 1);
+      }
+    }, {signal});
     function save() {
       if (valid()) ctx.drafts.set(room.id, draft);
     }
@@ -500,7 +525,7 @@
             if (m.pinned) bubble.append(el('small', 'chat-muted', 'Закреплено'));
             if (m.text) {
               const body = el('p', 'chat-body');
-              const hit = ctx.searchHit;
+              const hit = searchHit;
               const ranges = hit?.id === m.id && hit.version === m.version ? hit.ranges : null;
               body.append(ctx.markedText(m.text, ranges));
               bubble.append(body);
@@ -528,6 +553,10 @@
           footer.append(time);
           if (m.edited_at && !m.deleted) footer.append(el('span', '', 'Изменено'));
           else if (bubble.lastElementChild?.classList.contains('chat-body')) bubble.classList.add('chat-bubble--text');
+          // Give long paragraphs the full bubble width instead of reserving
+          // the timestamp and delivery column beside every line.
+          if (m.text?.length > 180 && bubble.classList.contains('chat-bubble--text'))
+            bubble.classList.add('chat-bubble--extended');
           if (m.author_id === ctx.actor && !m.deleted) {
             const state = delivery[m.delivery] ? m.delivery : 'sent';
             const label = receiptLabel(m);
@@ -561,6 +590,7 @@
           lines.append(item);
           previous = {message: m, item, when};
         }
+        if (searchHit) updateMatches();
         if (!messages.length && room.state === 'active' && !room.awaiting_acceptance)
           lines.append(el('li', 'chat-centered', 'Сообщений пока нет'));
         if (focused)
@@ -571,7 +601,7 @@
       if (focusId) {
         const target = lines.querySelector('[data-id="' + Number(focusId) + '"]');
         if (target) {
-          const match = target.querySelector('.chat-match') || target;
+          const match = target.querySelector('.chat-match[aria-current]') || target.querySelector('.chat-match') || target;
           stream.scrollTop += match.getBoundingClientRect().top - stream.getBoundingClientRect().top - 32;
           target.classList.add('chat-anchor');
         }
@@ -583,6 +613,38 @@
       jumpCount.hidden = !freshCount;
       jumpCount.textContent = freshCount > 99 ? '99+' : String(freshCount);
       void acknowledge();
+    }
+    // Only navigate the ranges already highlighted by the server, never
+    // count other messages or load another page as the user presses F3.
+    function updateMatches(step = 0) {
+      const marks = lines.querySelectorAll('.chat-match');
+      matchesBar.hidden = marks.length < 2;
+      if (matchesBar.hidden) return;
+      matchIndex = (matchIndex + step + marks.length) % marks.length;
+      lines.querySelector('.chat-match[aria-current]')?.removeAttribute('aria-current');
+      const selected = marks[matchIndex];
+      selected.setAttribute('aria-current','true');
+      const count = (matchIndex + 1) + ' из ' + marks.length;
+      if (matchNumber.textContent !== count) matchNumber.textContent = count;
+      return selected;
+    }
+    function moveMatch(step) {
+      const selected = updateMatches(step);
+      if (!selected) return;
+      const area = stream.getBoundingClientRect();
+      stream.scrollTop += selected.getBoundingClientRect().top - area.top - area.height * .35;
+    }
+    function clearMatches() {
+      if (!searchHit) return;
+      const anchor = visibleAnchor();
+      const item = currentMessageRow(searchHit.id);
+      searchHit = null;
+      const restoreFocus = matchesBar.contains(document.activeElement);
+      matchesBar.hidden = true;
+      item?.classList.remove('chat-anchor');
+      item?.querySelectorAll('.chat-match').forEach(mark => mark.replaceWith(mark.textContent));
+      if (anchor?.id) restoreAnchor(anchor.id, anchor.offset);
+      if (restoreFocus) stream.focus({preventScroll:true});
     }
     async function load(around = null, quiet = false) {
       if (!valid() || room.state === 'pending' || room.awaiting_acceptance) return;
@@ -661,6 +723,7 @@
         manualLoads--;
       }
     }
+    let highlightTimer;
     function locateMessage(id, offset) {
       const item = currentMessageRow(id);
       if (!item) return false;
@@ -668,7 +731,23 @@
       stream.scrollTop += item.getBoundingClientRect().top - top - offset;
       lines.querySelector('.chat-referenced')?.classList.remove('chat-referenced');
       item.classList.add('chat-referenced');
+      clearTimeout(highlightTimer);
+      highlightTimer = setTimeout(() => item.classList.remove('chat-referenced'), 1350);
       return true;
+    }
+    // The draft preview only links to a visible, authorized history slice.
+    // Returning restores the scroll position and the caret, not just focus.
+    function followDraft() {
+      if (!draft.reply || !valid() || manualLoads || !currentMessageRow(draft.reply)) return;
+      const anchor = visibleAnchor();
+      if (!anchor?.id || !locateMessage(draft.reply, 32)) return;
+      if (quoteTrail.at(-1)?.draft !== draft.reply) {
+        quoteTrail.push({...anchor, draft:draft.reply, caret:[text.selectionStart, text.selectionEnd]});
+        if (quoteTrail.length > 12) quoteTrail.shift();
+      }
+      toReply.hidden = false;
+      if (!nearBottom()) newer.hidden = false;
+      toReply.focus({preventScroll:true});
     }
     async function followQuote(from, target) {
       const origin = currentMessageRow(from);
@@ -692,11 +771,21 @@
       if (!valid() || quoteTrail.at(-1) !== origin) return;
       quoteTrail.pop();
       toReply.hidden = !quoteTrail.length;
+      if (origin.draft) {
+        restoreAnchor(origin.id, origin.offset);
+        lines.querySelector('.chat-referenced')?.classList.remove('chat-referenced');
+        if (draft.reply === origin.draft && !composer.hidden) {
+          text.focus({preventScroll:true});
+          if (origin.caret) text.setSelectionRange(...origin.caret);
+        } else stream.focus({preventScroll:true});
+        return;
+      }
       if (!locateMessage(origin.id, origin.offset)) return;
       const quote = currentMessageRow(origin.id).querySelector('.chat-quote');
       (quote || stream).focus({preventScroll:true});
     }
     function jumpToLatest() {
+      clearMatches();
       quoteTrail.length = 0;
       toReply.hidden = true;
       // Scrolling up within the current page needs no request or history reset.
@@ -708,6 +797,7 @@
       return latest();
     }
     async function latest() {
+      clearMatches();
       quoteTrail.length = 0;
       toReply.hidden = true;
       historyMode = false;
@@ -1523,6 +1613,8 @@
     function updateReplyQuote() {
       // Only show content from the room's current, authorized history slice.
       const source = messages.find(message => message.id === draft.reply);
+      const preview = composeState.querySelector('.chat-compose-quote');
+      if (preview) preview.disabled = !source || source.deleted;
       replyName.textContent = source && !source.deleted ? source.author_name || 'Участник' : '';
       replyQuote.textContent = Array.from(excerpt(source)).slice(0, 100).join('');
     }
@@ -1559,6 +1651,11 @@
       paintComposer();
     }
     function paintComposer() {
+      // Discard the return point when the draft reply is changed or cancelled.
+      for (let i = quoteTrail.length - 1; i >= 0; i--) {
+        if (quoteTrail[i].draft && (draft.pending || quoteTrail[i].draft !== draft.reply)) quoteTrail.splice(i, 1);
+      }
+      toReply.hidden = !quoteTrail.length;
       composeState.replaceChildren();
       attachments.replaceChildren();
       const locked = Boolean(draft.pending) || sendBusy;
@@ -1626,10 +1723,12 @@
           button('Проверить и повторить', retry, {className: 'chat-link'})
         );
       } else if (!draft.pending && (draft.edit || draft.reply)) {
-        const context = el('div', 'chat-compose-context');
+        const context = draft.reply
+          ? button('', followDraft, {className:'chat-compose-context chat-compose-quote'})
+          : el('div', 'chat-compose-context');
         if (draft.edit) context.append(el('span', '', 'Редактирование'));
         if (draft.reply) {
-          updateReplyQuote();
+          context.title = 'Перейти к сообщению';
           context.append(el('span', 'sr-only', 'Ответ на сообщение'), replyName, replyQuote);
         }
         composeState.append(
@@ -1652,6 +1751,7 @@
             {className: 'chat-link', icon: draft.edit ? null : 'close', iconOnly: !draft.edit}
           )
         );
+        if (draft.reply) updateReplyQuote();
         composeState.lastElementChild.disabled = sendBusy;
       }
       if (!locked && draft.nextText) {
@@ -1719,6 +1819,7 @@
       }
     }
     text.oninput = () => {
+      for (const point of quoteTrail) if (point.draft) point.caret = null;
       if (draft.pending) draft.nextText = text.value;
       else draft.text = text.value;
       save();
@@ -1912,6 +2013,7 @@
       },
       dispose({preserveView = false} = {}) {
         alive = false;
+        clearTimeout(highlightTimer);
         clearTimeout(readTimer);
         for (const entry of recentlyRemoved.values()) clearTimeout(entry.timer);
         recentlyRemoved.clear();

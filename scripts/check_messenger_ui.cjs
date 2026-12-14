@@ -207,6 +207,21 @@ async function main() {
       assert.equal(await replying.locator('.chat-reply-quote').textContent(), reply + '\nВключу в повестку');
       await expectDraftProtected();
       assert.equal(await replying.locator('.chat-reply-name').textContent(), l.me.full_name);
+      await p.page.setViewportSize({width:320,height:350});
+      const multiline = 'Программа\nНачало встречи\nВопросы\nОбсуждение\nИтоги';
+      await composing.fill(multiline);
+      await composing.evaluate(node => node.setSelectionRange(6,6));
+      await p.page.screenshot({path:path.join(out,'chat-reply-keyboard-320.png')});
+      assert(await composing.evaluate(node => {
+        const rect = node.getBoundingClientRect();
+        return rect.bottom <= innerHeight && rect.top >= 0 && node.scrollHeight > node.clientHeight;
+      }), 'A long draft must scroll inside the composer above the keyboard');
+      await replying.locator('.chat-compose-quote').click();
+      await backToReply.click();
+      assert.equal(await composing.inputValue(),multiline);
+      assert(await composing.evaluate(node => document.activeElement === node && node.selectionStart === 6));
+      await composing.clear();
+      await p.page.setViewportSize(mobile);
       await replying.getByRole('button', {name:'Отменить', exact:true}).click();
       await replying.locator('.chat-reply-quote').waitFor({state:'detached'});
       const actions = await msgMenu(p, sample);
@@ -447,6 +462,29 @@ async function main() {
       assert.equal(selectedMatches.length, 64);
       assert.equal(await markedBody.locator('em').count(), 0);
       assert.equal(await l.room.locator('mark').count(), 0);
+      const matches = p.room.getByRole('group',{name:'Совпадения в сообщении'});
+      const next = matches.getByRole('button',{name:'Следующее совпадение'});
+      await matches.getByText('1 из 64').waitFor();
+      await next.click();
+      assert.equal(await markedBody.locator('mark[aria-current]').textContent(),variants[1]);
+      await next.press('Shift+F3');
+      await matches.getByText('1 из 64').waitFor();
+      await matches.getByRole('button',{name:'Предыдущее совпадение'}).click();
+      await matches.getByText('64 из 64').waitFor();
+      assert(await markedBody.locator('mark[aria-current]').evaluate(node => {
+        const rect = node.getBoundingClientRect(), box = node.closest('.chat-transcript').getBoundingClientRect();
+        return rect.top >= box.top && rect.top < box.bottom;
+      }));
+      await p.page.setViewportSize({width:320,height:680});
+      await next.click();
+      await matches.getByText('1 из 64').waitFor();
+      await p.page.screenshot({path:path.join(out,'chat-matches-320.png')});
+      await matches.getByRole('button',{name:'Убрать подсветку'}).click();
+      assert.equal(await p.room.locator('mark').count(),0);
+      await p.room.getByRole('button',{name:'Искать в этом чате'}).click();
+      await query.getByRole('searchbox').waitFor();
+      await query.getByRole('button',{name:'Закрыть',exact:true}).click();
+      await p.page.setViewportSize({width:390,height:844});
       const composer = p.room.getByRole('textbox', {name: 'Текст сообщения'});
       const date = await findItem(p, sample).locator('time').evaluate(node => {
         const value = new Date(node.dateTime);
@@ -454,8 +492,7 @@ async function main() {
           String(value.getDate()).padStart(2, '0')].join('-');
       });
       await composer.fill('Черновик перед переходом к дате');
-      await p.room.getByRole('button', {name: 'Действия с чатом'}).click();
-      await p.page.getByRole('dialog').getByRole('button', {name: 'Поиск в чате', exact: true}).click();
+      await composer.press('Control+f');
       await query.getByText('Перейти к дате', {exact: true}).click();
       const selectedDay = query.getByLabel('День переписки');
       await selectedDay.fill('2000-01-01');
@@ -696,8 +733,8 @@ async function main() {
       const row = p.page.locator('.chat-row[data-room="' + taskRoomId + '"]');
       await row.waitFor();
       assert.equal(await query.inputValue(), title);
-      const archive = p.page.getByRole('button', {name:'Архив', exact:true});
-      const inbox = p.page.getByRole('button', {name:'Входящие', exact:true});
+      const archive = p.page.getByRole('button', {name:/^Архив(?:\. Непрочитанных \d+\+?)?$/});
+      const inbox = p.page.getByRole('button', {name:/^Входящие(?:\. Непрочитанных \d+\+?)?$/});
       assert.equal(await archive.getAttribute('aria-pressed'), 'true');
       // Sample both endpoints in the click task, independent of the test machine's frame rate.
       function entrySide(button, selector) {

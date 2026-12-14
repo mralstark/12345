@@ -31,6 +31,7 @@
     settings: 'M4 7h7m4 0h5 M4 17h3m4 0h9 M11 4v6 M7 14v6',
     filter: 'M3 5h18M6 12h12m-9 7h6',
     archive: 'M3 4h18v5H3zM5 9v11h14V9M10 13h4',
+    inbox: 'M3 11 6 4h12l3 7v8H3ZM3 12h5l2 3h4l2-3h5',
     unread: 'M18 10v7H9l-5 4V5h9 M22 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
     tasks: 'M9 5h6v3H9zM8 6H5v15h14V6h-3M9 14l2 2 4-5',
     muted: 'M5 5l14 14M6 10l-2 7h12M9 5a6 6 0 0 1 9 5l1 3M10 20q2 2 4 0',
@@ -259,6 +260,7 @@
     );
     listHead.append(title, tools);
     const filter = input('search', 'Поиск чатов');
+    filter.enterKeyHint = 'search';
     filter.setAttribute('aria-label', 'Фильтр по названию чата');
     const searchBar = el('div', 'chat-directory-bar'),
       searchField = el('div', 'chat-directory-search'),
@@ -293,14 +295,21 @@
     });
     const resetFilter = button('', resetFolder, {className:'chat-link chat-filter-reset'});
     resetFilter.hidden = true;
-    const inMessages = button('Искать в сообщениях', searchMessages, {className: 'chat-link', icon:'search'});
+    const inMessages = button('В сообщениях', searchMessages, {className: 'chat-link chat-message-search', icon:'search'});
+    inMessages.setAttribute('aria-label','Искать в сообщениях');
     inMessages.hidden = true;
     const group = el('div', 'chat-switch');
     group.dataset.glassSegments = 'chat-list';
     group.setAttribute('role', 'group');
     group.setAttribute('aria-label', 'Список разговоров');
-    const currentBtn = button('Входящие', () => chooseArchive(false)),
-      archivedBtn = button('Архив', () => chooseArchive(true));
+    const currentBtn = button('Входящие', () => chooseArchive(false), {icon:'inbox', iconOnly:true}),
+      archivedBtn = button('Архив', () => chooseArchive(true), {icon:'archive', iconOnly:true});
+    for (const tab of [currentBtn, archivedBtn]) {
+      const badge = el('span','chat-badge');
+      badge.setAttribute('aria-hidden','true');
+      badge.hidden = true;
+      tab.append(badge);
+    }
     group.append(currentBtn, archivedBtn);
     const listStatus = status(),
       rows = el('div', 'chat-rows'),
@@ -362,6 +371,7 @@
     function chooseArchive(next) {
       if (!valid() || next === archive) return;
       archive = next;
+      title.textContent = archive ? 'Архив' : 'Чаты';
       paintList();
       rows.scrollTop = 0;
       slideIn(rows, archive ? 'right' : 'left');
@@ -407,6 +417,17 @@
       if (!valid()) return;
       currentBtn.setAttribute('aria-pressed', String(!archive));
       archivedBtn.setAttribute('aria-pressed', String(archive));
+      // Both totals refer to the full folders, independent of the current search.
+      for (const tab of [currentBtn, archivedBtn]) {
+        const total = listItems.reduce((sum, item) => Boolean(item.archived) === (tab === archivedBtn)
+          ? sum + Number(item.unread || 0) : sum, 0);
+        const badge = tab.querySelector('.chat-badge');
+        badge.hidden = !total;
+        badge.textContent = total > 99 ? '99+' : total ? String(total) : '';
+        tab.setAttribute('aria-label', tab.title + (total ? '. Непрочитанных ' + badge.textContent : ''));
+        if (total > 99) tab.setAttribute('aria-description','Всего непрочитанных ' + total);
+        else tab.removeAttribute('aria-description');
+      }
       const indicators = draftStore.indicators();
       const [,label,,accept] = folders.find(([key]) => key === folder);
       const q = normalizeRoomSearch(filter.value),
@@ -475,6 +496,12 @@
           subtitle.textContent = ((r.list_preview ?? r.preview) && r.last_preview) || kinds[r.kind];
         }
         const heading = el('strong', '', name);
+        // A task already has an icon. Use the spare line for its distinguishing
+        // words instead of repeating “Задача” in every row of the directory.
+        if (r.kind === 'task' && subtitle.textContent === kinds.task) {
+          heading.classList.add('chat-task-title');
+          subtitle.classList.add('sr-only');
+        }
         if (r.notify_mode === 'off') {
           heading.prepend(icon('muted'));
           heading.append(el('span','sr-only',' Уведомления отключены'));
@@ -623,6 +650,11 @@
       if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
         event.preventDefault();
         showRoomActions(row);
+      } else if (event.key === 'Escape' && (filter.value || folder !== 'all')) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (filter.value) clearQuery.click();
+        else resetFolder();
       } else if (['ArrowDown', 'ArrowUp'].includes(event.key)) {
         event.preventDefault();
         (event.key === 'ArrowDown' ? row.nextElementSibling : row.previousElementSibling || filter)?.focus();
@@ -1008,7 +1040,8 @@
       });
     }
     function search(onlyRoom, initialQuery = '') {
-      sheet('Поиск по сообщениям', async (container, msg, scope) => {
+      sheet(onlyRoom ? 'Поиск в чате' : 'Поиск по сообщениям', async (container, msg, scope) => {
+        container.classList.add('chat-search-dialog');
         const shownRooms = new Set();
         searchRooms = shownRooms;
         scope.addEventListener('abort', () => {
@@ -1029,10 +1062,18 @@
           field('По дату', until),
           field('С вложениями', file)
         );
-        const submit = el('button', 'chat-primary', 'Найти');
+        const submit = el('button', 'chat-primary chat-search-submit');
         submit.type = 'submit';
-        form.append(field('Текст сообщения', q), extra, submit);
-        const results = el('div', 'chat-options');
+        submit.setAttribute('aria-label', 'Найти');
+        submit.title = 'Найти';
+        submit.append(icon('search'));
+        const phrase = field('Текст сообщения', q);
+        phrase.firstElementChild.classList.add('sr-only');
+        q.enterKeyHint = 'search';
+        const line = el('div', 'chat-query-line');
+        line.append(phrase, submit);
+        form.append(line, extra);
+        const results = el('div', 'chat-options chat-search-results');
         container.append(form, results);
         if (onlyRoom) {
           const calendar = el('details');
@@ -1054,7 +1095,9 @@
             ctx.closeModal(true);
             await resolveLink({id: onlyRoom, message_id: data.message_id});
           }));
-          container.insertBefore(calendar, form);
+          container.insertBefore(calendar, results);
+          calendar.addEventListener('toggle', () => { if (calendar.open) extra.open = false; });
+          extra.addEventListener('toggle', () => { if (extra.open) calendar.open = false; });
         }
         q.value = initialQuery;
         q.focus();
@@ -1093,6 +1136,18 @@
         let token = 0,
           cursor = null,
           lastQuery = '';
+        // A slow response or the “more” cursor must not repopulate the
+        // results of a query that the user has since changed or erased.
+        form.addEventListener('input', () => {
+          summary.toggleAttribute('data-active', Boolean(author.value || since.value || until.value || file.checked));
+          token++;
+          cursor = null;
+          lastQuery = '';
+          submit.disabled = false;
+          msg.textContent = '';
+          results.replaceChildren();
+          shownRooms.clear();
+        });
         async function run(more) {
           if (!q.value.trim() && !since.value && !until.value && !file.checked && !author.value) {
             msg.textContent = 'Введите текст или выберите фильтр.';
@@ -1128,6 +1183,7 @@
           try {
             const data = await api('/search?' + params, {signal: scope});
             if (scope.aborted || current !== token) return;
+            if (!more && data.items?.length) extra.open = false;
             results.querySelector('[data-next]')?.remove();
             msg.textContent = '';
             const names = new Map(listItems.map(item => [item.id, roomName(item)]));
@@ -1167,6 +1223,11 @@
               results.append(moreBtn);
             }
             if (!results.childElementCount) msg.textContent = 'Сообщения не найдены.';
+            // Keep Escape and Tab inside the sheet after Enter or after the
+            // focused submit button was disabled. The keyboard can retract.
+            if (!more && (document.activeElement === q || document.activeElement === document.body)) {
+              (results.firstElementChild || q).focus({preventScroll:true});
+            }
           } catch (e) {
             if (!scope.aborted && current === token) msg.textContent = e.message;
           } finally {
@@ -1245,10 +1306,10 @@
         across && dock.top > Math.max(bounds.top, visibleTop)
           ? Math.min(dock.top, visibleBottom)
           : visibleBottom;
-      root.style.setProperty(
-        '--chat-height',
-        Math.max(full ? 0 : 150, Math.floor(end - Math.max(bounds.top, visibleTop) - (full ? 0 : 10))) + 'px'
-      );
+      const height = Math.max(full ? 0 : 150, Math.floor(end - Math.max(bounds.top, visibleTop) - (full ? 0 : 10)));
+      // iOS may shrink only visualViewport when opening the keyboard.
+      list.classList.toggle('chat-list--short', narrow.matches && height < 360);
+      root.style.setProperty('--chat-height', height + 'px');
     }
     vv?.addEventListener('resize', layout, {signal});
     vv?.addEventListener('scroll', layout, {signal});

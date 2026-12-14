@@ -129,16 +129,21 @@ body[data-liquid-glass] .management-shortcut {
   overflow: visible;
 }
 .product-ui[data-liquid-glass] .academy-sections[data-glass-segments] {
-  inline-size: min(100%, 35rem);
+  inline-size: min(100%, 20rem);
+  margin-inline: auto;
   gap: 3px;
 }
 .product-ui[data-liquid-glass] .academy-sections .chip {
-  flex: 1 1 auto;
-  gap: 6px;
-  padding-inline: clamp(7px, 2vw, 13px);
+  flex: 1 1 0;
+  justify-content: center;
+  padding: 0;
+  min-width: 44px;
+  min-height: 44px;
 }
-@media (max-width: 359px) {
-  .product-ui[data-liquid-glass] .academy-sections .academy-section-icon { display: none; }
+.product-ui[data-liquid-glass] .academy-section-icon .tab__icon {
+  width: 23px;
+  height: 23px;
+  stroke-width: 1.65;
 }
 
 .product-ui[data-liquid-glass] .glass-segments--ready > button[aria-pressed] {

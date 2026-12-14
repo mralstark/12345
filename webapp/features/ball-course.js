@@ -161,6 +161,13 @@ export function openCourse(root, course, isCurrent, leaveCourse) {
     };
   }
   function showProgress() {
+    if (screen === 'plan-done') {
+      const focused = document.activeElement?.dataset.courseAction === 'remaining';
+      root.querySelector('.dance-result').outerHTML = training.finish();
+      if (focused) (root.querySelector('[data-course-action="remaining"]') ||
+        root.querySelector('[data-course-action="start-plan"]')).focus({preventScroll:true});
+      return;
+    }
     if (screen !== 'catalog') { updateMarks(); return; }
     const active = document.activeElement;
     const opener = root.contains(active) && active.matches('[data-course-action]') ? active : null;
@@ -272,7 +279,7 @@ export function openCourse(root, course, isCurrent, leaveCourse) {
   function trainingView() {
     if (screen === 'plan') return back('Все танцы') + heading('', 'Моя тренировка', '') + training.setup();
     return back('К подборке') + training.finish() + '<div class="course-next">' +
-      button('start-plan','Пройти ещё раз','','btn') + button('catalog','Все танцы') + '</div>';
+      button('start-plan','Повторить всё') + button('catalog','Все танцы') + '</div>';
   }
   function rehearsal() {
     if (screen === 'mini') {
@@ -280,22 +287,22 @@ export function openCourse(root, course, isCurrent, leaveCourse) {
         (slot === 0 ? 'data-mini-first' : 'data-mini-second') + '>' + course.dances.map(item =>
           '<option value="' + esc(item.id) + '"' + (item.id === pair[slot] ? ' selected' : '') + '>' +
           esc(item.title) + '</option>').join('') + '</select></label>';
-      return back('Все танцы') + heading('','Парная репетиция','Выберите два танца и пройдите их вместе по памяти.') +
+      return back('Все танцы') + heading('','Парная репетиция','') +
         '<div class="course-pair">' + field(0,'Сначала') +
         '<button type="button" class="btn-icon" data-course-action="swap" aria-label="Поменять танцы местами">' +
         tabIcon('funding') + '</button>' + field(1,'Затем') + '</div>' +
         '<p class="course-setup-error" role="status"></p><div class="course-next">' + button('mini-start','Начать репетицию','','btn') + '</div>';
     }
     if (screen === 'mini-done') {
-      return back('Ко второму танцу') + heading('','Репетиция завершена','Какое движение хочется повторить? Откройте танец, чтобы вернуться к сложной части.') +
-        '<div class="course-list">' + pair.map(id => row('dance',id,danceById(id).title,'К разбору')).join('') + '</div>' +
+      return back('Ко второму танцу') + heading('','Репетиция завершена','') +
+        '<div class="course-list">' + pair.map(id => row('dance',id,danceById(id).title,'')).join('') + '</div>' +
         '<div class="course-next">' + button('catalog','Все танцы','','btn') + '</div>';
     }
     const item = danceById(pair[rehearsalIndex]), first = item.chapters[0];
     return back(rehearsalIndex ? 'К первому танцу' : 'К выбору танцев') +
       progressBar(rehearsalIndex + 1, pair.length, 'Танец в паре') + heading('Танец ' + (rehearsalIndex + 1) + ' из 2',item.title,
-        rehearsalIndex ? 'Займите исходное положение второго танца. Договоритесь о вступлении и попробуйте пройти танец вместе.' :
-        'Вспомните, как вы стоите в начале. Если репетируете одни, оставьте место для партнёра и пройдите свою партию.') +
+        rehearsalIndex ? 'Договоритесь о вступлении и пройдите танец вместе.' :
+        'Встаньте в исходную позицию. Если вы одни, оставьте место для партнёра.') +
       (first ? player({asset:first.clip || item.video,poster:first.still || item.poster,alt:first.still_alt,
         label:'Вспомнить начало',start:first.clip ? 0 : first.start,end:first.clip ? 0 : first.end,fragment:true}) : '') +
       (item.audio ? player({asset:item.audio,label:'Включить музыку',audio:true}) : '') + metronome() +
@@ -485,7 +492,10 @@ export function openCourse(root, course, isCurrent, leaveCourse) {
         break;
       }
       case 'plan': screen = 'plan'; render(); break;
-      case 'preset': case 'pick': training.edit(root, action, id); break;
+      case 'preset': case 'pick': case 'pick-dance': case 'clear-plan':
+        training.edit(root, action, id);
+        break;
+      case 'remaining': playEntry(training.start(true)); break;
       case 'start-plan':
         if (screen === 'plan') planScroll = window.scrollY;
         chapterReturn = null;

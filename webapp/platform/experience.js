@@ -6,7 +6,6 @@ const key = 'academist.display.v1';
 let saved;
 try { saved = JSON.parse(localStorage.getItem(key)); } catch (_) {}
 const prefs = {
-  labels: saved?.labels !== false,
   simple: saved?.simple === true,
   keepGlass: saved?.keepGlass === true,
   tactile: saved?.tactile !== false,
@@ -20,7 +19,6 @@ function remember() {
 }
 function apply() {
   root.classList.toggle('lightweight-glass', autoSimple || prefs.simple);
-  root.toggleAttribute('data-dock-captions', prefs.labels);
 }
 apply();
 
@@ -50,7 +48,6 @@ export function preferenceRows() {
       '" data-display-setting="' + id + '"><span>' + name + '</span><span class="display-toggle" aria-hidden="true"></span></button>';
   }
   return '<div class="card card--rows display-preferences">' +
-    row('labels','Подписи вкладок',prefs.labels) +
     row('simple','Упростить эффекты',autoSimple || prefs.simple) +
     (canVibrate() ? row('tactile','Виброотклик',prefs.tactile) : '') + '</div>';
 }

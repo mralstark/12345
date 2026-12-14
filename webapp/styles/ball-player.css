@@ -1,5 +1,8 @@
 /* The fragment timeline always starts at zero, even for an excerpt of a full dance. */
+.dance-layout:has(> .course-stage:empty) { grid-template-columns: minmax(0, 1fr); }
+.dance-layout > .course-stage:empty { display: none; }
 .practice-beat {
+  container-type: inline-size;
   margin-top: 12px;
   padding: 10px 12px 4px;
   background: var(--course-panel-face);
@@ -21,6 +24,7 @@
   flex: none;
 }
 .product-ui[data-liquid-glass] .beat-head select { padding-inline-end: 28px; border-radius: 999px; }
+.product-ui[data-liquid-glass] .beat-head button { min-width: 7.9em; }
 .beat-head button svg { width: 18px; height: 18px; }
 .product-ui[data-liquid-glass] .beat-head button[aria-pressed=true] {
   background: var(--primary-fill);
@@ -31,22 +35,19 @@
 .beat-dots i:first-child { width: 11px; height: 11px; }
 .beat-dots i.on { background: var(--accent); opacity: 1; }
 .practice-beat label { margin: 0; color: var(--hint); font-size: .875rem; font-variant-numeric: tabular-nums; }
-.product-ui .practice-beat input[type=range] {
-  appearance: auto;
-  accent-color: var(--accent);
-  min-width: 0;
-  height: 44px;
-  flex: 1;
-  box-shadow: none;
-  background: none;
-  border: none;
-  padding: 0;
-}
+.practice-beat label span { min-width: 6em; text-align: right; white-space: nowrap; }
+.product-ui .practice-beat input[type=range] { flex: 1; }
 .practice-beat p:not(:empty) { font-size: .875rem; margin-block-end: 8px; }
 @media (max-width: 359px) {
   .beat-head { gap: 6px; }
   .beat-dots { gap: 4px; }
   .product-ui[data-liquid-glass] .beat-head :is(button,select) { font-size: .8125rem; }
+}
+@container (max-width: 17rem) {
+  .product-ui[data-liquid-glass] .beat-head button { width: 44px; min-width: 44px; }
+  .beat-head button span { display: none; }
+  .beat-head button[aria-pressed=true] svg { display: none; }
+  .beat-head button[aria-pressed=true]::before { content: ''; width: 12px; height: 14px; border-inline: 4px solid currentColor; }
 }
 .course-media video.practice-mirror { transform: scaleX(-1); cursor: pointer; }
 .ball-course .course-playback {
@@ -88,7 +89,10 @@ body:has(#view .practice-focus) #tabs { visibility: hidden; }
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: max(4px, var(--top-inset)) max(8px, env(safe-area-inset-right)) max(6px, var(--dock-safe-bottom)) max(8px, env(safe-area-inset-left));
+  padding-top: max(4px, var(--top-inset));
+  padding-right: max(8px, calc(max(env(safe-area-inset-right,0px), var(--tg-safe-area-inset-right,0px)) + var(--tg-content-safe-area-inset-right,0px)));
+  padding-bottom: max(6px, calc(var(--dock-safe-bottom) + var(--tg-content-safe-area-inset-bottom,0px)));
+  padding-left: max(8px, calc(max(env(safe-area-inset-left,0px), var(--tg-safe-area-inset-left,0px)) + var(--tg-content-safe-area-inset-left,0px)));
   background: var(--liquid-scene);
   overflow: auto;
   overscroll-behavior: contain;
@@ -104,12 +108,10 @@ body:has(#view .practice-focus) #tabs { visibility: hidden; }
   cursor: pointer;
 }
 .practice-focus .course-playback { width: min(100%, 42rem); flex: none; }
-.product-ui .practice-time input[type="range"] {
+.product-ui :is(.practice-time,.practice-beat) input[type="range"] {
   --played: 0%;
-  --from: 0%;
-  --to: 100%;
-  --track: linear-gradient(to right, var(--control-fill) 0% var(--from), transparent var(--from) var(--to), var(--control-fill) var(--to) 100%),
-           linear-gradient(to right, var(--accent) 0% var(--played), var(--control-fill) var(--played) 100%);
+  --progress: linear-gradient(to right, var(--accent) 0% var(--played), var(--control-fill) var(--played) 100%);
+  --track: var(--progress);
   -webkit-appearance: none;
   appearance: none;
   width: 100%;
@@ -122,17 +124,22 @@ body:has(#view .practice-focus) #tabs { visibility: hidden; }
   box-shadow: none;
   cursor: pointer;
 }
-.practice-time input::-webkit-slider-runnable-track {
+.product-ui .practice-time input[type="range"].has-segment {
+  --track: linear-gradient(to right, var(--control-fill) var(--from),
+    var(--accent) var(--from) calc(var(--from) + 3px), var(--accent-soft) calc(var(--from) + 3px) calc(var(--to) - 3px),
+    var(--accent) calc(var(--to) - 3px) var(--to), var(--control-fill) var(--to)), var(--progress);
+}
+:is(.practice-time,.practice-beat) input::-webkit-slider-runnable-track {
   height: 5px;
   border-radius: 999px;
   background: var(--track);
 }
-.practice-time input::-moz-range-track {
+:is(.practice-time,.practice-beat) input::-moz-range-track {
   height: 5px;
   border-radius: 999px;
   background: var(--track);
 }
-.practice-time input::-webkit-slider-thumb {
+:is(.practice-time,.practice-beat) input::-webkit-slider-thumb {
   -webkit-appearance: none;
   width: 16px;
   height: 16px;
@@ -140,7 +147,7 @@ body:has(#view .practice-focus) #tabs { visibility: hidden; }
   border-radius: 50%;
   background: var(--accent);
 }
-.practice-time input::-moz-range-thumb {
+:is(.practice-time,.practice-beat) input::-moz-range-thumb {
   width: 16px;
   height: 16px;
   border: 0;
@@ -194,12 +201,28 @@ body:has(#view .practice-focus) #tabs { visibility: hidden; }
 @container (max-width: 281px) {
   .practice-controls { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
+/* A side rail leaves a larger, unobstructed frame on short landscape screens. */
+@media (orientation: landscape) and (min-width: 520px) and (max-height: 480px) {
+  .product-ui .ball-course .course-media.practice-focus {
+    display: grid;
+    grid-template-columns: minmax(0,1fr) 108px;
+    grid-template-rows: minmax(0,1fr) auto auto;
+    grid-template-areas: "film tools" "time tools" "hint tools";
+    column-gap: 8px;
+  }
+  .ball-course .practice-focus video { grid-area: film; min-height: 0; height: 100%; }
+  .practice-focus .course-media-status { grid-area: film; align-self: start; text-align: center; }
+  .practice-focus .course-playback { display: contents; container-type: normal; }
+  .practice-focus .practice-time { grid-area: time; }
+  .practice-focus .practice-controls { grid-area: tools; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ball-course .practice-focus .practice-hint { grid-area: hint; padding: 0; }
+}
 @media (prefers-reduced-motion: no-preference) {
   .practice-controls button { transition: background-color var(--motion-control) var(--system-ease); }
-  .practice-time input::-webkit-slider-thumb { transition: transform 180ms ease-out; }
-  .practice-time input:active::-webkit-slider-thumb { transform: scale(1.35); }
+  :is(.practice-time,.practice-beat) input::-webkit-slider-thumb { transition: transform 180ms ease-out; }
+  :is(.practice-time,.practice-beat) input:active::-webkit-slider-thumb { transform: scale(1.35); }
 }
 @media (forced-colors: active) {
-  .product-ui .practice-time input[type="range"] { appearance: auto; }
+  .product-ui :is(.practice-time,.practice-beat) input[type="range"] { appearance: auto; }
   .product-ui .course-playback .practice-controls [aria-pressed="true"] { color: HighlightText; background: Highlight; }
 }
