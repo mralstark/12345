@@ -100,7 +100,7 @@ async function renderAcademy(gen) {
     return {error:'Проверьте соединение и попробуйте ещё раз.'};
   });
   const sections = [['library','Библиотека','book'],['vocabulary','Словарь','documents']];
-  if (me.ball && me.ball.invited) sections.push(['ball','Подготовка к балу','myEvents']);
+  if (me.ball && me.ball.invited) sections.push(['ball','Подготовка к балу','ball']);
   setView('<div class="academy-layout">' +
     '<div class="chips academy-sections" data-glass-segments="academy" role="group" aria-label="Разделы Академии">' +
     sections.map(sectionButton).join('') + '</div>' +

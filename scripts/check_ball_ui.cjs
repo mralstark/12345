@@ -12,10 +12,108 @@ const course = {
     {id:'turn',title:'Поворот в паре',start:0,end:20,tip:'Следите за счётом.',practice:'Повторите в медленном темпе.'},
     {id:'finish',title:'Завершение поворота',start:20,end:40,tip:'Завершите движение вместе.',practice:'Остановитесь на последний счёт.'},
   ], questions: [{id:'check',chapter_id:'turn',prompt:'Когда начать поворот?',options:[{label:'На первый счёт'}],answer:0}] },
-  {id:'polka',title:'Учебная полька',duration:20,chapters:[],questions:[]}],
+  {id:'polka',title:'Учебная полька',duration:20,video:'synthetic.mp4',chapters:[
+    {id:'basic',title:'Основной шаг',start:0,end:20,tip:'Держите ритм.',practice:'Пройдите шаг с партнёром.'},
+  ],questions:[]}],
   progress: { revision: 0, resume: null, completed: [], practiced: [], review: [] },
 };
 fs.mkdirSync(output, { recursive: true });
+
+// Drive the player with a deterministic 40-second clock. The second lesson
+// spans 20…40 seconds of a longer file; controls must expose 0…20 seconds.
+async function checkPracticePlayer(page, width) {
+  const player = page.locator('[data-course-player="synthetic.mp4"]');
+  await player.locator('[data-play]').evaluate(trigger => {
+    const create = document.createElement;
+    document.createElement = function (name, ...args) {
+      const node = create.call(this, name, ...args);
+      if (name !== 'video') return node;
+      let loaded = false, paused = true;
+      Object.defineProperties(node, {
+        src: {value:'', writable:true},
+        duration: {value:40},
+        currentTime: {value:0, writable:true},
+        paused: {get:() => paused},
+        ended: {get:() => node.currentTime >= 40},
+        requestVideoFrameCallback: {value:undefined},
+      });
+      node.play = async () => {
+        if (!loaded) { loaded = true; node.dispatchEvent(new Event('loadedmetadata')); }
+        paused = false;
+        node.dispatchEvent(new Event('play'));
+      };
+      node.pause = () => { paused = true; node.dispatchEvent(new Event('pause')); };
+      return node;
+    };
+    try { trigger.click(); } finally { document.createElement = create; }
+  });
+  const controls = player.locator('.course-playback');
+  const video = player.locator('video');
+  const action = id => controls.locator('[data-practice="' + id + '"]');
+  const slider = controls.getByRole('slider', {name:'Позиция во фрагменте'});
+  const seek = value => slider.evaluate((node, at) => {
+    node.value = String(at);
+    node.dispatchEvent(new Event('input'));
+  }, value);
+  const tick = at => video.evaluate((node, value) => {
+    node.currentTime = value;
+    node.dispatchEvent(new Event('timeupdate'));
+  }, at);
+  const position = () => video.evaluate(node => node.currentTime);
+  await controls.getByRole('button', {name:'Пауза'}).waitFor();
+  assert.equal(await position(), 20);
+  assert.equal(await slider.getAttribute('max'), '20');
+  assert.equal(await slider.getAttribute('aria-valuetext'), '0:00 из 0:20');
+  await action('play').click();
+  assert(await video.evaluate(node => node.paused));
+  for (const speed of [.75, .5, 1]) {
+    await action('speed').click();
+    assert.equal(await video.evaluate(node => node.playbackRate), speed);
+  }
+  await action('mirror').click();
+  assert(await video.evaluate(node => !node.controls && getComputedStyle(node).transform !== 'none'));
+  await seek(8);
+  await action('rewind').click();
+  assert.equal(await position(), 23);
+  await action('segment').click();
+  await seek(10);
+  await action('segment').click();
+  assert.equal(await action('loop').getAttribute('aria-pressed'), 'true');
+  assert.equal(await position(), 23);
+  assert.match(await controls.locator('.practice-hint').textContent(), /0:03.*0:10/);
+  await tick(30.1);
+  assert.equal(await position(), 23);
+  assert(await video.evaluate(node => !node.paused));
+  const savedSize = await page.evaluate(() => document.documentElement.style.fontSize);
+  if (width === 320) await page.evaluate(() => { document.documentElement.style.fontSize = '125%'; });
+  assert(await controls.locator('button,input').evaluateAll(nodes => nodes.length === 8 && nodes.every(node => {
+    const rect = node.getBoundingClientRect();
+    return rect.width >= 43.5 && rect.height >= 43.5 && rect.left >= 0 && rect.right <= innerWidth + 1 &&
+      node.scrollWidth <= node.clientWidth + 1;
+  })), 'Practice controls must be reachable and fit the phone');
+  await controls.screenshot({path:path.join(output, 'practice-controls-' + width + '.png')});
+  await action('expand').click();
+  await page.locator('.practice-focus').waitFor();
+  assert(!(await page.locator('#tabs').isVisible()));
+  await page.keyboard.press('Escape');
+  assert(await page.locator('#tabs').isVisible());
+  assert.equal(await action('mirror').getAttribute('aria-pressed'),'true');
+  assert.equal(await action('loop').getAttribute('aria-pressed'),'true');
+  assert.equal(await position(),23);
+  await page.evaluate(size => { document.documentElement.style.fontSize = size; },savedSize);
+  await action('segment').click();
+  assert.equal(await action('loop').getAttribute('aria-pressed'), 'false');
+  await tick(19);
+  assert.equal(await position(), 20);
+  await tick(40);
+  assert(await video.evaluate(node => node.paused && node.currentTime === 20));
+  await action('mirror').click();
+  assert(await video.evaluate(node => node.controls));
+  await action('loop').click();
+  await action('play').click();
+  await tick(40);
+  assert(await video.evaluate(node => !node.paused && node.currentTime === 20));
+}
 
 async function scenario(browser, role, invited, width, browserEntry = false) {
   const manager = ['leader', 'coordinator', 'federal', 'superuser'].includes(role);
@@ -65,6 +163,8 @@ async function scenario(browser, role, invited, width, browserEntry = false) {
       materialRequests++;
       status = invited ? 200 : 404;
       body = invited ? {...course, progress} : {detail:'Раздел недоступен'};
+    } else if (url.pathname === '/api/ball/course/playback/synthetic.mp4') {
+      body = {url:'/api/ball/course/media/synthetic.mp4?ticket=synthetic', expires_in:300};
     } else if (url.pathname === '/api/ball/course/progress') {
       const {action,dance_id,item_id,value,revision} = route.request().postDataJSON();
       assert.equal(revision,progress.revision);
@@ -211,12 +311,20 @@ async function scenario(browser, role, invited, width, browserEntry = false) {
         assert.equal(await page.locator('.course-media').getAttribute('data-resume-at'),'12');
         await next.click();
         await page.getByRole('heading',{name:'Завершение поворота'}).waitFor();
+        await checkPracticePlayer(page, width);
+        await require('./check_ball_training.cjs')({page,width,output});
       }
       invited = false;
       await page.getByRole('button', { name: 'Библиотека', exact: true }).click();
       await page.locator('.academy-materials').waitFor();
       assert.equal(await tab.count(), 0, 'Revoked invitation must disappear on the next Academy render');
       assert.equal(await page.locator('.ball-course').count(), 0);
+      if (role === 'participant' && width <= 390) {
+        await page.locator('#tabMore').click();
+        await page.locator('#modal').waitFor();
+        assert.equal(await page.locator('[data-account-action="ball"]').count(), 0);
+        await page.locator('#modalCloseX').click();
+      }
     } else {
       assert.equal(await tab.count(), 0);
       assert.equal(materialRequests, 0);

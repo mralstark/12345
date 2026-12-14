@@ -1,6 +1,6 @@
 import { api } from '../core/http.js';
 import { compactAction, esc } from '../ui/format.js';
-import { modal } from '../ui/dialogs.js';
+import { modal, pushBackLayer } from '../ui/dialogs.js';
 import { tg } from '../platform/host.js';
 
 function usesApplePlayer() {
@@ -25,6 +25,247 @@ export function player({asset, poster, alt = '', label, audio = false, start = 0
     '<button type="button" class="course-play" data-play title="' + esc(label) + '">' +
     compactAction(label, '▶', shortLabel) + '</button></div>' +
     '<p class="course-media-status" role="status"></p></div>';
+}
+
+const clock = seconds => Math.floor(seconds / 60) + ':' + String(Math.floor(seconds % 60)).padStart(2, '0');
+const point = seconds => {
+  const tenths = Math.round(seconds * 10);
+  return clock(tenths / 10) + (tenths % 10 ? ',' + tenths % 10 : '');
+};
+const symbol = paths => '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
+  'stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + paths + '</svg>';
+let practiceSequence = 0;
+
+// Keep native playback and the ticket flow. All practice coordinates are
+// absolute media times internally, but the learner sees 0:00 at the first step.
+function bindPractice(media, start, end, live) {
+  const tools = document.createElement('div');
+  tools.className = 'course-playback';
+  tools.innerHTML =
+    '<div class="practice-time"><span aria-hidden="true">0:00</span>' +
+    '<input type="range" min="0" step="0.1" max="0" value="0" disabled aria-label="Позиция во фрагменте">' +
+    '<span aria-hidden="true">–:––</span><button type="button" data-practice="expand" aria-expanded="false">' +
+      symbol('<path d="M4 9V4h5m6 0h5v5M4 15v5h5m6 0h5v-5"/>') +
+      symbol('<path d="M9 4v5H4m11-5v5h5M9 20v-5H4m11 5v-5h5"/>') + '</button></div>' +
+    '<div class="practice-controls" role="group" aria-label="Разбор движения">' +
+    '<button type="button" data-practice="play">' +
+      symbol('<path fill="currentColor" d="M7 4 20 12 7 20Z"/>') +
+      symbol('<path stroke-width="4" d="M8 5v14M16 5v14"/>') + '</button>' +
+    '<button type="button" data-practice="rewind" aria-label="На 5 секунд назад">' +
+      symbol('<path d="M3 9a9.5 9.5 0 1 1 0 6M3 4v5h5"/><path d="M15 8h-5l-.5 4H12a2.5 2.5 0 1 1-2.2 4"/>') + '</button>' +
+    '<button type="button" data-practice="speed"></button>' +
+    '<button type="button" data-practice="loop" aria-label="По кругу" aria-pressed="false">' +
+      symbol('<path d="m15 2 4 4-4 4M19 6H7a4 4 0 0 0-4 4v2m6 10-4-4 4-4m-4 4h12a4 4 0 0 0 4-4v-2"/>') + '</button>' +
+    '<button type="button" data-practice="segment"></button>' +
+    '<button type="button" data-practice="mirror" aria-label="Зеркало" aria-pressed="false">' +
+      symbol('<path d="M12 2v3m0 4v6m0 4v3M8 5 2 18h6ZM16 5l6 13h-6Z"/>') + '</button></div>' +
+    '<p class="practice-hint" role="status"></p>';
+  media.after(tools);
+  const timeline = tools.querySelector('input');
+  const [toggle, rewind, speed, repeat, segment, mirror] = tools.querySelectorAll('.practice-controls button');
+  const expand = tools.querySelector('[data-practice="expand"]');
+  const hint = tools.querySelector('.practice-hint');
+  hint.id = 'practiceSegmentHint-' + (++practiceSequence);
+  segment.setAttribute('aria-describedby', hint.id);
+  let stop = 0, loop = false, a = null, b = null, frame = null;
+  const enabled = () => live() && !media.error && stop > start;
+  const label = (button, text) => {
+    button.title = text;
+    button.setAttribute('aria-label', text);
+  };
+  const seek = time => {
+    if (!enabled()) return;
+    media.currentTime = Math.max(start, Math.min(time, stop));
+    updatePosition();
+  };
+  function updatePosition() {
+    if (!enabled()) return;
+    const position = Math.max(0, Math.min(media.currentTime, stop) - start);
+    const elapsed = clock(position), duration = clock(stop - start);
+    timeline.value = position;
+    if (timeline.previousElementSibling.textContent !== elapsed || timeline.nextElementSibling.textContent !== duration) {
+      timeline.previousElementSibling.textContent = elapsed;
+      timeline.nextElementSibling.textContent = duration;
+      timeline.setAttribute('aria-valuetext', elapsed + ' из ' + duration);
+    }
+    timeline.style.setProperty('--played', (100 * position / (stop - start)) + '%');
+  }
+  function updateSegment() {
+    repeat.setAttribute('aria-pressed', String(loop));
+    segment.setAttribute('aria-pressed', String(a !== null));
+    segment.textContent = a !== null && b === null ? 'B' : 'A–B';
+    label(segment, a === null ? 'Отметить начало отрезка' : b === null ? 'Отметить конец отрезка' : 'Сбросить отрезок');
+    hint.textContent = a === null ? '' : b === null ? 'От ' + point(a - start) + ' · Нажмите B в конце движения' :
+      'Повтор ' + point(a - start) + ' – ' + point(b - start) + ' · A–B для сброса';
+    timeline.style.setProperty('--from', (a === null ? 0 : (a - start) * 100 / (stop - start)) + '%');
+    timeline.style.setProperty('--to', (b === null ? 100 : (b - start) * 100 / (stop - start)) + '%');
+  }
+  function clearSegment() {
+    a = b = null;
+    loop = false;
+    updateSegment();
+  }
+  function play() {
+    if (!live()) return;
+    if (media.ended || media.currentTime >= (b ?? stop)) seek(b === null ? start : a);
+    media.play().catch(() => {});
+  }
+  function enforceBounds() {
+    if (!enabled() || media.seeking) return;
+    const left = b === null ? start : a, right = b ?? stop;
+    // A native seek may be rounded to the closest frame.
+    if (media.currentTime < left - .02) seek(left);
+    else if (media.currentTime >= right && !media.paused) {
+      if (!loop) media.pause();
+      // While setting B, let the learner use the very last frame.
+      seek(a !== null && b === null ? stop : left);
+    } else if (media.currentTime > right + .02) seek(right);
+  }
+  function nextFrame() {
+    if (frame !== null || !live() || media.paused || (!end && b === null) || !media.requestVideoFrameCallback) return;
+    frame = media.requestVideoFrameCallback(() => {
+      frame = null;
+      enforceBounds();
+      nextFrame();
+    });
+  }
+  function cancelFrame() {
+    if (frame !== null) media.cancelVideoFrameCallback?.(frame);
+    frame = null;
+  }
+  function transport() {
+    toggle.classList.toggle('is-playing', !media.paused);
+    label(toggle, media.paused ? 'Воспроизвести' : 'Пауза');
+    if (media.paused) cancelFrame(); else nextFrame();
+  }
+  function rate() {
+    speed.textContent = String(media.playbackRate).replace('.', ',') + '×';
+    label(speed, 'Скорость ' + speed.textContent + '. Изменить скорость');
+  }
+  function updateDuration() {
+    if (!live()) return;
+    stop = Math.min(end || media.duration, media.duration);
+    if (!Number.isFinite(stop) || stop <= start) {
+      stop = 0;
+      timeline.disabled = rewind.disabled = segment.disabled = true;
+      return;
+    }
+    if (a !== null && (a >= stop || b > stop)) clearSegment();
+    timeline.max = stop - start;
+    timeline.disabled = rewind.disabled = segment.disabled = false;
+    updatePosition();
+    updateSegment();
+    transport();
+  }
+  media.addEventListener('loadedmetadata', updateDuration);
+  media.addEventListener('durationchange', updateDuration);
+  media.addEventListener('timeupdate', () => { enforceBounds(); updatePosition(); });
+  media.addEventListener('seeked', enforceBounds);
+  media.addEventListener('play', () => { enforceBounds(); transport(); });
+  media.addEventListener('pause', transport);
+  media.addEventListener('ended', () => {
+    if (enabled() && loop) { seek(b === null ? start : a); play(); }
+  });
+  media.addEventListener('ratechange', rate);
+  toggle.onclick = () => media.paused ? play() : media.pause();
+  rewind.onclick = () => seek(Math.max(b === null ? start : a, media.currentTime - 5));
+  speed.onclick = () => {
+    const value = media.playbackRate === 1 ? .75 : media.playbackRate === .75 ? .5 : 1;
+    media.defaultPlaybackRate = media.playbackRate = value;
+    rate();
+  };
+  repeat.onclick = () => {
+    if (loop) clearSegment();
+    else {
+      a = b = null;
+      loop = true;
+      updateSegment();
+      if (media.ended) play();
+    }
+  };
+  timeline.oninput = () => {
+    const time = start + Number(timeline.value);
+    if (b !== null && (time < a || time > b)) clearSegment();
+    seek(time);
+  };
+  segment.onclick = () => {
+    if (!enabled()) return;
+    if (b !== null) { clearSegment(); return; }
+    const time = Math.min(stop, Math.max(media.currentTime, start));
+    if (a === null) {
+      if (stop - time < .5) { hint.textContent = 'Для начала отрезка перемотайте назад'; return; }
+      loop = false;
+      a = time;
+    } else if (time - a < .5) {
+      clearSegment();
+      return;
+    } else {
+      b = time;
+      loop = true;
+      seek(a);
+      play();
+      nextFrame();
+    }
+    updateSegment();
+  };
+  // Keep the native element in place: moving it into a modal can restart
+  // a protected stream and discard the user's loop, speed and position.
+  const box = media.closest('.course-media');
+  let releaseBack = null, scrollTop = 0;
+  const background = [];
+  function onEscape(event) {
+    if (event.key !== 'Escape' || event.defaultPrevented) return;
+    event.preventDefault();
+    collapse();
+  }
+  function collapse(restore = true) {
+    if (!releaseBack) return;
+    releaseBack();
+    releaseBack = null;
+    document.removeEventListener('keydown', onEscape);
+    box.classList.remove('practice-focus');
+    for (const element of background.splice(0)) element.inert = false;
+    media.controls = !media.classList.contains('practice-mirror');
+    label(expand, 'Развернуть плеер');
+    expand.setAttribute('aria-expanded', 'false');
+    if (restore && live()) {
+      window.scrollTo({top:scrollTop, behavior:'instant'});
+      expand.focus({preventScroll:true});
+    }
+  }
+  label(expand, 'Развернуть плеер');
+  expand.onclick = () => {
+    if (releaseBack) return collapse();
+    if (!live() || !box.closest('#view')) return;
+    scrollTop = window.scrollY;
+    for (let node = box; node && node.id !== 'view'; node = node.parentElement) {
+      for (const sibling of node.parentElement.children) {
+        if (sibling === node || sibling.inert) continue;
+        background.push(sibling);
+        sibling.inert = true;
+      }
+    }
+    releaseBack = pushBackLayer(collapse);
+    document.addEventListener('keydown', onEscape);
+    box.classList.add('practice-focus');
+    media.controls = false;
+    label(expand, 'Свернуть плеер');
+    expand.setAttribute('aria-expanded', 'true');
+    expand.focus({preventScroll:true});
+  };
+  mirror.onclick = () => {
+    // Mirroring the native controls would reverse their glyphs and timeline.
+    const reflected = media.classList.toggle('practice-mirror');
+    media.controls = !reflected && !releaseBack;
+    mirror.setAttribute('aria-pressed', String(reflected));
+  };
+  media.addEventListener('click', () => { if (!media.controls) toggle.click(); });
+  rewind.disabled = segment.disabled = true;
+  mirror.title = 'Зеркало'; rewind.title = 'На 5 секунд назад'; repeat.title = 'По кругу';
+  transport();
+  updateSegment();
+  rate();
+  return () => { collapse(false); cancelFrame(); tools.remove(); };
 }
 
 // Each screen owns its downloads and object URLs. Nothing is written to browser storage.
@@ -107,6 +348,7 @@ export function bindMedia(root, current, onDenied, renew) {
       if (live() && [401,403,404].includes(error.status)) onDenied(error);
     });
     trigger.onclick = () => {
+      const returnFocus = document.activeElement === trigger;
       trigger.disabled = true;
       status.textContent = 'Загружаем запись…';
       root.querySelectorAll('video,audio').forEach(other => other.pause());
@@ -115,44 +357,19 @@ export function bindMedia(root, current, onDenied, renew) {
       activePlayer = media;
       media.controls = true; media.playsInline = true; media.preload = 'auto';
       media.setAttribute('aria-label', trigger.textContent.trim());
-      const replay = () => {
-        media.currentTime = start;
-        media.play().catch(() => {});
-      };
-      let loop = false;
+      const connected = () => live() && container.isConnected && activePlayer === media;
       media.onloadedmetadata = () => {
         if (lastPosition > 0 && lastPosition < media.duration) media.currentTime = lastPosition;
       };
-      media.addEventListener('timeupdate', () => {
-        if (!media.error && media.currentTime > 0) lastPosition = media.currentTime;
-        if (!end || media.paused) return;
-        if (media.currentTime < start - .1) media.currentTime = start;
-        if (media.currentTime >= end) {
-          if (loop) replay();
-          else { media.pause(); media.currentTime = start; }
-        }
-      });
-      media.addEventListener('ended', () => { if (loop) replay(); });
       cover.hidden = true;
       cover.after(media);
-      let tools;
-      if (!audio && container.dataset.fragment === 'true') {
-        tools = document.createElement('div'); tools.className = 'course-playback';
-        tools.innerHTML = '<button type="button" aria-pressed="false">Замедлить до 0,75×</button>' +
-          '<button type="button" aria-pressed="false">По кругу</button>';
-        const [slower, repeat] = tools.children;
-        slower.onclick = () => {
-          media.playbackRate = media.playbackRate === 1 ? .75 : 1;
-          slower.setAttribute('aria-pressed', String(media.playbackRate !== 1));
-        };
-        repeat.onclick = () => {
-          loop = !loop; repeat.setAttribute('aria-pressed', String(loop));
-          if (loop && media.ended) replay();
-        };
-        media.after(tools);
-      }
+      const clearTools = !audio && container.dataset.fragment === 'true' ? bindPractice(media, start, end, connected) : null;
+      if (clearTools) controller.signal.addEventListener('abort', clearTools, {once:true});
+      if (returnFocus) (container.querySelector('[data-practice="play"]') || media).focus({preventScroll:true});
+      media.addEventListener('timeupdate', () => {
+        if (connected() && !media.error && media.readyState >= 1) lastPosition = Math.max(start, media.currentTime);
+      });
       let triedTicket = false, triedBlob = false, recovering = false;
-      const connected = () => live() && container.isConnected && activePlayer === media;
       const startPlayer = src => {
         if (!connected()) return;
         media.src = src;
@@ -163,9 +380,15 @@ export function bindMedia(root, current, onDenied, renew) {
         });
       };
       const failed = () => {
-        activePlayer = null; ticket = null; media.onerror = null; media.remove(); tools?.remove();
+        const restore = container.contains(document.activeElement);
+        activePlayer = null; ticket = null; media.onerror = null; media.remove();
+        if (clearTools) {
+          controller.signal.removeEventListener('abort', clearTools);
+          clearTools();
+        }
         cover.hidden = false; trigger.disabled = false;
         status.textContent = 'Запись не загрузилась. Проверьте соединение и нажмите ещё раз.';
+        if (restore) trigger.focus({preventScroll:true});
       };
       media.onerror = async () => {
         if (!connected() || recovering) return;

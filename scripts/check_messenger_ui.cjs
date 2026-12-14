@@ -155,6 +155,45 @@ async function main() {
       assert.equal(await receivedReply.locator('.chat-body').textContent(), reply + '\nВключу в повестку');
       assert.equal(await receivedReply.locator('.chat-quote .chat-reply-name').textContent(), p.me.full_name);
       assert.equal(await receivedReply.locator('.chat-quote .chat-reply-quote').textContent(), sample);
+      const composing = p.room.getByRole('textbox', {name:'Текст сообщения'});
+      const draftText = 'Уточню время встречи';
+      await composing.fill(draftText);
+      await receivedReply.locator('.chat-quote').click();
+      const backToReply = p.room.getByRole('button', {name:'К ответу', exact:true});
+      await backToReply.waitFor();
+      await p.page.screenshot({path:path.join(out,'chat-quote-return.png')});
+      await backToReply.click();
+      await backToReply.waitFor({state:'hidden'});
+      assert.equal(await composing.inputValue(), draftText, 'A round trip to a quote must preserve the draft');
+      await composing.clear();
+      const doubleTap = element => {
+        const pointer = {bubbles:true, pointerType:'touch', isPrimary:true, clientX:90, clientY:160};
+        for (const pointerId of [72,73]) {
+          for (const type of ['pointerdown','pointerup'])
+            element.dispatchEvent(new PointerEvent(type, {...pointer,pointerId}));
+        }
+      };
+      await receivedReply.locator('.chat-quote').evaluate(doubleTap);
+      assert.equal(await receivedReply.locator('.chat-reaction').count(), 0, 'Quoted text is an independent action');
+      await receivedReply.locator('.chat-body').evaluate(doubleTap);
+      const heart = receivedReply.getByRole('button', {name:'❤️ 1',exact:true});
+      await heart.waitFor();
+      assert.equal(await heart.getAttribute('aria-pressed'), 'true');
+      await p.page.screenshot({path:path.join(out,'chat-quick-heart.png')});
+      const mobile = p.page.viewportSize();
+      await p.page.setViewportSize({width:1280, height:840});
+      await receivedReply.locator('.chat-body').hover();
+      const quick = receivedReply.locator('.chat-quick');
+      await quick.waitFor();
+      assert.equal(await quick.locator('.chat-heart').getAttribute('aria-pressed'),'true');
+      await p.page.screenshot({path:path.join(out,'chat-desktop-actions.png')});
+      await quick.getByRole('button',{name:'Ответить на сообщение',exact:true}).click();
+      const state = p.room.locator('.chat-compose-state');
+      assert.equal(await state.locator('.chat-reply-name').textContent(), l.me.full_name);
+      await state.getByRole('button',{name:'Отменить',exact:true}).click();
+      await p.page.setViewportSize(mobile);
+      await heart.click();
+      await heart.waitFor({state:'detached'});
       await receivedReply.locator('.chat-body').evaluate(body => {
         const pointer = {bubbles:true, pointerType:'touch', isPrimary:true, pointerId:41, clientY:100};
         const fire = (type, clientX) => body.dispatchEvent(new PointerEvent(type, {...pointer, clientX}));
@@ -686,6 +725,7 @@ async function main() {
       assert.equal(await query.inputValue(), title);
       assert.equal(await row.evaluate(node => node === document.activeElement), true);
       await p.page.emulateMedia({reducedMotion:'reduce'});
+      await require('./check_chat_directory.cjs')({page:p.page, taskRoomId, title, out});
       await query.fill('несуществующее слово ' + stamp);
       await p.page.getByText('Совпадений по названию нет',{exact:true}).waitFor();
       assert((await p.ctx.request.patch(preferences, {data:{archived:false}})).ok());

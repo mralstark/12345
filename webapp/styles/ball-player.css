@@ -1,0 +1,205 @@
+/* The fragment timeline always starts at zero, even for an excerpt of a full dance. */
+.practice-beat {
+  margin-top: 12px;
+  padding: 10px 12px 4px;
+  background: var(--course-panel-face);
+  border-radius: 22px;
+}
+.beat-head, .practice-beat label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  justify-content: space-between;
+}
+.beat-head { flex-wrap: wrap; }
+.product-ui[data-liquid-glass] .beat-head :is(button,select) {
+  width: auto;
+  min-width: 0;
+  min-height: 44px;
+  padding: 8px 11px;
+  font-size: .9rem;
+  flex: none;
+}
+.product-ui[data-liquid-glass] .beat-head select { padding-inline-end: 28px; border-radius: 999px; }
+.beat-head button svg { width: 18px; height: 18px; }
+.product-ui[data-liquid-glass] .beat-head button[aria-pressed=true] {
+  background: var(--primary-fill);
+  color: var(--primary-ink);
+}
+.beat-dots { display: flex; gap: 6px; align-items: center; }
+.beat-dots i { display: block; width: 8px; height: 8px; border-radius: 50%; background: var(--hint); opacity: .38; }
+.beat-dots i:first-child { width: 11px; height: 11px; }
+.beat-dots i.on { background: var(--accent); opacity: 1; }
+.practice-beat label { margin: 0; color: var(--hint); font-size: .875rem; font-variant-numeric: tabular-nums; }
+.product-ui .practice-beat input[type=range] {
+  appearance: auto;
+  accent-color: var(--accent);
+  min-width: 0;
+  height: 44px;
+  flex: 1;
+  box-shadow: none;
+  background: none;
+  border: none;
+  padding: 0;
+}
+.practice-beat p:not(:empty) { font-size: .875rem; margin-block-end: 8px; }
+@media (max-width: 359px) {
+  .beat-head { gap: 6px; }
+  .beat-dots { gap: 4px; }
+  .product-ui[data-liquid-glass] .beat-head :is(button,select) { font-size: .8125rem; }
+}
+.course-media video.practice-mirror { transform: scaleX(-1); cursor: pointer; }
+.ball-course .course-playback {
+  container-type: inline-size;
+  display: grid;
+  gap: 0;
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.practice-time {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto 44px;
+  align-items: center;
+  gap: 10px;
+  padding-inline: 8px 0;
+  font-size: .8125rem;
+  color: var(--hint);
+}
+.product-ui[data-liquid-glass] .practice-time [data-practice="expand"] {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  background: none;
+  color: var(--text);
+}
+.practice-time [aria-expanded=false] svg:last-child,
+.practice-time [aria-expanded=true] svg:first-child { display: none; }
+.practice-time button svg { width: 20px; height: 20px; }
+body:has(#view .practice-focus) { overflow: hidden; }
+body:has(#view .practice-focus) #tabs { visibility: hidden; }
+.product-ui .course-stage:has(.practice-focus) { position: static; }
+.product-ui .ball-course .course-media.practice-focus {
+  position: fixed;
+  inset: 0;
+  z-index: 51;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: max(4px, var(--top-inset)) max(8px, env(safe-area-inset-right)) max(6px, var(--dock-safe-bottom)) max(8px, env(safe-area-inset-left));
+  background: var(--liquid-scene);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.ball-course .practice-focus video {
+  width: 100%;
+  min-height: 100px;
+  height: 0;
+  max-height: none;
+  flex: 1 1 0;
+  object-fit: contain;
+  background: #101010;
+  cursor: pointer;
+}
+.practice-focus .course-playback { width: min(100%, 42rem); flex: none; }
+.product-ui .practice-time input[type="range"] {
+  --played: 0%;
+  --from: 0%;
+  --to: 100%;
+  --track: linear-gradient(to right, var(--control-fill) 0% var(--from), transparent var(--from) var(--to), var(--control-fill) var(--to) 100%),
+           linear-gradient(to right, var(--accent) 0% var(--played), var(--control-fill) var(--played) 100%);
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  min-width: 0;
+  height: 44px;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  cursor: pointer;
+}
+.practice-time input::-webkit-slider-runnable-track {
+  height: 5px;
+  border-radius: 999px;
+  background: var(--track);
+}
+.practice-time input::-moz-range-track {
+  height: 5px;
+  border-radius: 999px;
+  background: var(--track);
+}
+.practice-time input::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 16px;
+  height: 16px;
+  margin-top: -5.5px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.practice-time input::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.practice-controls {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 2px;
+  padding: 4px;
+  background: var(--course-panel-face, var(--surface));
+  -webkit-backdrop-filter: var(--course-panel-frost);
+  backdrop-filter: var(--course-panel-frost);
+  border-radius: 26px;
+}
+.product-ui .course-playback .practice-controls button {
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0;
+  background: none;
+  color: var(--text);
+  border-radius: 999px;
+  font-size: min(.875rem, 15px);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.practice-controls svg { display: block; width: 21px; height: 21px; }
+.practice-controls .is-playing svg:first-child,
+.practice-controls [data-practice="play"]:not(.is-playing) svg:last-child { display: none; }
+.product-ui .course-playback .practice-controls [data-practice="play"] {
+  background: var(--primary-fill);
+  color: var(--primary-ink);
+}
+.product-ui .course-playback .practice-controls [aria-pressed="true"] {
+  color: var(--liquid-lens-ink, var(--accent));
+  background: var(--liquid-lens-face, var(--accent-soft));
+}
+.practice-controls [aria-pressed="true"] svg { stroke-width: 2.4; }
+.practice-controls button:disabled { opacity: .48; }
+.ball-course .practice-hint:not(:empty) {
+  padding: 8px 8px 0;
+  text-align: center;
+  color: var(--accent);
+  font-size: .875rem;
+  line-height: 1.4;
+  text-wrap: balance;
+}
+@container (max-width: 281px) {
+  .practice-controls { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .practice-controls button { transition: background-color var(--motion-control) var(--system-ease); }
+  .practice-time input::-webkit-slider-thumb { transition: transform 180ms ease-out; }
+  .practice-time input:active::-webkit-slider-thumb { transform: scale(1.35); }
+}
+@media (forced-colors: active) {
+  .product-ui .practice-time input[type="range"] { appearance: auto; }
+  .product-ui .course-playback .practice-controls [aria-pressed="true"] { color: HighlightText; background: Highlight; }
+}
