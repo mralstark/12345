@@ -9,7 +9,6 @@
 }
 .product-ui .view[data-screen="character"]:has(.ball-course) > .academy-layout { margin-top: 0; }
 .product-ui[data-liquid-glass] .academy-layout:has(.ball-course) .academy-sections {
-  inline-size: min(100%, 38rem);
   margin: 0 auto 14px;
 }
 .product-ui .ball-course {
@@ -186,15 +185,42 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 5px 5px 5px 16px;
+  gap: 6px;
+  padding: 5px;
   background: var(--liquid-glass-solid);
   border-radius: 27px;
   font-variant-numeric: tabular-nums;
 }
-.dance-plan-controls span { font-size: .9rem; }
+.dance-plan-controls [role=status] { flex: 1; min-width: 0; font-size: .9rem; text-wrap: balance; }
+.dance-plan-controls .btn-icon[hidden] { display: none; }
+.dance-plan-controls .btn-icon[hidden] + span { padding-left: 10px; }
+.dance-plan-controls .btn-icon { width: 44px; height: 44px; color: var(--hint); }
+.dance-plan-controls .btn-icon .tab__icon { width: 18px; height: 18px; }
 .dance-plan-controls button { flex: none; }
-.dance-picker h3 { margin: 18px 0 8px 8px; }
+.ball-course .dance-picker h3 { margin: 12px 0 2px; }
+.dance-select-group {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 16px;
+  width: 100%;
+  min-height: 46px;
+  background: none;
+  border: none;
+  border-radius: 16px;
+  font: inherit;
+  text-align: left;
+  color: var(--text);
+  cursor: pointer;
+  scroll-margin-block-start: calc(var(--top-inset) + 82px);
+}
+.dance-select-group small { flex: none; margin-left: auto; font-size: .875rem; color: var(--accent); font-variant-numeric: tabular-nums; }
+.dance-select-group .dance-pick-mark { border-radius: 8px; }
+.dance-select-group[aria-pressed=mixed] .dance-pick-mark::after { content: ''; width: 12px; height: 2px; background: var(--accent); }
+.dance-select-group[aria-pressed=mixed] svg { display: none; }
+@media (hover:hover) {
+  .dance-picker :is(.dance-select-group,.dance-pick):hover { background: var(--control-fill); }
+}
 .dance-picker .dance-pick {
   color: var(--text);
   background: var(--course-panel-face);
@@ -213,17 +239,18 @@
 }
 .dance-picker h3 + .dance-pick { border-radius: 20px 20px 0 0; }
 .dance-picker .dance-pick:has(+ h3), .dance-picker .dance-pick:last-child { border-bottom-left-radius: 20px; border-bottom-right-radius: 20px; }
-.dance-pick > span:nth-child(2) { min-width: 0; overflow-wrap: anywhere; }
+.dance-picker button > span:nth-child(2) { min-width: 0; overflow-wrap: anywhere; }
 .dance-picker .dance-pick small { flex: none; white-space: nowrap; margin-left: auto; font-size: .875rem; font-variant-numeric: tabular-nums; color: var(--hint); }
 .dance-pick-mark { width: 24px; height: 24px; box-shadow: inset 0 0 0 1.5px var(--hint); }
-.dance-pick[aria-pressed=false] svg { visibility: hidden; }
-.dance-pick[aria-pressed=true] .dance-pick-mark { background: var(--primary-fill); color: var(--primary-ink); box-shadow: none; }
+.dance-picker [aria-pressed=false] svg { visibility: hidden; }
+.dance-picker [aria-pressed=true] .dance-pick-mark { background: var(--primary-fill); color: var(--primary-ink); box-shadow: none; }
 .dance-pick-mark .tab__icon { width: 18px; height: 18px; stroke-width: 2; }
 .dance-result { display: grid; gap: 18px; justify-items: center; text-align: center; }
 .dance-result .tab__icon { color: var(--accent); width: 44px; height: 44px; }
 .dance-result p { font-variant-numeric: tabular-nums; }
 .dance-result h2 { font: 400 1.4rem/1.26 var(--cabinet-display-font); }
 .dance-result h2:focus { outline: none; }
+.ball-course .dance-result .btn { max-width: 100%; padding-inline: 12px; }
 @supports (overflow:clip) {
   body.product-ui:has(.dance-plan-controls):not(.has-modal) { overflow-x: clip; }
 }
@@ -238,6 +265,9 @@
   .ball-course:is([data-course-screen="plan"],[data-course-screen="plan-done"],[data-course-screen="quiz"],[data-course-screen="finish"],[data-course-screen^="mini"]) { max-width: 42rem; }
 }
 @media (max-width: 359px) {
+  .ball-course .dance-plan-controls .btn { padding-inline: 12px; }
+  .dance-plan-controls [role=status] { font-size: .825rem; }
+  .dance-picker .dance-pick, .dance-select-group { gap: 9px; padding-inline: 12px; }
   .ball-course .course-row { gap: 9px; padding: 12px; }
   .ball-course .course-thumb { width: 52px; }
   .ball-course .course-practice .course-next .btn { padding-inline: 10px; }

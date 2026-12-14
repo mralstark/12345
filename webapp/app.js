@@ -257,6 +257,7 @@ const TAB_ICON_PATHS = {
   more: '<circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/>',
   star: '<path d="M12 3l2.4 5 5.6.8-4 3.9.9 5.5-4.9-2.6L7.1 18.2l.9-5.5-4-3.9L9.6 8z"/>',
   ball: '<path d="M9 17V6l11-2v11M9 10l11-2"/><ellipse cx="6" cy="17.5" rx="3" ry="2.5"/><ellipse cx="17" cy="15.5" rx="3" ry="2.5"/>',
+  vocabulary: '<path d="M3 19 9 5l6 14M5 14h8M17 7h4m-4 5h4m-3 5h3"/>',
 };
 
 const TAB_ICONS = {
@@ -271,6 +272,7 @@ const TAB_ICONS = {
   cells: 'building',
   universities: 'university',
   documents: 'doc',
+  vocabulary: 'vocabulary',
   tasks: 'checks',
   reports: 'download',
   funding: 'transfer',
@@ -335,7 +337,7 @@ function updateDockButton(button, next) {
     if (value === null) button.removeAttribute(name);
     else if (button.getAttribute(name) !== value) button.setAttribute(name, value);
   }
-  for (const selector of ['.tab__badge','.tab__dot','.tab__caption','.sr-only']) {
+  for (const selector of ['.tab__badge','.tab__dot','.sr-only']) {
     const current = button.querySelector(selector);
     const replacement = next.querySelector(selector);
     if (!replacement) current?.remove();
@@ -369,7 +371,6 @@ function renderTabs() {
   const capacity = navigationCapacity();
   const visible = items.slice(0, capacity - 1);
   const hidden = items.slice(capacity - 1);
-  const caption = label => '<span aria-hidden="true" class="tab__caption">' + label + '</span>';
 
   let html = visible.map((item) => {
     const label = esc(item.label);
@@ -383,7 +384,7 @@ function renderTabs() {
     const accessibleName = item.badge ? label + ' ' + badgeText + (capped ? '' : ' ' + alerts) : label;
     return '<button type="button" class="tab' + (active ? ' tab--active' : '') + '" data-tab="' + item.id + '"' +
       ' aria-label="' + accessibleName + '" title="' + label + '"' + (active ? ' aria-current="page"' : '') +
-      (capped ? ' aria-describedby="' + badgeId + '"' : '') + '>' + tabIcon(item.id) + caption(label) +
+      (capped ? ' aria-describedby="' + badgeId + '"' : '') + '>' + tabIcon(item.id) +
       (item.badge ? ' <span class="tab__badge" aria-hidden="true">' + badgeText + '</span>' : '') +
       (capped ? '<span class="sr-only" id="' + badgeId + '">Всего новых: ' + count + '</span>' : '') + '</button>';
   }).join('');
@@ -393,7 +394,7 @@ function renderTabs() {
   const moreLabel = activeInside ? 'Разделы. Открыт раздел «' + esc(activeInside.label) + '»' : 'Разделы';
   html += '<button type="button" class="tab' + (activeInside ? ' tab--active' : '') + '" id="tabMore" aria-haspopup="dialog"' +
     ' aria-label="' + moreLabel + '" title="Разделы"' + (activeInside ? ' aria-current="page"' : '') +
-    (badgeInside ? ' aria-describedby="tab-more-badge"' : '') + '>' + tabIcon('more') + caption('Разделы') +
+    (badgeInside ? ' aria-describedby="tab-more-badge"' : '') + '>' + tabIcon('more') +
     (badgeInside ? '<span class="tab__dot" aria-hidden="true"></span>' +
       '<span class="sr-only" id="tab-more-badge">Есть новые уведомления</span>' : '') + '</button>';
 

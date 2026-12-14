@@ -31,7 +31,11 @@ export function bindBeat(root, item, settings, live) {
   }
   function showTempo() {
     value.textContent = state.bpm + ' уд/мин';
-    slider.setAttribute('aria-valuetext',state.bpm + ' ударов в минуту');
+    const form = state.bpm % 100;
+    const unit = form >= 11 && form <= 14 ? 'ударов' :
+      form % 10 === 1 ? 'удар' : [2,3,4].includes(form % 10) ? 'удара' : 'ударов';
+    slider.setAttribute('aria-valuetext',state.bpm + ' ' + unit + ' в минуту');
+    slider.style.setProperty('--played', (100 * (state.bpm - slider.min) / (slider.max - slider.min)) + '%');
   }
   function stop() {
     clearTimeout(timer);

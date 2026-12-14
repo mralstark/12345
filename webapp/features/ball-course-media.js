@@ -17,7 +17,7 @@ export function still(asset, alt, zoom = false) {
 }
 
 export function player({asset, poster, alt = '', label, audio = false, start = 0, end = 0, resumeAt = null, fragment = false}) {
-  if (!asset) return '';
+  if (!asset) return !audio && poster ? still(poster, alt, true) : '';
   const shortLabel = audio ? 'Танцевать' : resumeAt === null ? 'Смотреть' : 'Продолжить';
   return '<div class="course-media" data-course-player="' + esc(asset) + '" data-start="' + Number(start) +
     '" data-end="' + Number(end) + '" data-resume-at="' + Number(resumeAt ?? start) + '" data-audio="' + audio + '" data-fragment="' + fragment + '">' +
@@ -95,8 +95,9 @@ function bindPractice(media, start, end, live) {
     segment.setAttribute('aria-pressed', String(a !== null));
     segment.textContent = a !== null && b === null ? 'B' : 'A–B';
     label(segment, a === null ? 'Отметить начало отрезка' : b === null ? 'Отметить конец отрезка' : 'Сбросить отрезок');
-    hint.textContent = a === null ? '' : b === null ? 'От ' + point(a - start) + ' · Нажмите B в конце движения' :
-      'Повтор ' + point(a - start) + ' – ' + point(b - start) + ' · A–B для сброса';
+    hint.textContent = a === null ? '' : b === null ? 'A ' + point(a - start) + ' · В конце нажмите B' :
+      'A ' + point(a - start) + '  ·  B ' + point(b - start);
+    timeline.classList.toggle('has-segment', a !== null);
     timeline.style.setProperty('--from', (a === null ? 0 : (a - start) * 100 / (stop - start)) + '%');
     timeline.style.setProperty('--to', (b === null ? 100 : (b - start) * 100 / (stop - start)) + '%');
   }
@@ -183,10 +184,27 @@ function bindPractice(media, start, end, live) {
       if (media.ended) play();
     }
   };
+  // Don't race the user's drag with playback. End the gesture even when the
+  // pointer leaves the track, and never restart a video on a discarded screen.
+  let drag = null;
+  timeline.onpointerdown = event => {
+    if (!enabled() || !event.isPrimary || event.button !== 0 || drag || media.paused) return;
+    media.pause();
+    const gesture = drag = new AbortController();
+    const finish = up => {
+      if (up.pointerId !== event.pointerId) return;
+      gesture.abort();
+      drag = null;
+      if (enabled() && !document.hidden && up.type === 'pointerup') play();
+    };
+    const options = {capture:true, signal:gesture.signal};
+    document.addEventListener('pointerup', finish, options);
+    document.addEventListener('pointercancel', finish, options);
+  };
   timeline.oninput = () => {
     const time = start + Number(timeline.value);
-    if (b !== null && (time < a || time > b)) clearSegment();
-    seek(time);
+    // Keep an active loop while scrubbing near its edges. A–B resets it.
+    seek(b === null ? time : Math.max(a, Math.min(time, b)));
   };
   segment.onclick = () => {
     if (!enabled()) return;
@@ -265,7 +283,7 @@ function bindPractice(media, start, end, live) {
   transport();
   updateSegment();
   rate();
-  return () => { collapse(false); cancelFrame(); tools.remove(); };
+  return () => { drag?.abort(); collapse(false); cancelFrame(); tools.remove(); };
 }
 
 // Each screen owns its downloads and object URLs. Nothing is written to browser storage.
@@ -356,9 +374,11 @@ export function bindMedia(root, current, onDenied, renew) {
       const media = document.createElement(audio ? 'audio' : 'video');
       activePlayer = media;
       media.controls = true; media.playsInline = true; media.preload = 'auto';
-      media.setAttribute('aria-label', trigger.textContent.trim());
+      media.setAttribute('aria-label', trigger.title);
       const connected = () => live() && container.isConnected && activePlayer === media;
       media.onloadedmetadata = () => {
+        if (!connected()) return;
+        if (Number.isFinite(media.duration) && start >= media.duration) { failed(); return; }
         if (lastPosition > 0 && lastPosition < media.duration) media.currentTime = lastPosition;
       };
       cover.hidden = true;
@@ -381,13 +401,13 @@ export function bindMedia(root, current, onDenied, renew) {
       };
       const failed = () => {
         const restore = container.contains(document.activeElement);
-        activePlayer = null; ticket = null; media.onerror = null; media.remove();
+        activePlayer = null; ticket = null; media.onerror = null; media.pause(); media.remove();
         if (clearTools) {
           controller.signal.removeEventListener('abort', clearTools);
           clearTools();
         }
         cover.hidden = false; trigger.disabled = false;
-        status.textContent = 'Запись не загрузилась. Проверьте соединение и нажмите ещё раз.';
+        status.textContent = 'Запись недоступна. Нажмите, чтобы повторить.';
         if (restore) trigger.focus({preventScroll:true});
       };
       media.onerror = async () => {
@@ -412,8 +432,8 @@ export function bindMedia(root, current, onDenied, renew) {
           }
         } finally { recovering = false; }
       };
-      media.addEventListener('loadedmetadata', () => { status.textContent = ''; });
-      media.addEventListener('playing', () => { status.textContent = ''; });
+      media.addEventListener('loadedmetadata', () => { if (connected()) status.textContent = ''; });
+      media.addEventListener('playing', () => { if (connected()) status.textContent = ''; });
       // Assign and play within the tap itself so iOS retains user activation.
       // Renew the ordinary media cookie early when returning to a long-open lesson.
       if (ticketFirst) {

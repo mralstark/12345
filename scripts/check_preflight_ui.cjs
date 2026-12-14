@@ -28,11 +28,23 @@ module.exports = async function check({page, context, settleMotion, goTab, origi
     await page.locator('#modalCloseX').click();
     await page.locator('#modal').waitFor({state:'detached'});
   };
-  assert.equal(await page.locator('#tabs .tab__caption:visible').count(), 5);
+  const checkDock = async () => {
+    const buttons = page.locator('#tabs button.tab:visible');
+    assert.equal(await buttons.count(),5);
+    assert(await buttons.evaluateAll(items => items.every(item => {
+      const icon = item.querySelector('.tab__icon')?.getBoundingClientRect();
+      const r = item.getBoundingClientRect();
+      return item.title && item.getAttribute('aria-label')?.startsWith(item.title) &&
+        !item.querySelector('.tab__caption') && icon?.width >= 20 && r.width >= 44 && r.height >= 44 &&
+        Math.abs(icon.x + icon.width / 2 - r.x - r.width / 2) < 1.5 &&
+        Math.abs(icon.y + icon.height / 2 - r.y - r.height / 2) < 1.5;
+    })), 'Each section needs a centered icon, accessible name and tooltip');
+  };
+  await checkDock();
   await page.setViewportSize({width:320,height:680});
   await page.evaluate(() => {document.documentElement.style.fontSize = '125%'; window.dispatchEvent(new Event('resize'));});
   await settleMotion();
-  assert.equal(await page.locator('#tabs .tab__caption:visible').count(), 5);
+  await checkDock();
   assert(await page.locator('#tabs [data-tab="tasks"]').isVisible());
   assert(await page.locator('#tabs [data-tab="myEvents"]').isVisible());
   await page.evaluate(() => {document.documentElement.style.fontSize = '';});
@@ -75,7 +87,7 @@ module.exports = async function check({page, context, settleMotion, goTab, origi
   assert.equal(await page.locator('#modalTitle').innerText(),event.title);
   assert.equal(new URL(page.url()).searchParams.has('event'),false);
   assert.equal(writes,0);
-  assert.equal(await page.locator('#tabs .tab__caption:visible').count(),5);
+  await checkDock();
   await page.locator('#rsvpYes').tap();
   await page.waitForFunction(() => window.feedbackCalls.includes('success'));
   assert.equal(event.going,true);
@@ -83,9 +95,8 @@ module.exports = async function check({page, context, settleMotion, goTab, origi
   await goTab('profile');
   await page.locator('[data-display-setting="tactile"]').tap();
   const before = await calls();
-  await page.locator('[data-display-setting="labels"]').tap();
-  assert.equal(await page.locator('#tabs .tab__caption:visible').count(),0);
-  await page.locator('[data-display-setting="labels"]').tap();
+  assert.equal(await page.locator('[data-display-setting="labels"]').count(),0);
+  await checkDock();
   await page.locator('[data-display-setting="simple"]').tap();
   await goTab('home');
   await page.locator('#feedRecent').waitFor();
@@ -111,9 +122,10 @@ module.exports = async function check({page, context, settleMotion, goTab, origi
   await page.locator('[data-my-event="25"]').waitFor();
   await settleMotion();
   assert.equal(await page.locator('#modal').count(),0);
-  assert.equal(await page.locator('#tabs .tab__caption:visible').count(),5);
+  await checkDock();
   await page.setViewportSize({width:1366,height:768});
-  assert.equal(await page.locator('#tabs .tab__caption:visible').count(),5);
+  await settleMotion();
+  await checkDock();
   assert(await page.evaluate(() => document.documentElement.classList.contains('lightweight-glass')));
   assert.equal(writes,1);
   // A failed ES module can remain rejected until navigation to a fresh document.

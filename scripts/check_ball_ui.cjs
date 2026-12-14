@@ -23,7 +23,7 @@ fs.mkdirSync(output, { recursive: true });
 // spans 20…40 seconds of a longer file; controls must expose 0…20 seconds.
 async function checkPracticePlayer(page, width) {
   const player = page.locator('[data-course-player="synthetic.mp4"]');
-  await player.locator('[data-play]').evaluate(trigger => {
+  const open = () => player.locator('[data-play]').evaluate(trigger => {
     const create = document.createElement;
     document.createElement = function (name, ...args) {
       const node = create.call(this, name, ...args);
@@ -31,7 +31,7 @@ async function checkPracticePlayer(page, width) {
       let loaded = false, paused = true;
       Object.defineProperties(node, {
         src: {value:'', writable:true},
-        duration: {value:40},
+        duration: {value:40, writable:true},
         currentTime: {value:0, writable:true},
         paused: {get:() => paused},
         ended: {get:() => node.currentTime >= 40},
@@ -60,6 +60,7 @@ async function checkPracticePlayer(page, width) {
     node.dispatchEvent(new Event('timeupdate'));
   }, at);
   const position = () => video.evaluate(node => node.currentTime);
+  await open();
   await controls.getByRole('button', {name:'Пауза'}).waitFor();
   assert.equal(await position(), 20);
   assert.equal(await slider.getAttribute('max'), '20');
@@ -84,6 +85,14 @@ async function checkPracticePlayer(page, width) {
   await tick(30.1);
   assert.equal(await position(), 23);
   assert(await video.evaluate(node => !node.paused));
+  await slider.evaluate(node => node.dispatchEvent(new PointerEvent('pointerdown', {
+    bubbles:true, pointerId:23, pointerType:'touch', isPrimary:true,
+  })));
+  assert(await video.evaluate(node => node.paused), 'Playback pauses during a scrub');
+  await seek(1);
+  assert.equal(await position(), 23, 'An imprecise drag keeps the active A–B segment');
+  await page.evaluate(() => document.dispatchEvent(new PointerEvent('pointerup', {pointerId:23})));
+  assert(await video.evaluate(node => !node.paused), 'A release outside the track resumes playback');
   const savedSize = await page.evaluate(() => document.documentElement.style.fontSize);
   if (width === 320) await page.evaluate(() => { document.documentElement.style.fontSize = '125%'; });
   assert(await controls.locator('button,input').evaluateAll(nodes => nodes.length === 8 && nodes.every(node => {
@@ -95,6 +104,33 @@ async function checkPracticePlayer(page, width) {
   await action('expand').click();
   await page.locator('.practice-focus').waitFor();
   assert(!(await page.locator('#tabs').isVisible()));
+  if (width === 320) {
+    const portrait = page.viewportSize();
+    const safeArea = {
+      '--top-inset':'32px', '--tg-safe-area-inset-left':'36px', '--tg-safe-area-inset-right':'28px',
+      '--dock-safe-bottom':'8px', '--tg-content-safe-area-inset-bottom':'14px',
+    };
+    await player.evaluate((box, vars) => {
+      for (const [k,v] of Object.entries(vars)) box.style.setProperty(k,v);
+    },safeArea);
+    await page.setViewportSize({width:568,height:264});
+    assert(await player.evaluate(box => {
+      const bounds = node => node.getBoundingClientRect();
+      const film = bounds(box.querySelector('video'));
+      return film.height >= 115 && box.scrollHeight <= box.clientHeight + 1 &&
+        [...box.querySelectorAll('video, .course-playback button, input')].every(node => {
+          const r = bounds(node);
+          return r.width >= 43.5 && r.height >= 43.5 && r.left >= 35 && r.right <= innerWidth - 27 &&
+            r.top >= 31 && r.bottom <= innerHeight - 21 && (node.tagName === 'VIDEO' ||
+              r.left >= film.right - 1 || r.top >= film.bottom - 1);
+        });
+    }), 'Short landscape player must fit Telegram safe areas without covering the video');
+    await page.screenshot({path:path.join(output, 'practice-landscape-568.png')});
+    await player.evaluate((box, vars) => {
+      for (const k of Object.keys(vars)) box.style.removeProperty(k);
+    },safeArea);
+    await page.setViewportSize(portrait);
+  }
   await page.keyboard.press('Escape');
   assert(await page.locator('#tabs').isVisible());
   assert.equal(await action('mirror').getAttribute('aria-pressed'),'true');
@@ -113,6 +149,40 @@ async function checkPracticePlayer(page, width) {
   await action('play').click();
   await tick(40);
   assert(await video.evaluate(node => !node.paused && node.currentTime === 20));
+  // Replacing a media file with a shorter version must not play another step.
+  await video.evaluate(node => {
+    node.duration = 10;
+    node.dispatchEvent(new Event('loadedmetadata'));
+  });
+  assert.equal(await controls.count(), 0);
+  assert.equal(await video.count(), 0);
+  assert(await player.locator('[data-play]').isEnabled());
+  assert.match(await player.locator('.course-media-status').innerText(),/недоступна/);
+  await open();
+  await controls.getByRole('button', {name:'Пауза'}).waitFor();
+  assert.equal(await position(),20);
+  assert.equal(await player.locator('.course-media-status').textContent(),'');
+}
+
+async function checkMeter(page, width) {
+  const box = page.locator('.practice-beat');
+  const start = box.locator('[data-beat-toggle]');
+  const tempo = box.getByRole('slider');
+  const saved = await page.evaluate(() => document.documentElement.style.fontSize);
+  if (width === 320) await page.evaluate(() => {document.documentElement.style.fontSize='125%'});
+  const row = await box.locator('.beat-head').boundingBox();
+  assert(row.height <= 49, 'Meter controls fit a single row');
+  const track = await tempo.boundingBox();
+  await tempo.press('End');
+  assert.equal(await tempo.getAttribute('aria-valuetext'),'180 ударов в минуту');
+  assert(Math.abs(track.width - (await tempo.boundingBox()).width) < 1, 'Tempo track must not jump at 100 BPM');
+  await start.click();
+  assert.equal(await start.getAttribute('aria-pressed'),'true');
+  assert.equal((await box.locator('.beat-head').boundingBox()).height,row.height);
+  await box.screenshot({path:path.join(output, 'beat-controls-' + width + '.png')});
+  await start.click();
+  await tempo.evaluate(node => { node.value='90'; node.dispatchEvent(new Event('input')); });
+  await page.evaluate(size => { document.documentElement.style.fontSize = size; },saved);
 }
 
 async function scenario(browser, role, invited, width, browserEntry = false) {
@@ -245,6 +315,7 @@ async function scenario(browser, role, invited, width, browserEntry = false) {
         await page.getByRole('button',{name:'Все танцы',exact:true}).click();
         assert(await saved.evaluate(node => document.activeElement === node));
         await dance.click();
+        await checkMeter(page, width);
         await page.getByRole('button',{name:/Поворот в паре/}).click();
         const practice = page.locator('.course-practice');
         const next = practice.getByRole('button',{name:'Следующий фрагмент'});
