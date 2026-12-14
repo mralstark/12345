@@ -25,6 +25,7 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--measure-only", action="store_true")
     mode.add_argument("--liquid-glass", action="store_true", help="check Liquid Glass on the participant and leader screens")
+    mode.add_argument("--walk", choices=("mobile", "desktop"), help="visit every available cabinet on one screen size")
     parser.add_argument("--course-media", type=Path, help="directory with the synthetic Ball course catalog and media")
     parser.add_argument("--desktop", action="store_true", help="also check the Liquid Glass desktop layout")
     args = parser.parse_args()
@@ -72,7 +73,7 @@ def main():
         from api.main import app, WEBAPP_DIR
         if not args.measure_only:
             audit_preview.register_gallery(app)
-        if not (args.measure_only or args.liquid_glass):
+        if not (args.measure_only or args.liquid_glass or args.walk):
             from fastapi import HTTPException
             from api.routers import documents
 
@@ -123,7 +124,11 @@ def main():
             browser_env["CABINET_QA_REVISION"] = subprocess.check_output(
                 ["git","rev-parse","HEAD"], cwd=source, text=True).strip()
             script = "check_liquid_glass_ui.cjs" if args.liquid_glass else "check_cabinet_roles.cjs"
+            if args.walk:
+                script = "check_cabinet_walk.cjs"
             command = ["node", str(ROOT / "scripts" / script), str(output)]
+            if args.walk:
+                command.append(args.walk)
             if args.measure_only:
                 command.append("--measure-only")
             if course_media:

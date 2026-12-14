@@ -7,11 +7,17 @@
 ```powershell
 python -m scripts.qa_prerelease_load --out test-artifacts/load
 python -m scripts.qa_cabinet_roles --out test-artifacts/roles
+python -m scripts.qa_cabinet_roles --walk mobile --out test-artifacts/mobile
+python -m scripts.qa_cabinet_roles --walk desktop --out test-artifacts/desktop
+node scripts/check_chat_task_navigation.cjs
+node scripts/check_management_ux.cjs test-artifacts/management
 node scripts/check_product_ui.cjs test-artifacts/product
 node scripts/check_entry_ui.cjs test-artifacts/entry
 ```
 
 Первая команда создаёт временную SQLite, тестовые ключи и 16 вымышленных аккаунтов. Она обращается только к локальному процессу. В `load.json` сравните p50, p75 и p95 по этапам с 1, 4, 8 и 16 активными сеансами. Проверки разграничения доступа и прогрев учитываются отдельно. Эти замеры не определяют пропускную способность VPS.
+
+Оба прогона `--walk` открывают доступные разделы восьми учебных аккаунтов и сохраняют список переходов, ошибки и снимки экранов в каталоге результата. Проверьте `passed` в каждом `walk.json`. Для проверки уроков бала добавьте к обеим командам `--course-media <каталог>` с учебными файлами и `catalog.json`. Мобильный режим воспроизводит сенсорное управление в браузере.
 
 ## Приёмка на телефонах
 

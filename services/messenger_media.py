@@ -15,6 +15,7 @@ from urllib.parse import quote, unquote
 
 from fastapi import HTTPException
 from sqlalchemy import delete, func, or_, select
+from starlette.requests import ClientDisconnect
 
 import config
 from api.routers.documents import _safe_original_name, _validated_document
@@ -176,10 +177,15 @@ async def _body(request, maximum):
     ):
         raise HTTPException(413, "Файл слишком большой")
     payload = bytearray()
-    async for chunk in request.stream():
-        if len(payload) + len(chunk) > maximum:
-            raise HTTPException(413, "Файл слишком большой")
-        payload.extend(chunk)
+    try:
+        async for chunk in request.stream():
+            if len(payload) + len(chunk) > maximum:
+                raise HTTPException(413, "Файл слишком большой")
+            payload.extend(chunk)
+    except ClientDisconnect:
+        # A cancelled upload has no recipient for a response. Report the
+        # cancellation to the request log and discard the partial body.
+        raise HTTPException(499, "Загрузка прервана") from None
     if not payload:
         raise HTTPException(422, "В файле нет данных")
     return bytes(payload)

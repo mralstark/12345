@@ -5,6 +5,10 @@ After=network-online.target
 [Service]
 Type=oneshot
 WorkingDirectory=/opt/bratstvo
+# Importing config for the health checks requires the sealed runtime settings.
+LoadCredential=data-keyring:/run/bratstvo-keys/data-keyring.json
+LimitCORE=0
+MemorySwapMax=0
 ExecStart=/opt/bratstvo/.venv/bin/python -m scripts.operations_watch
 TimeoutStartSec=120
 StateDirectory=bratstvo-monitor
