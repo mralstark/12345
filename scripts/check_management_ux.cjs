@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const fs = require('node:fs');
-const { launchBrowser } = require('./ui_test_runtime.cjs');
+const { launchBrowser, openSection, openAccountAction, openWorkChooser } = require('./ui_test_runtime.cjs');
 
 const assets = path.resolve(__dirname, '../webapp');
 const output = path.resolve(process.argv[2] || path.join(__dirname, '../test-artifacts/management-ux'));
@@ -72,14 +72,28 @@ async function check(browser, width) {
   });
   const shot = name => page.screenshot({path:path.join(output, name + '-' + width + '.png')});
   async function section(id, ready) {
-    await page.locator('#tabMore').click();
-    await page.locator('[data-more="' + id + '"]').click();
+    await openSection(page, id);
     await page.locator(ready).waitFor();
   }
   try {
     await page.goto(origin + '/?web=1');
     const row = page.locator('#view tr[data-region="2"]');
     await row.waitFor();
+    // A management account without a linked member still has preferences
+    // and must be able to return to its workplace without a profile request.
+    const requests = [];
+    page.on('request', request => requests.push(new URL(request.url()).pathname));
+    await openAccountAction(page, 'profile');
+    await page.locator('#profileAppearance').waitFor();
+    assert.equal(await page.locator('#pEdit,#pEditPhoto,[data-section-go="shop"]').count(), 0);
+    assert(!requests.includes('/api/profile/me'));
+    assert(await page.locator('#profileLogout').isVisible());
+    await openAccountAction(page, 'management');
+    await row.waitFor();
+    await openWorkChooser(page);
+    assert.deepEqual(await page.locator('#modal [data-cabinet]').evaluateAll(nodes =>
+      nodes.map(n => n.dataset.cabinet)), ['own','region:1','region:2']);
+    await page.locator('#modalCloseX').click();
     const net = row.locator('td').filter({hasText:'Итог месяца'});
     const balance = row.locator('td').filter({hasText:'Баланс за всё время'});
     assert.match(await net.innerText(), /−1\s?600\s₽/);

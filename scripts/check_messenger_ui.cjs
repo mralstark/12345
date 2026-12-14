@@ -581,11 +581,8 @@ async function main() {
     });
     await check('B06 · Поручение, обсуждение, возврат с причиной и приёмка', async () => {
       await returnToChatList(l);
-      await openAccountAction(l.page, 'switch');
-      await l.page
-        .getByRole('dialog')
-        .getByRole('button', {name: /^Москва(?:\s|$)/})
-        .click();
+      await openAccountAction(l.page, 'management');
+      await l.page.locator('body[data-cabinet-mode="region"]').waitFor();
       await l.page.locator('[data-tab=tasks]').click();
       await l.page.locator('#addTask').click();
       const dialog = l.page.getByRole('dialog'),
@@ -642,8 +639,8 @@ async function main() {
       // Re-enter through the manager's summary, just as a reviewer would.
       // The untouched fixture task is still active, but was never submitted.
       await l.page.goto(l.origin);
-      await openAccountAction(l.page, 'switch');
-      await l.page.getByRole('dialog').getByRole('button', {name: /^Москва(?:\s|$)/}).click();
+      await openAccountAction(l.page, 'management');
+      await l.page.locator('body[data-cabinet-mode="region"]').waitFor();
       const newReviews = l.page.locator('[data-work-queue="tasks"]');
       await newReviews.waitFor();
       assert.equal((await newReviews.locator('strong').innerText()).trim(), '1');

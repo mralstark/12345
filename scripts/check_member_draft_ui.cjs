@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { launchBrowser, openAccountAction } = require('./ui_test_runtime.cjs');
+const { launchBrowser, openAccountAction, openSection } = require('./ui_test_runtime.cjs');
 
 const assets = path.resolve(__dirname, '../webapp');
 const output = path.resolve(process.argv[2] || path.join(__dirname, '../test-artifacts/member-draft'));
@@ -116,8 +116,7 @@ async function walkthrough(browser, telegram, width) {
   try {
     await page.goto(origin + (telegram ? '/' : '/?web=1'));
     await page.addStyleTag({ content: 'html { font-size: 125% !important; }' });
-    await openAccountAction(page, 'switch', 'tap');
-    await page.locator('[data-cabinet="region:1"]').tap();
+    await openAccountAction(page, 'management', 'tap');
     await page.locator('[data-tab="dashboard"]').waitFor();
     const queued = page.locator('[data-work-queue="members"]');
     await queued.waitFor();
@@ -129,12 +128,7 @@ async function walkthrough(browser, telegram, width) {
     assert.deepEqual(purchaseMembers, [people[1].full_name]);
     await page.locator('#modalCloseX').tap();
     await page.locator('#tabs [data-tab="dashboard"]').tap();
-    const rosterTab = page.locator('#tabs [data-tab="members"]');
-    if (await rosterTab.count()) await rosterTab.tap();
-    else {
-      await page.locator('#tabMore').tap();
-      await page.locator('[data-more="members"]').tap();
-    }
+    await openSection(page, 'members', 'tap');
     const search = page.getByRole('searchbox', { name: 'Поиск по ФИО' });
     await search.fill('Контрольная');
     const filter = page.locator('#memberFilter');

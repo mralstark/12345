@@ -569,7 +569,7 @@ html[data-theme="light"] { background-color: #f2f2f2; }
   border-radius: var(--rail-radius);
 }
 .product-ui[data-liquid-glass] :is(.notice, .release-notice, .ozon-card, .funding-toolbar, .profile-form,
-  .course-module, .course-cover, .course-answer, .course-option, .chat-rows:has(> .chat-row), .prep-person) {
+  .course-module, .course-cover, .course-answer, .course-option, .chat-rows:has(> .chat-row)) {
   border-radius: var(--radius);
 }
 .product-ui[data-liquid-glass] :is(.report-choice__value, .inline-help, .field select, .field > input:not([type="checkbox"],[type="radio"],[type="file"]), .funding-toolbar input, .funding-toolbar select) {

@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
+const {openBallCourse} = require('./ui_test_runtime.cjs');
 
 // Continue with the same synthetic player's progress, then assemble an
 // individual rehearsal across two dances without changing any saved marks.
@@ -53,8 +54,7 @@ module.exports = async function checkTraining({page, width, output}) {
   await heading('Репетиция завершена');
   await action('catalog').click();
   await page.locator('#tabs [data-tab="home"]').click();
-  await page.locator('#tabMore').click();
-  await page.locator('#modal [data-account-action="ball"]').click();
+  await openBallCourse(page);
   await heading('Танцы к балу');
   const sections = page.locator('.academy-sections [data-academy-section]');
   assert(await sections.evaluateAll(nodes => nodes.length >= 3 && nodes.every(n => {

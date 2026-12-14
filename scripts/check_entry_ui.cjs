@@ -2,7 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { launchBrowser } = require('./ui_test_runtime.cjs');
+const { launchBrowser, openAccountAction, openSection } = require('./ui_test_runtime.cjs');
 const root = path.resolve(__dirname, '..', 'webapp');
 const origin = 'http://127.0.0.1:8351';
 const output = path.resolve(process.argv[2] || path.join(__dirname, '..', 'test-artifacts', 'entry'));
@@ -62,10 +62,18 @@ async function scenario(browser, name, options = {}) {
       return route.fulfill({ json: {
         id: 1, full_name: options.fullName || 'Тестовый Алексей', role: 'superuser', roles: ['superuser'], role_label: 'Суперюзер',
         has_personal_cabinet: true, regions: [{ id: 1, name: 'Тестовый регион' }], editable_region_ids: [1], counters: {},
-        ball: { invited: false, can_manage: true },
+        ball: { invited: false, can_view_course: true, can_manage: true },
       } });
     }
-    if (url.pathname === '/api/news') return route.fulfill({ json: { items: [], can_post: true, reaction_set: [] } });
+    if (url.pathname === '/api/news') return route.fulfill({ json: {
+      items: [], can_post: url.searchParams.get('personal') !== 'true', reaction_set: [],
+    } });
+    if (url.pathname === '/api/analytics/regions') return route.fulfill({ json: {
+      items: [], totals: {}, period_label: 'Декабрь',
+    } });
+    if (url.pathname === '/api/news/byline') return route.fulfill({ json: {
+      byline: 'Тестовый регион', photo_limit: 10,
+    } });
     if (url.pathname.startsWith('/api/')) return route.fulfill({ json: {} });
     if (url.pathname === '/webapp-version') return route.fulfill({ json: { version: publishedVersion } });
     if (url.pathname.startsWith('/static/intro-bg-')) {
@@ -222,6 +230,11 @@ async function scenario(browser, name, options = {}) {
       assert(errors.includes('synthetic bridge failure'));
       assert.equal(authenticatedRequests, 0);
     } else if (options.rollout) {
+      await page.locator('.feed-empty').waitFor();
+      assert.equal(await page.locator('#addNews').count(), 0, 'Publishing belongs to the management feed');
+      await openAccountAction(page, 'management');
+      await page.locator('body[data-cabinet-mode="own"] #tabWork').waitFor();
+      await openSection(page, 'news');
       await page.locator('#addNews').click();
       await page.getByRole('button', {name:'Новость', exact:true}).click();
       const field = page.getByRole('dialog').locator('textarea').first();

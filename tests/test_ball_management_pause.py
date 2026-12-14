@@ -11,7 +11,7 @@ from sqlalchemy import func, select
 from database.models import BallAudit, BallParticipant, Member
 from services import ball_access
 from tests.conftest import login
-from tests.test_ball import change, participants
+from tests.test_ball import assert_preparation_access, change, participants
 
 
 @pytest.mark.parametrize("setting, expected", [(None, "False"), ("0", "False"), ("1", "True")])
@@ -35,7 +35,7 @@ def paused_management(monkeypatch):
 async def test_pause_blocks_roster_history_and_writes_for_every_role(client, session, world, participants, role):
     login(world[role])
     target = participants["corporant"]
-    assert "ball" not in (await client.get("/api/me")).json()
+    await assert_preparation_access(client)
     responses = [
         await client.get("/api/ball/admin?status=all"),
         await client.get(f"/api/ball/admin/participants/{target.id}/history"),
@@ -58,11 +58,9 @@ async def test_pause_preserves_invitation_materials_and_history_until_reenabled(
     assert (await change(client, target, False, 1)).status_code == 403
     assert (await client.get(f"/api/ball/admin/participants/{target.id}/history")).status_code == 403
     login(target)
-    assert (await client.get("/api/me")).json()["ball"] == {"invited": True, "can_manage": False}
-    assert (await client.get("/api/ball/preparation")).json() == {"title": "Подготовка к балу"}
+    await assert_preparation_access(client, invited=True)
     login(participants["academist"])
-    assert "ball" not in (await client.get("/api/me")).json()
-    assert (await client.get("/api/ball/preparation")).status_code == 404
+    await assert_preparation_access(client)
     grant = await session.scalar(select(BallParticipant).where(BallParticipant.user_id == target.id))
     assert grant.invited and grant.revision == 1
     assert await session.scalar(select(func.count(BallAudit.id))) == 1
@@ -84,8 +82,7 @@ async def test_invited_superuser_keeps_only_personal_preparation_when_paused(cli
     session.add(BallParticipant(user_id=actor.id, invited=True, revision=1, updated_by_user_id=actor.id))
     await session.commit()
     login(actor)
-    assert (await client.get("/api/me")).json()["ball"] == {"invited": True, "can_manage": False}
-    assert (await client.get("/api/ball/preparation")).status_code == 200
+    await assert_preparation_access(client, invited=True)
     assert (await client.get("/api/ball/admin")).status_code == 403
 
 

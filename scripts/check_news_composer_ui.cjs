@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { launchBrowser, openAccountAction } = require('./ui_test_runtime.cjs');
+const { launchBrowser, openAccountAction, openSection } = require('./ui_test_runtime.cjs');
 
 const assets = path.resolve(__dirname, '../webapp');
 const output = path.resolve(process.argv[2] || path.join(__dirname, '../test-artifacts/news-composer'));
@@ -97,11 +97,9 @@ async function check(browser, editor) {
     assert.equal(await page.getByRole('button', { name: 'Академия', exact: true }).count() >= 1, true);
     result.personalEmpty = true;
     if (!editor) { await screenshot('participant-empty'); return result; }
-    await openAccountAction(page, 'switch', 'tap');
-    await page.locator('[data-cabinet="region:1"]').tap();
+    await openAccountAction(page, 'management', 'tap');
     await page.locator('[data-tab="dashboard"]').waitFor();
-    await page.locator('#tabMore').tap();
-    await page.locator('[data-more="news"]').tap();
+    await openSection(page, 'news', 'tap');
     await page.getByRole('button', { name: 'Создать публикацию' }).waitFor();
     assert.match(await page.locator('#view').innerText(), /Новостей пока нет/);
     await screenshot('editor-empty');

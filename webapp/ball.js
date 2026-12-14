@@ -15,7 +15,7 @@
     async function change(person, invited) {
       try {
         await api('/ball/admin/participants/' + person.user_id, { method: 'PUT', body: { invited, revision: person.revision } });
-        toast(invited ? 'Приглашение оформлено. Подготовка открыта участнику' : 'Приглашение отозвано. Доступ к разделу закрыт');
+        toast(invited ? 'Приглашение оформлено' : 'Приглашение отозвано');
         await refreshMe();
         await renderManagement(lastGeneration, lastRegion);
       } catch (error) {
@@ -29,7 +29,7 @@
       confirmAction({
         title: invited ? 'Пригласить на бал?' : 'Отозвать приглашение?',
         body: person.full_name + ' · ' + person.region_name,
-        note: invited ? 'В Академии участника появится закрытая подготовка к балу.' : 'Подготовка к балу будет скрыта из кабинета участника.',
+        note: invited ? '' : 'Уроки и прогресс останутся доступны.',
         confirmLabel: invited ? 'Пригласить' : 'Отозвать приглашение',
       }, () => change(person, invited));
     }
@@ -75,9 +75,9 @@
         (person.revision ? '<button class="btn btn--small btn--ghost" data-ball-history="' + person.user_id + '">История</button>' : '') + '</div></article>').join('');
       let empty;
       if (filters.query) empty = '<div class="ball-empty"><h2>Никого не нашли</h2><p>Попробуйте другое имя или выберите другой регион.</p></div>';
-      else if (filters.status === 'invited') empty = '<div class="ball-empty"><h2>Приглашённых пока нет</h2><p>Выберите участника, чтобы открыть ему подготовку к балу.</p><button class="btn" id="ballFirstInvite">Пригласить участников</button></div>';
+      else if (filters.status === 'invited') empty = '<div class="ball-empty"><h2>Приглашённых пока нет</h2><button class="btn" id="ballFirstInvite">Пригласить участников</button></div>';
       else empty = '<div class="ball-empty"><h2>Список пуст</h2><p>Здесь отображаются действующие участники доступных регионов с личными кабинетами.</p></div>';
-      setView('<div class="ball-management"><p class="ball-management__intro">Приглашение открывает материалы в Академии участника. Отзыв закрывает доступ к разделу.</p>' +
+      setView('<div class="ball-management">' +
         '<form class="ball-filters" id="ballSearchForm">' + regionFilter + '<div class="field"><label for="ballSearch">Поиск по имени</label>' +
         '<div class="ball-search-row"><input id="ballSearch" type="search" maxlength="128" value="' + esc(filters.query) +
         '" placeholder="Имя или фамилия" autocomplete="off"><button class="btn btn--ghost" type="submit">Найти</button></div></div></form>' +

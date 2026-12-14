@@ -1,4 +1,4 @@
-"""Invitation visibility, regional boundaries, retries and immediate revocation."""
+"""Course access is independent of invitations and regional management rights."""
 import asyncio
 import json
 
@@ -72,41 +72,48 @@ async def change(client, account, invited=True, revision=0, headers=None):
                             json={'invited': invited, 'revision': revision}, headers=headers)
 
 
-@pytest.mark.parametrize('name', ['corporant', 'academist', 'other_region'])
-async def test_uninvited_accounts_have_no_section_or_materials(client, participants, name):
-    login(participants[name])
+async def assert_preparation_access(client, *, invited=False, can_manage=False):
     response = await client.get('/api/me')
     assert response.status_code == 200
-    assert 'ball' not in response.json()
+    assert response.json()['ball'] == {
+        'can_view_course': True, 'invited': invited, 'can_manage': can_manage,
+    }
+    response = await client.get('/api/ball/preparation')
+    assert response.status_code == 200
+    assert response.json() == {'title': 'Подготовка к балу'}
+
+
+@pytest.mark.parametrize('name', ['corporant', 'academist', 'other_region'])
+async def test_uninvited_accounts_can_prepare_without_joining_roster(client, session, participants, name):
+    login(participants[name])
+    await assert_preparation_access(client)
     response = await client.get('/api/ball/preparation?invited=true')
-    assert response.status_code == 404
+    assert response.status_code == 200
     assert 'disk.yandex' not in response.text
     assert (await client.get('/api/ball/admin')).status_code == 403
+    assert await session.scalar(select(func.count(BallParticipant.id))) == 0
+    assert await session.scalar(select(func.count(BallAudit.id))) == 0
 
 
 @pytest.mark.parametrize('manager', ['leader_moscow', 'coordinator', 'federal', 'superuser'])
-async def test_managers_invite_and_revoke_without_automatic_personal_access(client, session, world, participants, manager):
+async def test_managers_and_participants_keep_course_access_when_invitation_changes(client, session, world, participants, manager):
     login(world[manager])
-    summary = (await client.get('/api/me')).json()['ball']
-    assert summary == {'invited': False, 'can_manage': True}
-    assert (await client.get('/api/ball/preparation')).status_code == 404
+    await assert_preparation_access(client, can_manage=True)
     response = await change(client, participants['corporant'])
     assert response.status_code == 200, response.text
     assert response.json()['revision'] == 1
     login(participants['corporant'])
-    assert (await client.get('/api/me')).json()['ball'] == {'invited': True, 'can_manage': False}
-    assert (await client.get('/api/ball/preparation')).json() == {'title': 'Подготовка к балу'}
+    await assert_preparation_access(client, invited=True)
     login(world[manager])
     assert (await change(client, participants['corporant'], False, 1)).status_code == 200
     login(participants['corporant'])
-    assert 'ball' not in (await client.get('/api/me')).json()
-    assert (await client.get('/api/ball/preparation')).status_code == 404
+    await assert_preparation_access(client)
     assert await session.scalar(select(func.count(BallAudit.id))) == 2
 
 
 async def test_cell_leader_cannot_invite_even_with_personal_invitation(client, session, world, participants):
     login(world['cell_leader'])
-    assert 'ball' not in (await client.get('/api/me')).json()
+    await assert_preparation_access(client)
     member = Member(full_name='Руководитель ячейки', region_id=world['moscow'].id, status='member')
     session.add(member)
     await session.flush()
@@ -115,7 +122,7 @@ async def test_cell_leader_cannot_invite_even_with_personal_invitation(client, s
     login(world['superuser'])
     assert (await change(client, world['cell_leader'])).status_code == 200
     login(world['cell_leader'])
-    assert (await client.get('/api/me')).json()['ball'] == {'invited': True, 'can_manage': False}
+    await assert_preparation_access(client, invited=True)
     assert (await change(client, participants['corporant'])).status_code == 403
     assert (await client.get('/api/ball/admin')).status_code == 403
 
@@ -155,7 +162,7 @@ async def test_region_boundaries_cover_listing_writes_and_history(client, world,
     assert not (await client.get('/api/ball/admin?status=all&q=other_region')).json()['items']
 
 
-async def test_invitation_is_idempotent_but_old_request_cannot_restore_revoked_access(client, session, world, participants):
+async def test_invitation_is_idempotent_but_old_request_cannot_restore_revoked_invitation(client, session, world, participants):
     login(world['leader_moscow'])
     target = participants['corporant']
     headers = {'Idempotency-Key': 'same-ball-operation-for-retry'}
@@ -167,7 +174,7 @@ async def test_invitation_is_idempotent_but_old_request_cannot_restore_revoked_a
     assert (await change(client, target, False, 1)).status_code == 200
     assert await session.scalar(select(func.count(BallAudit.id))) == 2
     login(target)
-    assert (await client.get('/api/ball/preparation')).status_code == 404
+    await assert_preparation_access(client)
 
 
 async def test_concurrent_initial_invitation_has_one_grant_and_one_audit(client, session, world, participants):

@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const {performance} = require('node:perf_hooks');
-const {launchBrowser, findAxe, openAccountAction} = require('./ui_test_runtime.cjs');
+const {launchBrowser, findAxe, openAccountAction, openSection, openBallCourse} = require('./ui_test_runtime.cjs');
 const output = process.argv[2];
 const origin = process.env.CABINET_QA_ORIGIN;
 if (new URL(origin).hostname !== '127.0.0.1') throw Error('This runner requires a loopback test API');
@@ -13,12 +13,23 @@ async function ready(page) {
     return view && view.children.length>0 && view.getAttribute('aria-busy')!=='true' && !view.querySelector('.section-refresh,.section-skeleton,.loader'); });
 }
 
-async function destination(page, id, label) {
-  if (id === 'profile') return openAccountAction(page, 'profile');
-  const button = page.locator('#tabs button[data-tab="' + id + '"]');
-  if (await button.isVisible()) return button.click();
+async function checkSections(page, management) {
   await page.locator('#tabMore').click();
-  await page.getByRole('dialog').getByRole('button', {name:new RegExp(label)}).first().click();
+  const sheet = page.getByRole('dialog', {name:'Разделы', exact:true});
+  await sheet.waitFor();
+  assert.equal(await sheet.locator('[data-account-action="ball"]').count(),0);
+  assert.equal(await sheet.getByText('Подготовка к балу',{exact:true}).count(),0);
+  if (management) {
+    const buttons = sheet.locator('button:not(#modalCloseX):visible');
+    assert.deepEqual(await buttons.evaluateAll(nodes => nodes.map(n => n.dataset.accountAction)),
+      ['personal','management','profile']);
+    assert.deepEqual(await buttons.locator('.more-list__label').allTextContents(),
+      ['Личный кабинет','Кабинет управления','Профиль']);
+    assert.equal(await sheet.locator('input').count(),0);
+  } else {
+    assert.equal(await sheet.locator('[data-account-action="management"]').count(),0);
+  }
+  return sheet;
 }
 
 async function start(browser, account, width, scale=1) {
@@ -43,7 +54,24 @@ async function start(browser, account, width, scale=1) {
   const jsMs=cdp ? Math.round((metrics.find(m=>m.name==='ScriptDuration')?.value || 0)*1000) : null;
   if (scale!==1) await page.evaluate(f=>{document.documentElement.style.fontSize=f+'%';},scale*100);
   await page.evaluate(()=>document.fonts.ready);
-  return {context,page,errors,firstMs,jsMs};
+  return {context,page,errors,firstMs,jsMs,ball:me.ball,status:me.personal_status};
+}
+
+async function checkBallAccess(page, role, access, picture) {
+  assert.equal(access?.can_view_course, true, role + ' has course access');
+  assert.equal(access.invited, role === 'participant', 'Only one fixture received an event invitation');
+  const [response] = await Promise.all([
+    page.waitForResponse(item => item.url() === origin + '/api/ball/course'),
+    openBallCourse(page),
+  ]);
+  assert.equal(response.status(), 200, role + ' can open the course');
+  const tab = page.locator('[data-academy-section="ball"]');
+  await page.locator('.ball-course [data-course-action="dance"]').first().waitFor();
+  assert.equal(await tab.getAttribute('aria-pressed'),'true');
+  assert.equal(await page.locator('[data-academy-section="preparation"], #prepContent').count(),0);
+  if (!access.can_manage) assert.equal(await page.locator('[data-section-go="ballManage"]').count(),0);
+  await picture(page, role + '-ball');
+  return {invited:access.invited, canManage:access.can_manage, course:true};
 }
 
 async function checkProfileControls(page, picture) {
@@ -160,7 +188,7 @@ async function checkDocumentRetry(page) {
   const endpoint = origin + '/api/documents';
   const [listing] = await Promise.all([
     page.waitForResponse(item => item.url().startsWith(endpoint + '?') && item.request().method() === 'GET'),
-    destination(page, 'documents', 'Документы'),
+    openSection(page, 'documents'),
   ]);
   await page.getByRole('button', {name:'Загрузить документ', exact:true}).click();
   const dialog = page.getByRole('dialog', {name:'Загрузка документа'});
@@ -311,20 +339,36 @@ async function main() {
     }
     if (!process.argv.includes('--measure-only')) {
       for(const [role,account] of Object.entries(accounts)) {
-        const {context,page,errors}=await start(browser,account,role==='superuser'?1280:role==='corporant'?320:390,role==='corporant'?1.25:1);
+        const {context,page,errors,ball,status}=await start(browser,account,role==='superuser'?1280:role==='corporant'?320:390,role==='corporant'?1.25:1);
         try {
           await picture(page,role+'-entry');
+          const management = ['leader','federal','coordinator','cell-leader','superuser'].includes(role);
+          const personal = page.locator('body[data-cabinet-mode="personal"]');
+          await personal.waitFor();
+          assert.equal(status,role==='corporant'?'activist':role==='alumni'?'alumni':'member');
+          if (role !== 'corporant') {
+            assert.deepEqual(await page.locator('#tabs [data-tab]:visible').evaluateAll(nodes=>nodes.map(n=>n.dataset.tab)),
+              ['home','messenger','tasks','myEvents','character']);
+            assert.deepEqual(await page.locator('[data-work-queue]:visible').evaluateAll(nodes=>nodes.map(n=>n.dataset.workQueue)),
+              ['tasks','myEvents']);
+          } else {
+            assert.equal(await page.locator('[data-work-queue="tasks"]').count(),0);
+          }
+          const personalMenu = await checkSections(page,management);
+          await picture(page,role+'-contexts');
+          await personalMenu.locator('#modalCloseX').click();
+          await personalMenu.waitFor({state:'hidden'});
           if(role==='participant') {
             const resources = await page.evaluate(() => performance.getEntriesByType('resource').map(e => new URL(e.name).pathname));
             assert.equal(resources.filter(p => p === '/static/workspace.css').length,1);
             assert(!resources.some(p => /\/features\/(management|reports|regions|finance|cells)\.js$/.test(p)),
               'The personal feed must not require the management module graph');
-            await destination(page,'tasks','Задачи');
+            await openSection(page,'tasks');
             await page.getByText('Подготовить вопросы к встрече',{exact:true}).click();
             await page.getByRole('button',{name:'Взять в работу'}).waitFor();
             await picture(page,'participant-task');
             await page.getByRole('button',{name:'Закрыть',exact:true}).last().click();
-            await destination(page,'character','Академия');
+            await openSection(page,'character');
             const book=page.getByRole('button',{name:/Как подготовиться к встрече.*Скачать PDF/});
             await book.waitFor();
             const file=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/downloads/prepare');
@@ -334,26 +378,36 @@ async function main() {
             const pdf=await context.request.get(signed);
             assert.equal(pdf.status(),200); assert.equal((await pdf.body()).subarray(0,5).toString(),'%PDF-');
             await page.getByRole('button',{name:'Вернуться',exact:true}).click();
-            await destination(page,'profile','Профиль');
+            await openSection(page,'profile');
             await page.getByRole('button',{name:'Изменить профиль'}).waitFor();
             await picture(page,'participant-profile');
             results.reminders = await checkReminders(page, picture);
             results.profile = await checkProfileControls(page, picture);
-          } else if(['leader','federal','coordinator','cell-leader','superuser'].includes(role)){
-            await openAccountAction(page, 'switch');
-            const sheet=page.getByRole('dialog'); await sheet.waitFor();
-            assert.ok(await sheet.locator('[data-cabinet]').count()>=2);
-            await picture(page,role+'-contexts');
-            const org=sheet.locator('[data-cabinet]').filter({hasText:/Москва|Управлен|ячейк/i}).first();
+          } else if (management) {
             const switched=performance.now();
-            await org.click();
-            await sheet.waitFor({state:'hidden'});
+            await openAccountAction(page,'management');
+            const mode = ['leader','cell-leader'].includes(role) ? 'region' : 'own';
+            await page.locator('body[data-cabinet-mode="' + mode + '"] #tabWork').waitFor();
             await ready(page);
             (results.switchMs ||= {})[role]=Math.round(performance.now()-switched);
             await picture(page,role+'-work');
             if (role === 'leader' && process.env.CABINET_QA_DOCUMENT_RETRY === '1') {
               results.documentRetry = await checkDocumentRetry(page);
             }
+          }
+          if (process.argv.includes('--ball')) {
+            (results.ball ||= {})[role] = await checkBallAccess(page, role, ball, picture);
+          }
+          if (management) {
+            const workMenu = await checkSections(page,true);
+            await workMenu.locator('[data-account-action="profile"]').click();
+            await personal.locator('#pEdit').waitFor();
+            await picture(page,role+'-profile');
+            await openAccountAction(page,'management');
+            await page.locator('#tabWork').waitFor();
+            await openAccountAction(page,'personal');
+            await personal.locator('#view[data-screen="home"]').waitFor();
+            assert.equal(await page.locator('#tabWork').count(),0);
           }
           if (role === 'corporant') results.gallery = await checkGallery(page, picture);
           assert.deepEqual(errors,[],role+' JS errors');

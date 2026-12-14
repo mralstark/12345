@@ -503,7 +503,7 @@ function setView(html, gen, {skeleton = false, failed = false, direction = '', d
   const context = region && !skeleton
     ? '<span class="screen-region">' + esc([region.name, state.me.cell?.name].filter(Boolean).join(' · ')) + '</span>' : '';
   const homeActions = state.me && state.cabinetMode === 'personal' && state.tab === 'home' ? workQueueHtml() : '';
-  const profileLink = homeActions && state.me.has_personal_cabinet
+  const profileLink = homeActions
     ? '<button class="home-profile" type="button" title="Профиль" data-section-go="profile"><span class="sr-only">Открыть профиль </span>' +
       profileAvatar(null, state.me.full_name) + '</button>'
     : '';

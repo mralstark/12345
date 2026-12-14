@@ -623,6 +623,10 @@ function participantEventRows(items, section, changes, today) {
 }
 
 async function renderParticipantEvents(gen) {
+  if (state.me?.has_personal_cabinet === false) {
+    setView('<div class="card empty">Для записи на события нужна карточка участника.</div>', gen);
+    return;
+  }
   if (!state.myEventsScope) state.myEventsScope = 'upcoming';
   const scope = screenScopeKey();
   const pendingAtLoad = new Map(pendingRsvps);

@@ -159,6 +159,9 @@
   background: var(--liquid-panel);
 }
 .profile-login .tab__icon:first-child { color: var(--accent); }
+.profile-affiliations { display: grid; gap: .5rem; padding: 1rem; }
+.profile-affiliations .role-line { margin: 0; }
+.profile-affiliations .role-line span { overflow-wrap: anywhere; min-width: 0; }
 
 .profile-setting:active, .profile-avatar:active { background-color: var(--local-selection); }
 @media (hover: hover) {

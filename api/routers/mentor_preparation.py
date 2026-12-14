@@ -1,7 +1,7 @@
 """Preparation is invited explicitly; consent and review never change membership."""
 import json
 
-from fastapi import APIRouter, Depends, HTTPException, Query, BackgroundTasks, Path as PathParam
+from fastapi import APIRouter, Depends, HTTPException, Query, Path as PathParam
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -65,7 +65,7 @@ async def candidates(region_id: int, user: User = Depends(get_current_user), ses
 
 
 @router.post("/invite")
-async def invite(payload: InviteIn, background: BackgroundTasks, user: User = Depends(get_current_user), session: AsyncSession = Depends(get_db)):
+async def invite(payload: InviteIn, user: User = Depends(get_current_user), session: AsyncSession = Depends(get_db)):
     member = (await session.execute(select(Member).where(Member.id == payload.member_id).with_for_update())).scalar_one_or_none()
     if member is None:
         raise HTTPException(404, "Участник не найден")
@@ -92,7 +92,6 @@ async def invite(payload: InviteIn, background: BackgroundTasks, user: User = De
         await session.rollback()
         raise HTTPException(409, "Приглашение уже создано. Обновите список") from None
     await session.refresh(row)
-    background.add_task(prep.deliver_notice, member.id, invitation=True)
     return prep.present(row, member)
 
 
@@ -105,7 +104,7 @@ async def detail(row_id: int = PathParam(gt=0, le=2**31-1), user: User = Depends
 
 
 @router.post("/{row_id}")
-async def change(payload: ChangeIn, background: BackgroundTasks, row_id: int = PathParam(gt=0, le=2**31-1), user: User = Depends(get_current_user), session: AsyncSession = Depends(get_db)):
+async def change(payload: ChangeIn, row_id: int = PathParam(gt=0, le=2**31-1), user: User = Depends(get_current_user), session: AsyncSession = Depends(get_db)):
     row, member, data = await prep.load(session, user, row_id)
     own = user.member_id == member.id
     action, text = payload.action, payload.text.strip()
@@ -157,8 +156,4 @@ async def change(payload: ChangeIn, background: BackgroundTasks, row_id: int = P
         else:
             raise HTTPException(409, "Действие сейчас недоступно")
     await prep.save(session, row, data, payload.revision, user, action, step=payload.step, note=text)
-    if not own:
-        background.add_task(prep.deliver_notice, member.id)
-    elif action in {"submit", "withdraw"} and row.invited_by_user_id is not None:
-        background.add_task(prep.deliver_notice, member.id, reviewer_id=row.invited_by_user_id)
     return prep.present(row, member)

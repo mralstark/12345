@@ -28,8 +28,10 @@ def main():
     parser.add_argument("--course-media", type=Path, help="directory with the synthetic Ball course catalog and media")
     parser.add_argument("--desktop", action="store_true", help="also check the Liquid Glass desktop layout")
     args = parser.parse_args()
-    if (args.course_media or args.desktop) and not args.liquid_glass:
-        parser.error("--course-media and --desktop require --liquid-glass")
+    if args.desktop and not args.liquid_glass:
+        parser.error("--desktop requires --liquid-glass")
+    if args.course_media and args.measure_only:
+        parser.error("--course-media needs a browser workflow, not --measure-only")
     course_media = args.course_media.resolve() if args.course_media else None
     if course_media and not (course_media / "catalog.json").is_file():
         parser.error("--course-media must contain catalog.json")

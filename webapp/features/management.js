@@ -27,9 +27,6 @@ import {
   taskForm
 } from "./tasks.js";
 import {
-  prepInvite
-} from "./academy.js";
-import {
   buildRadarSvg,
   groupQuestsByBranch
 } from "./rewards.js";
@@ -381,8 +378,6 @@ async function memberForm(member) {
     '<div class="btn-row">' +
     (editable ? '<button class="btn" id="mSave">Сохранить</button>' : '') +
     (member ? '<button class="btn btn--ghost" id="mTask" hidden>Поставить задачу</button>' : '') +
-    (member && member.status === 'activist' && state.me.can_manage_preparation && !state.me.impersonated_by ? '<button class="btn btn--ghost" id="mPreparation" title="Подготовка к менторству">' +
-      compactAction('Подготовка к менторству', tabIcon('book')) + '</button>' : '') +
     (member ? '<button class="btn btn--ghost" id="mPurchases">Покупки' +
       (member.has_unseen_purchases ? ' <span class="dot dot--alert"></span>' : '') + '</button>' : '') +
     (editable && member ? '<button class="btn btn--danger" id="mDelete">Исключить</button>' : '') +
@@ -410,8 +405,6 @@ async function memberForm(member) {
 
       document.getElementById('mClose').onclick = closeModal;
       let leaveCard = action => Promise.resolve().then(() => action()).catch(fail);
-      const prepButton = document.getElementById('mPreparation');
-      if (prepButton) prepButton.onclick = () => leaveCard(() => prepInvite(member.id));
       if (member && !state.me.impersonated_by) {
         const taskButton = document.getElementById('mTask');
         api('/tasks/assignees?personal=false').then((people) => {

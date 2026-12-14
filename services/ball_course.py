@@ -1,4 +1,4 @@
-"""Invitation-gated, operator-authored lessons and personal practice marks."""
+"""Account-bound lessons, signed media and personal practice marks."""
 import base64
 import hmac
 import ipaddress
@@ -20,7 +20,7 @@ from sqlalchemy.exc import OperationalError
 
 import config
 from database.models import BallCourseProgress
-from services.ball_access import require_invited
+from services.ball_access import require_course_access
 
 
 _MEDIA_TYPE = {
@@ -57,7 +57,10 @@ def set_media_cookie(response, user, grant):
 
 def media_identity(token):
     unauthorized = HTTPException(401, "Откройте курс, чтобы обновить доступ к видео")
-    if not re.fullmatch(r"(?:[1-9][0-9]{0,18}\.){5}[0-9a-f]{64}", token):
+    # Actor, effective account and expiry are always positive. With no
+    # invitation record the signed invitation ID and revision are both zero.
+    if not re.fullmatch(r"(?:[1-9][0-9]{0,18}\.){2}(?:0\.0\.|(?:[1-9][0-9]{0,18}\.){2})"
+                        r"[1-9][0-9]{0,18}\.[0-9a-f]{64}", token):
         raise unauthorized
     payload, signature = token.rsplit(".", 1)
     if not hmac.compare_digest(_signature(payload), signature):
@@ -86,7 +89,7 @@ def _playback_cipher():
 
 
 async def playback(session, user, asset, request):
-    grant = await require_invited(session, user)
+    grant = await require_course_access(session, user)
     binding = _playback_binding(request, asset)
     _asset_file(asset)
     actor = getattr(user, "_impersonated_by", None) or user
@@ -175,7 +178,7 @@ def _progress(row):
 
 
 async def course(session, user, response, *, issue_cookie):
-    grant = await require_invited(session, user)
+    grant = await require_course_access(session, user)
     catalog, _, _ = catalog_files()
     if issue_cookie:
         set_media_cookie(response, user, grant)
@@ -199,7 +202,7 @@ def _asset_file(asset):
 
 
 async def media_response(session, user, asset, expected_grant=None):
-    grant = await require_invited(session, user)
+    grant = await require_course_access(session, user)
     if expected_grant is not None and (grant.id, grant.revision) != expected_grant:
         raise HTTPException(404, "Материал недоступен")
     path, info = _asset_file(asset)
@@ -213,8 +216,7 @@ async def mark(session, user, action, dance_id, item_id, value, revision):
         except OperationalError:
             await session.rollback()
             raise HTTPException(409, "Прогресс изменяется. Обновите урок.") from None
-    # Revocation and edits from two devices serialize on the same personal grant.
-    await require_invited(session, user, lock=True)
+    await require_course_access(session, user, lock=True)
     _, items, _ = catalog_files()
     if dance_id not in items:
         raise HTTPException(404, "Урок недоступен")
