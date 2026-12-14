@@ -147,7 +147,7 @@ async function renderFeed(gen) {
       '<h2 class="card__title">Новостей пока нет</h2>' +
       '<button class="btn" data-section-go="character">Академия</button></section>'
     : '<div class="empty">Новостей пока нет</div>';
-  const createPost = data.can_post ? (data.items.length
+  const createPost = !personal && data.can_post ? (data.items.length
     ? '<button type="button" class="btn-icon btn-icon--accent" id="addNews" aria-label="Создать публикацию" title="Создать публикацию">' + tabIcon('plus') + '</button>'
     : '<button type="button" class="btn" id="addNews">Создать публикацию</button>') : '';
 
@@ -173,7 +173,7 @@ async function renderFeed(gen) {
   , gen);
 
   if (!personal) wireWorkQueue();
-  if (data.can_post) document.getElementById('addNews').onclick = () => modal('Создать',
+  if (!personal && data.can_post) document.getElementById('addNews').onclick = () => modal('Создать',
     '<div class="more-list"><button class="more-list__item" id="newPost">' + tabIcon('news') +
     '<span>' + (newsDrafts.get(scope)?.error ? 'Продолжить черновик новости' : 'Новость') + '</span></button>' +
     '<button class="more-list__item" id="newArticle">' + tabIcon('book') + '<span>Статья</span></button>' +
@@ -471,7 +471,7 @@ function newsPostHtml(item, reactionSet, query = '') {
     '<span class="post__identity"><span class="post__byline">' + esc(item.byline || item.author_name || '') + '</span>' +
     '<time class="post__time" datetime="' + esc(item.created_at || '') + '">' + timeRu(item.created_at) + '</time></span>' +
     '</div>' +
-    (item.can_delete
+    (state.cabinetMode !== 'personal' && item.can_delete
       ? '<button type="button" class="post__menu" data-del-news="' + item.id + '" aria-label="Удалить публикацию" title="Удалить публикацию">' + tabIcon('trash') + '</button>'
       : '') +
     '</div>';

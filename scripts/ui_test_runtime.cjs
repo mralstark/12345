@@ -28,4 +28,29 @@ async function openAccountAction(page, action, interaction = 'click') {
   await sections.locator('[data-account-action="' + action + '"]')[interaction]();
 }
 
-module.exports = { launchBrowser, findAxe, openAccountAction };
+async function openSection(page, id, interaction = 'click') {
+  if (id === 'profile') return openAccountAction(page, 'profile', interaction);
+  await page.locator('#tabs .tab--active').waitFor();
+  const direct = page.locator('#tabs [data-tab="' + id + '"]');
+  if (await direct.isVisible()) return direct[interaction]();
+  const work = page.locator('#tabWork');
+  const menu = await work.isVisible() ? work : page.locator('#tabMore');
+  await menu[interaction]();
+  await page.locator('#modal [data-more="' + id + '"]')[interaction]();
+}
+
+async function openWorkChooser(page, interaction = 'click') {
+  await page.locator('#tabWork')[interaction]();
+  await page.locator('#modal [data-account-action="switch"]')[interaction]();
+  await page.locator('#modal [data-cabinet]').first().waitFor();
+}
+
+async function openBallCourse(page, interaction = 'click') {
+  await openSection(page, 'character', interaction);
+  const tab = page.locator('#view [data-academy-section="ball"]');
+  await tab.waitFor();
+  if (await tab.getAttribute('aria-pressed') !== 'true') await tab[interaction]();
+  await page.locator('#view .ball-course').waitFor();
+}
+
+module.exports = { launchBrowser, findAxe, openAccountAction, openSection, openWorkChooser, openBallCourse };

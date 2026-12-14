@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { launchBrowser, openAccountAction } = require('./ui_test_runtime.cjs');
+const { launchBrowser, openAccountAction, openSection } = require('./ui_test_runtime.cjs');
 
 const output = path.resolve(process.argv[2] || path.join(__dirname, '../test-artifacts/events'));
 const assets = path.resolve(__dirname, '../webapp');
@@ -181,12 +181,10 @@ async function scenario(browser, host, width, loadingCheck = loadingMode) {
   const check = (label, facts) => result.push({host,width,label,...facts});
   const expectText = (selector, value) => page.waitForFunction(([selector,value]) => document.querySelector(selector)?.textContent.includes(value), [selector,value]);
   async function openManagedEvents() {
-    await openAccountAction(page, 'switch');
-    await click('[data-cabinet="region:1"]');
+    await openAccountAction(page, 'management');
     await page.locator('#view[data-screen="dashboard"]').waitFor();
     const firstRequest = managerEventScopes.length;
-    if (await page.locator('#tabs [data-tab="events"]').count()) await click('#tabs [data-tab="events"]');
-    else { await click('#tabMore'); await click('[data-more="events"]'); }
+    await openSection(page, 'events');
     await page.locator('#addEvent').waitFor();
     await page.locator('#calRoot .calendar__nav-title').waitFor();
     assert.deepEqual(managerEventScopes.slice(firstRequest).sort(), ['all','upcoming']);

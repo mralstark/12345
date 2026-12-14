@@ -12,11 +12,11 @@ function articleResult(page) {
   return page.locator('#feedArchive').getByRole('button', { name: /Как вести протокол встречи.*Читать статью/ });
 }
 
-async function openCabinet(page, name) {
+async function openManagement(page, mode) {
   const { openAccountAction } = require('./ui_test_runtime.cjs');
-  await openAccountAction(page, 'switch');
-  await page.getByRole('dialog').getByRole('button', { name }).click();
+  await openAccountAction(page, 'management');
   await page.getByRole('dialog').waitFor({ state: 'hidden' });
+  await page.locator('body[data-cabinet-mode="' + mode + '"]').waitFor();
 }
 
 const scenarios = [
@@ -41,7 +41,7 @@ const scenarios = [
     role: 'leader',
     screen: 'Москва → Состав',
     async open(page) {
-      await openCabinet(page, /^Москва(?:\s|$)/);
+      await openManagement(page, 'region');
       await page.getByText('Состав по статусам', { exact: true }).waitFor();
       await page.getByRole('navigation', { name: 'Разделы кабинета' })
         .getByRole('button', { name: /^Состав(?:\s|$)/ }).click();
@@ -53,7 +53,7 @@ const scenarios = [
     role: 'superuser',
     screen: 'Кабинет управления → Аналитика',
     async open(page) {
-      await openCabinet(page, /^Кабинет управления(?:\s|$)/);
+      await openManagement(page, 'own');
       await page.getByRole('region', { name: /Сравнение регионов/ })
         .getByRole('button', { name: 'Москва', exact: true }).waitFor();
       const tab = page.getByRole('button', { name: 'Аналитика', exact: true });

@@ -218,11 +218,30 @@ async def test_context_me_reports_has_personal_cabinet(client, session, world, p
     resp = await client.get("/api/me")
     assert resp.status_code == 200
     assert resp.json()["has_personal_cabinet"] is True
+    assert resp.json()["personal_status"] == plain_member.status
     assert resp.json()["role"] == ROLE_PARTICIPANT
 
     login(world["superuser"])
     resp2 = await client.get("/api/me")
     assert resp2.json()["has_personal_cabinet"] is False
+    assert resp2.json()["personal_status"] is None
+
+
+@pytest.mark.parametrize("status", ["activist", "member", "alumni"])
+async def test_personal_status_tracks_membership_regardless_of_management_role(
+    client, session, world, plain_member, status,
+):
+    plain_member.status = status
+    user = await _self_register(session, plain_member)
+    login(user)
+    assert (await client.get("/api/me")).json()["personal_status"] == status
+    await create_leader(session, world["moscow"].id, member_id=plain_member.id)
+    await session.refresh(user)
+    login(user)
+    me = (await client.get("/api/me")).json()
+    assert me["role"] == ROLE_LEADER
+    assert me["personal_status"] == status
+    assert me["has_personal_cabinet"] is True
 
 
 async def test_profile_university_edit_preserves_authorized_cell(client, session, world, plain_member):

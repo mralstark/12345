@@ -2,7 +2,7 @@
 const fs = require('fs');
 const path = require('path');
 const assert = require('node:assert/strict');
-const { launchBrowser, openAccountAction } = require('./ui_test_runtime.cjs');
+const { launchBrowser, openAccountAction, openBallCourse } = require('./ui_test_runtime.cjs');
 
 const root = path.resolve(__dirname, '..', 'webapp');
 const output = path.resolve(process.argv[2] || path.join(__dirname, '..', 'test-artifacts', 'private-ball'));
@@ -221,7 +221,7 @@ async function scenario(browser, role, invited, width, {browserEntry = false, ma
     if (url.pathname === '/api/auth/options') body = { vk: false };
     else if (url.pathname === '/api/me') body = {
       id: 1, full_name: 'Тестовый пользователь', role, roles: [role], role_label: 'Тестовая роль',
-      has_personal_cabinet: true, regions: role === 'participant' ? [] : own ? regions : [regions[0]],
+      has_personal_cabinet: true, personal_status: 'member', regions: role === 'participant' ? [] : own ? regions : [regions[0]],
       editable_region_ids: [1], counters: {},
       ...(role === 'cell_leader' ? { cell: { id: 1, region_id: 1, name: 'Тестовая ячейка' } } : {}),
       can_manage_preparation: supervisor,
@@ -301,7 +301,6 @@ async function scenario(browser, role, invited, width, {browserEntry = false, ma
     }
     const tab = page.locator('[data-academy-section="ball"]');
     const dance = page.locator('[data-course-action="dance"][data-value="demo"]');
-    const shortcut = page.locator('#modal [data-account-action="ball"]');
     const assertAcademy = async () => {
       assert.equal(await tab.count(), 1);
       assert.equal(await tab.getAttribute('aria-label'), 'Подготовка к балу');
@@ -408,21 +407,27 @@ async function scenario(browser, role, invited, width, {browserEntry = false, ma
     await page.getByRole('button', { name: 'Библиотека', exact: true }).click();
     await page.locator('.academy-materials').waitFor();
     await assertAcademy();
-    await openAccountAction(page, 'ball');
+    await page.locator('#tabMore').click();
+    const sections = page.getByRole('dialog', { name:'Разделы', exact:true });
+    await sections.waitFor();
+    assert.equal(await sections.locator('[data-account-action="ball"]').count(), 0);
+    assert.equal(await sections.getByText('Подготовка к балу', {exact:true}).count(),0);
+    await page.locator('#modalCloseX').click();
+    await sections.waitFor({state:'hidden'});
+    await openBallCourse(page);
     await dance.waitFor();
     assert.equal(await tab.getAttribute('aria-pressed'), 'true');
     if (role !== 'participant') {
-      await openAccountAction(page, 'switch');
-      await page.locator('[data-cabinet="' + (own ? 'own' : 'region:1') + '"]').click();
+      await openAccountAction(page, 'management');
       await page.locator('body[data-cabinet-mode="' + (own ? 'own' : 'region') + '"]').waitFor();
-      await openAccountAction(page, 'ball');
+      await openBallCourse(page);
       await dance.waitFor();
       await assertAcademy();
       assert.equal(await page.locator('[data-section-go="ballManage"]').count(), Number(manager));
       if (variant !== 'invited') await page.screenshot({ path:path.join(output,`work-${variant}-${role}-${width}.png`), fullPage:true });
     }
-    // An account that loses access must not retain an open course or a shortcut,
-    // even if an old invitation still exists.
+    // An account that loses access must not retain an open course, even
+    // if an old invitation still exists.
     const previousReads = materialRequests;
     invited = true;
     canView = false;
@@ -433,9 +438,9 @@ async function scenario(browser, role, invited, width, {browserEntry = false, ma
     assert.equal(materialRequests, previousReads);
     assert.equal(preparationRequests, 0, 'Mentorship must not load in the background');
     assert.equal(adminRequests, 0, 'Opening training must not load participant lists');
-    await page.locator('#tabMore').click();
+    await page.locator(role === 'participant' ? '#tabMore' : '#tabWork').click();
     await page.locator('#modal').waitFor();
-    assert.equal(await shortcut.count(), 0);
+    assert.equal(await page.locator('#modal [data-account-action="ball"]').count(), 0);
     assert.equal(await page.locator('#modal [data-more="ballManage"]').count(), Number(manager));
     if (manager) {
       await page.locator('#modal').getByRole('button', { name: 'Участники бала', exact: true }).click();

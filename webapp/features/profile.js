@@ -5,8 +5,7 @@ import {
 import { feedback, preferenceRows, wirePreferences } from "../platform/experience.js";
 import { openReminders } from './notifications.js';
 import {
-  loginSettings, state,
-  tabIcon
+  hasManagement, isCorporant, loginSettings, logoutBrowser, state, tabIcon, usesBrowserSession
 } from "../app.js";
 import {
   api,
@@ -82,29 +81,36 @@ function profileHeadHtml(data, name, editablePhoto = false) {
 }
 
 async function renderProfile(gen) {
-  if (state.profileEdit) return renderProfileForm(gen);
-  const profile = await api('/profile/me');
+  const linked = state.me.has_personal_cabinet !== false;
+  if (linked && state.profileEdit) return renderProfileForm(gen);
+  const profile = linked ? await api('/profile/me') : {full_name:state.me.full_name, region_name:state.me.role_label};
+  if (gen !== viewGen) throw STALE_RENDER;
+  // The personal header has the same layout for all members. Keep professional
+  // details in the information section and leave public profiles unchanged.
+  const head = isCorporant() ? profile : {...profile, role_title:null, bureau_title:null};
 
   setView(
-    '<div class="profile-identity">' + profileHeadHtml(profile, shortName(profile.full_name), true) +
-      '<div class="profile-actions">' +
+    '<div class="profile-identity">' + profileHeadHtml(head, shortName(profile.full_name), linked) +
+      (linked ? '<div class="profile-actions">' +
       '<button class="btn" id="pEdit" type="button" aria-label="Изменить профиль">' + tabIcon('edit') + 'Изменить</button>' +
       (state.me?.can_set_reminders
         ? '<button class="btn btn--ghost" id="profileReminders" type="button" aria-haspopup="dialog">' +
           tabIcon('bell') + 'Напоминания</button>' : '') +
-      '</div></div>' +
-    '<div id="profileTabBody" class="ptab-body profile-details">' + myAboutHtml(profile) + '</div>'
+      '</div>' : '') + '</div>' +
+    '<div id="profileTabBody" class="ptab-body profile-details">' + myAboutHtml(profile, linked) + '</div>'
   , gen);
 
-  document.getElementById('pEditPhoto').onclick = () => openProfilePhoto(profile, gen);
+  if (linked) document.getElementById('pEditPhoto').onclick = () => openProfilePhoto(profile, gen);
   const loginSettingsButton = document.getElementById('profileLoginSettings');
   if (loginSettingsButton) loginSettingsButton.onclick = () => loginSettings().catch(fail);
+  const logout = document.getElementById('profileLogout');
+  if (logout) logout.onclick = logoutBrowser;
 
   function edit(fieldId) {
     state.profileEdit = true;
     startRender(generation => renderProfileForm(generation, fieldId));
   }
-  document.getElementById('pEdit').onclick = () => edit();
+  if (linked) document.getElementById('pEdit').onclick = () => edit();
   const body = document.getElementById('profileTabBody');
   wirePreferences(body);
   const reminders = document.getElementById('profileReminders');
@@ -135,25 +141,30 @@ function contactRow(label, field, value) {
     '</span>' + tabIcon('chevron') + '</button>';
 }
 
-function myAboutHtml(profile) {
+function myAboutHtml(profile, linked) {
   const appearance = [['light', 'Светлая'], ['dark', 'Тёмная'], ['system', 'Авто']].map(([value, name]) =>
     '<button type="button" class="chip' + (themeChoice === value ? ' chip--active' : '') +
     '" data-appearance="' + value + '" aria-pressed="' + (themeChoice === value) + '">' + name +
     (value === 'system' ? '<span class="sr-only">, как в системе</span>' : '') + '</button>').join('');
-  return section('Контакты', '<div class="card card--rows">' +
+  const affiliations = isCorporant() ? '' : roleLineHtml(profile.role_title) + bureauLineHtml(profile.bureau_title);
+  return (linked ? section('Контакты', '<div class="card card--rows">' +
     contactRow('Telegram', 'pTelegram', profile.telegram_username) +
     contactRow('Телефон', 'pPhone', profile.phone) +
     '</div><div class="card__note">' + (profile.show_phone
       ? 'В карточке участникам видны Telegram и номер.'
-      : 'Участникам виден Telegram. Номер доступен руководству.') + '</div>') +
+      : 'Участникам виден Telegram. Номер доступен руководству.') + '</div>') : '') +
+    (affiliations ? section('В Братстве', '<div class="card profile-affiliations">' + affiliations + '</div>') : '') +
     (profile.education?.length ? section('Учёба', '<div class="card card--rows">' + rowsHtml(profile.education) + '</div>') : '') +
     section('Оформление', '<div class="chips profile-theme" id="profileAppearance" data-glass-segments="appearance" ' +
       'role="group" aria-label="Тема оформления">' + appearance + '</div>' + preferenceRows()) +
-    '<button type="button" class="profile-setting profile-login" data-section-go="shop">' +
-      tabIcon('shop') + '<span>Магазин</span>' + tabIcon('chevron') + '</button>' +
+    (linked ? '<button type="button" class="profile-setting profile-login" data-section-go="shop">' +
+      tabIcon('shop') + '<span>Магазин</span>' + tabIcon('chevron') + '</button>' : '') +
     (state.authOptions?.vk || state.authOptions?.vk_mini
       ? '<button type="button" class="profile-setting profile-login" id="profileLoginSettings" aria-haspopup="dialog">' +
-        tabIcon('key') + '<span>Способы входа</span>' + tabIcon('chevron') + '</button>' : '');
+        tabIcon('key') + '<span>Способы входа</span>' + tabIcon('chevron') + '</button>' : '') +
+    (usesBrowserSession() && hasManagement()
+      ? '<button type="button" class="profile-setting profile-login" id="profileLogout">' +
+        tabIcon('logout') + '<span>Выйти</span>' + tabIcon('chevron') + '</button>' : '');
 }
 
 function section(title, html) {

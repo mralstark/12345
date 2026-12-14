@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
-const { launchBrowser, findAxe, openAccountAction } = require('./ui_test_runtime.cjs');
+const { launchBrowser, findAxe, openAccountAction, openSection } = require('./ui_test_runtime.cjs');
 const root = path.resolve(__dirname, '..', 'webapp');
 const output = path.resolve(process.argv[2] || path.join(__dirname, '..', 'test-artifacts', 'product'));
 const origin = 'http://127.0.0.1:8357';
@@ -245,8 +245,8 @@ async function scenario(browser, role, membership, width, variant = 'content', o
     };
     else if (url.pathname === '/api/me') body = {
       id: sessionActor, full_name: sessionActor === 2 ? 'Сменённый Тестовый Аккаунт' : 'Константинопольская-Андреевская Александра', role, roles: [role], role_label: 'Тестовая роль',
-      personal_status_label: membership === 'member' ? 'Академист' : 'Корпорант', has_personal_cabinet: true,
-      is_supervisor: manager, can_manage_preparation: manager, can_post_news: manager, funding_enabled: own,
+      personal_status: membership, personal_status_label: membership === 'member' ? 'Академист' : 'Корпорант', has_personal_cabinet: true,
+      is_supervisor: manager, can_post_news: manager, funding_enabled: own,
       regions: role === 'participant' ? [] : own ? regions : [regions[0]], editable_region_ids: manager ? [1] : [],
       counters: { news: 2, new_tasks: taskArrived ? 1 : 0, personal_events: 0 },
       ball: { invited: false, can_view_course: true, can_manage: manager },
@@ -645,8 +645,7 @@ async function scenario(browser, role, membership, width, variant = 'content', o
 
   async function checkPeriodSlider() {
     const evidence = microProgress = { mode: options.mode };
-    await openAccountAction(page, 'switch');
-    await page.locator('[data-cabinet="own"]').click();
+    await openAccountAction(page, 'management');
     const group = page.locator('#view[data-screen="analytics"] .period-selector__kinds[data-glass-segments]');
     await group.locator('.segment-selection').waitFor();
     await settleMotion();
@@ -839,8 +838,7 @@ async function scenario(browser, role, membership, width, variant = 'content', o
         await page.locator('#taskList').waitFor();
       } finally { releaseProfile(); }
       await settleMotion();
-      await openAccountAction(page, 'switch');
-      await page.locator('[data-cabinet="own"]').click();
+      await openAccountAction(page, 'management');
       const region = page.locator('#view .analytics-region');
       await region.click();
       await page.locator('#view[data-screen="dashboard"]:not([aria-busy]) #backToManagement').waitFor();
@@ -1030,9 +1028,8 @@ async function scenario(browser, role, membership, width, variant = 'content', o
       let releaseDashboard;
       dashboardLoadGate = new Promise(resolve => { releaseDashboard = resolve; });
       try {
-        await openAccountAction(page, 'switch');
         const request = page.waitForRequest(item => new URL(item.url()).pathname === '/api/dashboard');
-        await page.locator('[data-cabinet="region:1"]').click();
+        await openAccountAction(page, 'management');
         await request;
         await currentView.locator('.section-skeleton').waitFor();
         assert.equal(await currentView.getByText('Тестовый университет', {exact:true}).count(), 0);
@@ -1410,8 +1407,7 @@ async function scenario(browser, role, membership, width, variant = 'content', o
       assert(audits.at(-1).glassControls.every(control => !control.ownBlur && !control.glassParent), 'Reduced transparency must remove blur from all profile controls and parents');
     }
     if (options.moreSearch || options.authoring) {
-      await openAccountAction(page, 'switch');
-      await page.locator('[data-cabinet="own"]').click();
+      await openAccountAction(page, 'management');
       await page.waitForFunction(() => document.querySelector('#view')?.getAttribute('aria-busy') !== 'true');
     }
     if (options.moreSearch) {
@@ -1420,7 +1416,7 @@ async function scenario(browser, role, membership, width, variant = 'content', o
       await settleMotion();
       const moreCount = await page.locator('.post__more[data-more]').count();
       assert(moreCount > 0, 'Long post fixture must exercise the shared data-more name');
-      await page.locator('#tabMore').click();
+      await page.locator('#tabWork').click();
       await page.locator('#sectionSearch').fill('отч');
       assert.equal(await page.locator('.more-list [data-more="reports"]:visible').count(), 1);
       assert.equal(await page.locator('.post__more[data-more][hidden]').count(), 0, 'Searching navigation must not hide post controls');
@@ -1524,11 +1520,7 @@ async function scenario(browser, role, membership, width, variant = 'content', o
   }
 
   async function goTab(tab) {
-    if (tab === 'profile') return openAccountAction(page, 'profile');
-    const direct = page.locator('#tabs [data-tab="' + tab + '"]');
-    if (await direct.count()) return direct.click();
-    await page.locator('#tabMore').click();
-    await page.locator('[data-more="' + tab + '"]').click();
+    await openSection(page,tab);
   }
 
   try {
@@ -1661,11 +1653,17 @@ async function scenario(browser, role, membership, width, variant = 'content', o
     await page.getByRole('button', {name:'Вернуться в профиль', exact:true}).click();
     await page.locator('#pEdit').waitFor();
     if (manager) {
-      await openAccountAction(page, 'switch');
-      await page.locator('[data-cabinet="' + (own ? 'own' : 'region:1') + '"]').click();
+      await openAccountAction(page, 'management');
       await page.waitForFunction(() => document.querySelector('#view')?.getAttribute('aria-busy') !== 'true');
       await audit('management');
       await page.locator('#tabMore').click();
+      const chooser = page.getByRole('dialog',{name:'Разделы',exact:true});
+      await chooser.waitFor();
+      assert.deepEqual(await chooser.locator('.more-list__label').allTextContents(),
+        ['Личный кабинет','Кабинет управления','Профиль']);
+      await audit('account-destinations');
+      await page.locator('.modal__close').click();
+      await page.locator('#tabWork').click();
       await page.getByRole('group', {name:'Разделы и действия'}).waitFor();
       await audit('management-more');
       await page.locator('.modal__close').click();

@@ -121,6 +121,14 @@ function hasOwnCabinet() {
   return Boolean(state.me) && (meHasRole('federal') || meHasRole('coordinator') || meHasRole('superuser'));
 }
 
+function hasManagement() {
+  return hasOwnCabinet() || Boolean(state.me?.regions?.length);
+}
+
+function isCorporant() {
+  return state.me?.personal_status === 'activist';
+}
+
 function tabsConfig() {
   const sections = availableCabinetSections();
   // Keep the Academy reachable when new cabinet layouts are added.
@@ -219,6 +227,8 @@ function availableCabinetSections() {
 // 24×24 — так они одинаково читаются и перекрашиваются вместе с текстом
 // через currentColor, в отличие от эмодзи.
 const TAB_ICON_PATHS = {
+  personal: '<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/>',
+  work: '<rect x="2.5" y="7" width="19" height="14" rx="3"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M3 12c5 2 13 2 18 0M12 12v3"/>',
   bell: '<path d="M5 10a7 7 0 0 1 14 0c0 3 1 5 2 6.5H3C4 15 5 13 5 10ZM9.5 20a3 3 0 0 0 5 0"/>',
   chat: '<path d="M20 11.5a8.6 8.6 0 0 1-9 8.2 11 11 0 0 1-3.8-.7l-4.1 1.1 1.2-3.7A7.8 7.8 0 0 1 3 12c0-4.6 3.8-8.3 8.5-8.3s8.5 3.3 8.5 7.8Z"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
@@ -265,6 +275,7 @@ const TAB_ICON_PATHS = {
 };
 
 const TAB_ICONS = {
+  personal: 'personal', work: 'work',
   messenger: 'chat', bell: 'bell',
   ballManage: 'people',
   home: 'news',
@@ -305,12 +316,13 @@ function tabIcon(id) {
     'stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + paths + '</svg>';
 }
 
-// В панель влезает пять пунктов. Если разделов больше, последнее место
-// занимает «Ещё» — остальные уходят в шторку. Счётчик скрытого раздела не
-// теряется: на «Ещё» загорается точка.
-const NAV_SLOTS = 5;
+// В личном кабинете оставляем место для Академии, в рабочем — для портфеля.
 function navigationCapacity() {
-  return innerWidth < 320 ? 3 : NAV_SLOTS;
+  if (state.cabinetMode === 'personal' && (!isCorporant() || hasManagement())) {
+    return state.me?.messenger_enabled ? 6 : 5;
+  }
+  if (state.cabinetMode !== 'personal' && hasManagement()) return 6;
+  return innerWidth < 320 ? 3 : 5;
 }
 
 const dock = document.getElementById('tabs');
@@ -373,8 +385,11 @@ function renderTabs() {
   const items = sections.filter(({id}) => id !== 'profile');
   const activeId = currentDockSection();
   const capacity = navigationCapacity();
-  const visible = items.slice(0, capacity - 1);
-  const hidden = items.slice(capacity - 1);
+  const managed = hasManagement();
+  const work = managed && state.cabinetMode !== 'personal';
+  const slots = capacity - (work ? 2 : 1);
+  const visible = items.slice(0, slots);
+  const hidden = items.slice(slots);
 
   let html = visible.map((item) => {
     const label = esc(item.label);
@@ -394,18 +409,23 @@ function renderTabs() {
   }).join('');
 
   const activeInside = !visible.some(item => item.id === activeId) && sections.find(item => item.id === activeId);
-  const badgeInside = hidden.some(item => item.badge) || otherCabinetAlerts(cabinetItems()) > 0;
-  const moreLabel = activeInside ? 'Разделы. Открыт раздел «' + esc(activeInside.label) + '»' : 'Разделы';
-  html += '<button type="button" class="tab' + (activeInside ? ' tab--active' : '') + '" id="tabMore" aria-haspopup="dialog"' +
-    ' aria-label="' + moreLabel + '" title="Разделы"' + (activeInside ? ' aria-current="page"' : '') +
-    (badgeInside ? ' aria-describedby="tab-more-badge"' : '') + '>' + tabIcon('more') +
-    (badgeInside ? '<span class="tab__dot" aria-hidden="true"></span>' +
-      '<span class="sr-only" id="tab-more-badge">Есть новые уведомления</span>' : '') + '</button>';
+  const hiddenAlerts = hidden.some(item => item.badge);
+  function menuButton(id, title, icon, active, alerts) {
+    const name = active ? title + '. Открыт раздел «' + esc(active.label) + '»' : title;
+    return '<button type="button" class="tab' + (active ? ' tab--active' : '') + '" id="' + id + '" aria-haspopup="dialog"' +
+      ' aria-label="' + name + '" title="' + title + '"' + (active ? ' aria-current="page"' : '') +
+      (alerts ? ' aria-describedby="' + id + '-badge"' : '') + '>' + tabIcon(icon) +
+      (alerts ? '<span class="tab__dot" aria-hidden="true"></span>' +
+        '<span class="sr-only" id="' + id + '-badge">Есть новые уведомления</span>' : '') + '</button>';
+  }
+  if (work) html += menuButton('tabWork', 'Управление', 'work', activeInside, hiddenAlerts);
+  html += menuButton('tabMore', 'Разделы', 'more', !work && activeInside,
+    (!work && hiddenAlerts) || otherCabinetAlerts(cabinetItems()) > 0);
 
   const tabs = document.getElementById('tabs');
   const focusedControl = tabs.contains(document.activeElement) ? document.activeElement : null;
   const focusedTab = focusedControl && focusedControl.dataset.tab;
-  const focusedMore = focusedControl && focusedControl.id === 'tabMore';
+  const focusedMenu = focusedControl && focusedControl.id;
   const incoming = document.createElement('template');
   incoming.innerHTML = html;
   const mounted = [...tabs.querySelectorAll('button.tab')];
@@ -426,11 +446,13 @@ function renderTabs() {
   tabs.dataset.capacity = capacity;
   syncDockLayout();
   const more = tabs.querySelector('#tabMore');
-  more.onclick = () => moreSheet(items, hidden);
+  more.onclick = () => managed ? accountSheet() : moreSheet(items, hidden);
+  const tools = tabs.querySelector('#tabWork');
+  if (tools) tools.onclick = () => moreSheet(items, hidden);
   // Overflow changes with text size. Keep focus in the dock when a button moves to «Разделы».
-  if (!sameLayout && (focusedMore || focusedTab)) {
+  if (!sameLayout && (focusedMenu || focusedTab)) {
     const sameTab = focusedTab && tabs.querySelector('[data-tab="' + focusedTab + '"]');
-    const replacement = sameTab || more || tabs.querySelector('.tab--active');
+    const replacement = sameTab || (focusedMenu === 'tabWork' && tools) || more;
     replacement?.focus({preventScroll:true});
   }
 }
@@ -468,10 +490,50 @@ function goSection(id, scrollOnReselect = false) {
     state.tab = id; renderTabs(); renderTab();
   }, scrollOnReselect);
 }
+function menuTail(badge) {
+  return '<span class="more-list__tail">' +
+    (badge ? '<span class="more-list__badge" aria-hidden="true">' + (Number(badge) > 99 ? '99+' : esc(badge)) + '</span>' +
+      '<span class="sr-only">Новых: ' + esc(badge) + '</span>' : tabIcon('chevron')) + '</span>';
+}
+function accountRow(action, label, icon, suffix = menuTail(), attrs = '') {
+  return '<button type="button" class="more-list__item" data-account-action="' + action + '" ' + attrs + '>' +
+    icon + '<span class="more-list__label" title="' + esc(label) + '">' + esc(label) + '</span>' + suffix + '</button>';
+}
+
+function accountSheet() {
+  const cabinets = cabinetItems();
+  const personal = cabinets.find(c => c.kind === 'personal');
+  const management = cabinets.filter(c => c.kind !== 'personal');
+  const work = management.find(c => c.kind === 'own') || management[0];
+  const inWork = state.cabinetMode !== 'personal';
+  const inProfile = !inWork && ['profile','shop'].includes(state.tab);
+  const current = active => active ? 'aria-current="page"' : '';
+  modal('Разделы', '<div class="more-list more-list--sections section-account account-destinations">' +
+    accountRow('personal','Личный кабинет',tabIcon('personal'),menuTail(inWork && personal?.badge),current(!inWork && !inProfile)) +
+    accountRow('management','Кабинет управления',tabIcon('work'),menuTail(otherCabinetAlerts(management)),current(inWork)) +
+    accountRow('profile','Профиль',tabIcon('profile'),menuTail(),current(inProfile)) +
+    '</div>', root => {
+      on('[data-account-action="personal"]', 'click', () => {
+        closeModal(true);
+        switchCabinet('personal', 'home', true);
+      }, root);
+      on('[data-account-action="management"]', 'click', () => {
+        closeModal(true);
+        if (work) switchCabinet(work.value);
+      }, root);
+      on('[data-account-action="profile"]', 'click', () => {
+        closeModal(true);
+        if (inWork) switchCabinet('personal', 'profile', true);
+        else goSection('profile', true);
+      }, root);
+    });
+}
+
 function moreSheet(items, extraItems) {
   const additional = new Set(extraItems.map(item => item.id));
   const activeId = currentDockSection();
-  const cabinets = cabinetItems();
+  const inWork = state.cabinetMode !== 'personal';
+  const cabinets = cabinetItems().filter(c => !inWork || c.kind !== 'personal');
   const current = cabinets.find(item => item.active);
   const canOpenProfile = state.cabinetMode === 'personal' && state.me?.has_personal_cabinet;
   const canManageLogin = state.authOptions?.vk || state.authOptions?.vk_mini;
@@ -482,12 +544,7 @@ function moreSheet(items, extraItems) {
     {id:'income', label:'Записать доход', section:'finance', kind:'income', control:'addTx', terms:'добавить внести поступление деньги доходы'});
   if (has('tasks') && state.cabinetMode !== 'personal') actions.push({id:'task', label:'Поставить задачу', section:'tasks', control:'addTask', terms:'назначить создать добавить поручение задачу'});
   if (has('events') && canEdit()) actions.push({id:'event', label:'Создать мероприятие', section:'events', control:'addEvent', terms:'добавить запланировать встречу событие мероприятие'});
-  const tail = (badge) => '<span class="more-list__tail">' +
-    (badge ? '<span class="more-list__badge" aria-hidden="true">' + (Number(badge) > 99 ? '99+' : esc(badge)) + '</span>' +
-      '<span class="sr-only">Новых: ' + esc(badge) + '</span>' : tabIcon('chevron')) + '</span>';
-  const accountRow = (action, label, icon, suffix = tail(), attrs = '') =>
-    '<button type="button" class="more-list__item" data-account-action="' + action + '" ' + attrs + '>' +
-    icon + '<span class="more-list__label" title="' + esc(label) + '">' + esc(label) + '</span>' + suffix + '</button>';
+  const tail = menuTail;
   const cabinetAction = current && cabinets.length > 1
     ? accountRow('switch', current.short, tabIcon('switchCabinet'), tail(otherCabinetAlerts(cabinets)),
       'aria-haspopup="dialog" aria-description="Сменить кабинет" title="' + esc(current.label + '. Сменить кабинет') + '"')
@@ -498,18 +555,15 @@ function moreSheet(items, extraItems) {
   const profileAction = canOpenProfile
     ? accountRow('profile', 'Профиль', tabIcon('profile'), tail(), activeId === 'profile' ? 'aria-current="page"' : '')
     : '';
-  const practice = state.me?.ball?.can_view_course
-    ? accountRow('ball', 'Подготовка к балу', tabIcon('ball'), tail(), 'data-search="подготовка к балу танцы репетиция тренировка"')
-    : '';
-  const sessionActions = (canManageLogin ? accountRow('login', 'Способы входа', tabIcon('key')) : '') +
+  const sessionActions = inWork ? '' : (canManageLogin ? accountRow('login', 'Способы входа', tabIcon('key')) : '') +
     (usesBrowserSession() ? accountRow('logout', 'Выйти', tabIcon('logout'), '<span class="more-list__tail"></span>') : '');
   const group = (rows) => rows ? '<div class="more-list more-list--sections section-account">' + rows + '</div>' : '';
   const search = actions.length || extraItems.length > 2
     ? '<div class="more-search">' + tabIcon('search') +
       '<input id="sectionSearch" type="search" aria-label="Найти раздел или действие" placeholder="Поиск по разделам" autocomplete="off"></div>'
     : '';
-  modal('Разделы', search + cabinetContext + group(cabinetAction + profileAction) +
-    '<div class="more-list more-list--sections" role="group" aria-label="Разделы и действия">' + practice + actions.map(action =>
+  modal(inWork ? 'Управление' : 'Разделы', search + cabinetContext + group(cabinetAction + profileAction) +
+    '<div class="more-list more-list--sections" role="group" aria-label="Разделы и действия">' + actions.map(action =>
       '<button type="button" class="more-list__item" hidden data-action="' + action.id + '" title="' + esc(action.label) +
       '" data-search="' + esc(action.label + ' ' + action.terms) + '">' + tabIcon('plus') +
       '<span class="more-list__label">' + esc(action.label) + '</span>' + tail() + '</button>').join('') + items.map(item =>
@@ -541,16 +595,6 @@ function moreSheet(items, extraItems) {
       on('[data-account-action="login"]', 'click', loginSettings, root);
       on('[data-account-action="logout"]', 'click', logoutBrowser, root);
       on('[data-account-action="profile"]', 'click', () => { closeModal(true); goSection('profile', true); }, root);
-      on('[data-account-action="ball"]', 'click', () => {
-        closeModal(true);
-        // Academy refreshes the account before fetching the course.
-        requestNavigation(() => {
-          state.academySection = 'ball';
-          state.tab = 'character';
-          renderTabs();
-          renderTab();
-        });
-      }, root);
       on('[data-more]', 'click', event => { const id = event.currentTarget.dataset.more; closeModal(true); goSection(id, id === 'tasks'); }, root);
       on('[data-action]', 'click', event => {
         const action = actions.find(item => item.id === event.currentTarget.dataset.action);
@@ -585,26 +629,15 @@ function ownCabinetLabel() {
   return 'Кабинет управления'; // superuser — переходный период, план §6
 }
 
-// Один список в углу — переключение между личным кабинетом, (у
-// federal/coordinator/superuser) их собственным кабинетом и каждым
-// отдельным регионом по одному — три раздельных пункта, не два, чтобы
-// организационные инструменты не путались с данными одного региона
-// (см. комментарий над tabsConfig).
-// --- Переключение кабинетов ------------------------------------------------
-// Раньше это был системный список <select>: на телефоне он открывает
-// окно операционной системы, выпадает из вида кабинета, и, главное, в него
-// нечего добавить — а добавить нужно. Руководитель отделения он же и
-// участник; сидя в личном кабинете, он не видел, что в управленческом его
-// ждёт задача (вкладки «Задачи» в личном нет вовсе, значок висел только на
-// ней самой). Теперь у каждого кабинета свой счётчик, а на самой кнопке —
-// сумма по остальным: из личного видно, что в другом месте что-то ждёт.
+// Разделы объединяют рабочие кабинеты под одной кнопкой. Список регионов
+// открывается отдельно из панели управления.
 
 function cabinetItems() {
   const me = state.me || {};
   const counters = me.counters || {};
   const items = [];
 
-  if (me.has_personal_cabinet) {
+  if (me.has_personal_cabinet || hasManagement()) {
     items.push({
       value: 'personal',
       kind: 'personal',
@@ -623,7 +656,7 @@ function cabinetItems() {
       value: 'own',
       kind: 'own',
       label: ownCabinetLabel(),
-      short: 'Управление',
+      short: 'Выбрать регион',
       // У federal/coordinator/superuser «Задачи» живут именно здесь.
       badge: (counters.management_tasks || 0) + (counters.pending_applications || 0) + (counters.news || 0),
       sharedNews: counters.news || 0,
@@ -677,8 +710,8 @@ function otherCabinetAlerts(items) {
 }
 
 function cabinetSheet() {
-  const items = cabinetItems();
-  modal('Кабинеты',
+  const items = cabinetItems().filter(c => c.kind !== 'personal');
+  modal('Кабинеты управления',
     '<div class="more-list more-list--sections more-list--cabinets">' + items.map((item) =>
       '<button type="button" class="more-list__item cabinet-row' +
       (item.active ? ' more-list__item--active' : '') +
@@ -855,7 +888,7 @@ function switchCabinet(value, ownTab = 'analytics', explicitTab = false) {
   regionOrigin = drilldown ? {user:state.me.id,tab:state.tab} : null;
   if (value === 'personal') {
     state.cabinetMode = 'personal';
-    state.tab = 'home';
+    state.tab = explicitTab && ownTab === 'profile' ? 'profile' : 'home';
   } else if (value === 'own') {
     state.cabinetMode = 'own';
     state.tab = ownTab;
@@ -1057,18 +1090,20 @@ function workQueueHtml() {
   const counts = state.me.counters || {};
   const personal = state.cabinetMode === 'personal';
   const links = personal
-    ? [['tasks', 'Новые задачи', counts.new_tasks], ['myEvents', 'События', counts.personal_events]]
+    ? [['tasks', counts.new_tasks > 0 ? 'Новые задачи' : 'Задачи', counts.new_tasks], ['myEvents', 'События', counts.personal_events]]
     : state.cabinetMode === 'own'
       ? [['tasks', 'Новые сдачи на проверку', counts.unseen_reviews], ['applications', 'Заявки на рассмотрение', state.me.is_supervisor && counts.pending_applications]]
       : [['tasks', 'Новые сдачи на проверку', !hasOwnCabinet() && counts.unseen_reviews],
          ['members', 'Новые покупки', counts.regions?.[state.regionId]?.new_purchases]];
-  const items = links.filter(([id, , count]) => id === 'myEvents' || Number(count) > 0);
+  const items = links.filter(([id, , count]) =>
+    id === 'myEvents' || Number(count) > 0 || (personal && !isCorporant()));
   if (!items.length) return '';
   return '<nav class="work-queue" aria-label="' + (personal ? 'Быстрые действия' : 'Требуют внимания') + '">' +
     items.map(([id, label, count]) => {
       const number = Number(count);
       const description = personal && number > 0 ? ' aria-description="Новых: ' + number + '"' : '';
-      return '<button type="button" class="work-queue__item" data-work-queue="' + id + '"' + description + '>' +
+      const arrivals = id === 'tasks' && number > 0 ? ' data-arrivals-only' : '';
+      return '<button type="button" class="work-queue__item" data-work-queue="' + id + '"' + arrivals + description + '>' +
         tabIcon(id) + '<span>' + label + '</span>' +
         (number > 0 ? '<strong>' + (personal && number > 99 ? '99+' : number) + '</strong>' : '') + tabIcon('chevron') + '</button>';
     }).join('') + '</nav>';
@@ -1083,11 +1118,11 @@ function wireWorkQueue() {
     if (id === 'myEvents') state.myEventsScope = 'upcoming';
     if (id === 'tasks') {
       state.tasksRequestedBox = null;
-      state.taskQueue = {
+      state.taskQueue = event.currentTarget.hasAttribute('data-arrivals-only') ? {
         scope: screenScopeKey(), impersonatedBy: state.me.impersonated_by,
         box: state.cabinetMode === 'personal' ? 'inbox' : 'outbox',
         status: 'all', query: '', ids: null, nextPage: null,
-      };
+      } : null;
     }
     goSection(id);
   }, view());
@@ -1356,7 +1391,8 @@ if (!window.CabinetStartup?.cancelled) boot().catch(() => {
 
 export {
   beginVkLogin, boot, disposeMessengerScreen, enterMessenger, finishStartup,
-  currentDockSection, forgetMessengerAccount, goSection, hasOwnCabinet, loginSettings, managementGuide,
+  currentDockSection, forgetMessengerAccount, goSection, hasOwnCabinet, hasManagement, isCorporant,
+  loginSettings, logoutBrowser, usesBrowserSession, managementGuide,
   messengerOwner, needRegion, refreshMe, regionQueries, renderBrowserLogin,
   renderTab, renderTabs, returnFromRegion, scheduleCountersRefresh, state,
   switchCabinet, tabIcon, tabsConfig, view, wireMiniPairEntry, wireWorkQueue,

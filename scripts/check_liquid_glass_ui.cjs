@@ -20,17 +20,8 @@ async function ready(page, selector) {
 }
 
 async function goTo(page, tab, selector) {
-  if (tab === 'profile') {
-    const { openAccountAction } = require('./ui_test_runtime.cjs');
-    await openAccountAction(page, 'profile');
-  } else {
-    const button = page.locator('#tabs [data-tab="' + tab + '"]');
-    if (await button.isVisible()) await button.click();
-    else {
-      await page.locator('#tabMore').click();
-      await page.locator('[data-more="' + tab + '"]').click();
-    }
-  }
+  const { openSection } = require('./ui_test_runtime.cjs');
+  await openSection(page,tab);
   await ready(page, selector);
 }
 
@@ -490,7 +481,7 @@ async function participantScreens(page, output, result, ball) {
   const width = page.viewportSize().width;
   await goTo(page, 'home', '#feedSearchToggle');
   assert.deepEqual(await page.locator('#tabs button:visible').evaluateAll(buttons => buttons.map(button => button.dataset.tab || button.id)),
-    ['home', 'messenger', 'tasks', 'myEvents', 'tabMore']);
+    ['home', 'messenger', 'tasks', 'myEvents', 'character', 'tabMore']);
   if (width === 320 || width === 390) {
     await page.screenshot({ path: path.join(output, 'participant-news-' + width + '.png'), animations: 'disabled' });
   }
@@ -525,11 +516,12 @@ async function checkMoreSheet(page, output, result) {
     return original;
   }, fontScale);
   try {
-    await page.locator('#tabMore').click();
-    const sheet = page.getByRole('dialog', { name: 'Разделы', exact: true });
+    await page.locator('#tabWork').click();
+    const sheet = page.getByRole('dialog', { name: 'Управление', exact: true });
     const finance = sheet.getByRole('button', { name: /^Финансы(?:\s|$)/ });
     await finance.waitFor();
-    assert(await sheet.locator('[data-account-action="ball"]').isVisible(), 'Репетиции доступны из кабинета руководителя');
+    assert.equal(await sheet.locator('[data-account-action="ball"]').count(), 0);
+    assert(await sheet.locator('[data-more="character"]').isVisible());
     assert.equal(await sheet.getByText(/менторств/i).count(), 0);
     await afterPaint(page);
     const fontSize = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize));
@@ -552,21 +544,22 @@ async function checkMoreSheet(page, output, result) {
 }
 
 async function leaderScreens(page, output, result) {
-  const { openAccountAction } = require('./ui_test_runtime.cjs');
   const width = page.viewportSize().width;
   const originalFont = await page.evaluate(() => document.documentElement.style.fontSize);
   if (width === 320) await page.evaluate(() => { document.documentElement.style.fontSize = '125%'; });
-  await openAccountAction(page, 'switch');
-  await ready(page, '#modal .more-list--cabinets .cabinet-row');
+  await page.locator('#tabMore').click();
+  await ready(page, '#modal .account-destinations');
+  assert.deepEqual(await page.locator('#modal .more-list__label').allTextContents(),
+    ['Личный кабинет','Кабинет управления','Профиль']);
   result.push(await geometry(page, 'leader-cabinet-switch', true));
   if (width === 320) {
     await page.keyboard.press('Escape');
-    await page.getByRole('dialog', { name: 'Кабинеты', exact: true }).waitFor({ state: 'hidden' });
+    await page.getByRole('dialog', { name: 'Разделы', exact: true }).waitFor({ state: 'hidden' });
     assert(await page.locator('#tabMore').evaluate(button => document.activeElement === button),
       'Закрытие вложенного меню возвращает фокус в нижнюю панель');
-    await openAccountAction(page, 'switch');
+    await page.locator('#tabMore').click();
   }
-  await page.getByRole('dialog').getByRole('button', { name: /^Москва(?:\s|$)/ }).click();
+  await page.locator('#modal [data-account-action="management"]').click();
   if (width === 320) await page.evaluate(value => { document.documentElement.style.fontSize = value; }, originalFont);
   await page.getByText('Состав по статусам', { exact: true }).waitFor();
   result.push(await geometry(page, 'leader-dashboard'));
