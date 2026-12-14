@@ -529,6 +529,8 @@ async function checkMoreSheet(page, output, result) {
     const sheet = page.getByRole('dialog', { name: 'Разделы', exact: true });
     const finance = sheet.getByRole('button', { name: /^Финансы(?:\s|$)/ });
     await finance.waitFor();
+    assert(await sheet.locator('[data-account-action="ball"]').isVisible(), 'Репетиции доступны из кабинета руководителя');
+    assert.equal(await sheet.getByText(/менторств/i).count(), 0);
     await afterPaint(page);
     const fontSize = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize));
     if (fontScale === 125) assert(fontSize >= 19.9, 'Для 320px включено увеличение текста');

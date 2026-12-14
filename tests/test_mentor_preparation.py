@@ -30,6 +30,17 @@ async def change(client, item, action, *, step=None, note=""):
     return await client.post('/api/academy/preparation/'+str(item['id']),json={"revision":item['revision'],"action":action,"step":step,"text":note})
 
 
+async def test_archived_workflow_does_not_send_links_to_replaced_tab(client, session, world, monkeypatch):
+    from unittest.mock import AsyncMock
+    sender = AsyncMock()
+    monkeypatch.setattr("utils.notify.notify_telegram", sender)
+    _, user, item = await invited(client, session, world)
+    login(user)
+    assert (await client.get("/api/me")).json()["ball"]["can_view_course"] is True
+    assert (await change(client, item, "withdraw")).status_code == 200
+    sender.assert_not_awaited()
+
+
 async def test_full_path_requires_consent_review_and_manual_recommendation(client, session, world):
     member, user, item = await invited(client,session,world)
     login(user)

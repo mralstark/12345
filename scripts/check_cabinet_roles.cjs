@@ -43,7 +43,24 @@ async function start(browser, account, width, scale=1) {
   const jsMs=cdp ? Math.round((metrics.find(m=>m.name==='ScriptDuration')?.value || 0)*1000) : null;
   if (scale!==1) await page.evaluate(f=>{document.documentElement.style.fontSize=f+'%';},scale*100);
   await page.evaluate(()=>document.fonts.ready);
-  return {context,page,errors,firstMs,jsMs};
+  return {context,page,errors,firstMs,jsMs,ball:me.ball};
+}
+
+async function checkBallAccess(page, role, access, picture) {
+  assert.equal(access?.can_view_course, true, role + ' has course access');
+  assert.equal(access.invited, role === 'participant', 'Only one fixture received an event invitation');
+  const [response] = await Promise.all([
+    page.waitForResponse(item => item.url() === origin + '/api/ball/course'),
+    openAccountAction(page, 'ball'),
+  ]);
+  assert.equal(response.status(), 200, role + ' can open the course');
+  const tab = page.locator('[data-academy-section="ball"]');
+  await page.locator('.ball-course [data-course-action="dance"]').first().waitFor();
+  assert.equal(await tab.getAttribute('aria-pressed'),'true');
+  assert.equal(await page.locator('[data-academy-section="preparation"], #prepContent').count(),0);
+  if (!access.can_manage) assert.equal(await page.locator('[data-section-go="ballManage"]').count(),0);
+  await picture(page, role + '-ball');
+  return {invited:access.invited, canManage:access.can_manage, course:true};
 }
 
 async function checkProfileControls(page, picture) {
@@ -311,7 +328,7 @@ async function main() {
     }
     if (!process.argv.includes('--measure-only')) {
       for(const [role,account] of Object.entries(accounts)) {
-        const {context,page,errors}=await start(browser,account,role==='superuser'?1280:role==='corporant'?320:390,role==='corporant'?1.25:1);
+        const {context,page,errors,ball}=await start(browser,account,role==='superuser'?1280:role==='corporant'?320:390,role==='corporant'?1.25:1);
         try {
           await picture(page,role+'-entry');
           if(role==='participant') {
@@ -354,6 +371,9 @@ async function main() {
             if (role === 'leader' && process.env.CABINET_QA_DOCUMENT_RETRY === '1') {
               results.documentRetry = await checkDocumentRetry(page);
             }
+          }
+          if (process.argv.includes('--ball')) {
+            (results.ball ||= {})[role] = await checkBallAccess(page, role, ball, picture);
           }
           if (role === 'corporant') results.gallery = await checkGallery(page, picture);
           assert.deepEqual(errors,[],role+' JS errors');

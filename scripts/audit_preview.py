@@ -162,7 +162,7 @@ def main() -> None:
     parser.add_argument("--role", nargs="+", choices=ACCOUNTS, default=["participant", "leader", "superuser"],
                         help="Аккаунты по порядку портов. По умолчанию participant leader superuser.")
     parser.add_argument("--port", type=int, default=8761, help="Первый порт на 127.0.0.1 (по умолчанию 8761).")
-    parser.add_argument("--ball-course-media", type=Path, help="Локальная папка закрытого курса с catalog.json и медиа")
+    parser.add_argument("--ball-course-media", type=Path, help="Локальная папка курса подготовки к балу с catalog.json и медиа")
     args = parser.parse_args()
     if args.ball_course_media:
         args.ball_course_media = args.ball_course_media.resolve()

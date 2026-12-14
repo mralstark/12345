@@ -185,15 +185,17 @@ async function checkMeter(page, width) {
   await page.evaluate(size => { document.documentElement.style.fontSize = size; },saved);
 }
 
-async function scenario(browser, role, invited, width, browserEntry = false) {
-  const manager = ['leader', 'coordinator', 'federal', 'superuser'].includes(role);
+async function scenario(browser, role, invited, width, {browserEntry = false, managementEnabled = true} = {}) {
+  const supervisor = ['leader', 'coordinator', 'federal', 'superuser'].includes(role);
+  const manager = supervisor && managementEnabled;
   const own = ['coordinator', 'federal', 'superuser'].includes(role);
   const regions = [{ id: 1, name: 'Тестовый регион' }, { id: 2, name: 'Второй регион' }];
   const people = [
     { user_id: 101, full_name: 'Александра Константинопольская-Андреевская', region_id: 1, region_name: regions[0].name, status_label: 'Корпорант', invited: false, revision: 0 },
     { user_id: 102, full_name: 'Тестовый Академист', region_id: 1, region_name: regions[0].name, status_label: 'Член Братства', invited: false, revision: 0 },
   ];
-  let materialRequests = 0;
+  let canView = true;
+  let materialRequests = 0, preparationRequests = 0, adminRequests = 0;
   let mutations = 0;
   let markWrites = 0;
   let markGate;
@@ -214,13 +216,16 @@ async function scenario(browser, role, invited, width, browserEntry = false) {
     if (url.origin !== origin) return route.abort();
     let body;
     let status = 200;
+    if (url.pathname.startsWith('/api/academy/preparation')) preparationRequests++;
+    if (url.pathname.startsWith('/api/ball/admin')) adminRequests++;
     if (url.pathname === '/api/auth/options') body = { vk: false };
     else if (url.pathname === '/api/me') body = {
       id: 1, full_name: 'Тестовый пользователь', role, roles: [role], role_label: 'Тестовая роль',
-      has_personal_cabinet: true, regions: role === 'participant' ? [] : manager && own ? regions : [regions[0]],
+      has_personal_cabinet: true, regions: role === 'participant' ? [] : own ? regions : [regions[0]],
       editable_region_ids: [1], counters: {},
       ...(role === 'cell_leader' ? { cell: { id: 1, region_id: 1, name: 'Тестовая ячейка' } } : {}),
-      ...(invited || manager ? { ball: { invited, can_manage: manager } } : {}),
+      can_manage_preparation: supervisor,
+      ball: { invited, can_view_course: canView, can_manage: manager },
     };
     else if (url.pathname === '/api/news') body = { items: [], can_post: false, reaction_set: [] };
     else if (url.pathname === '/api/academy/books') body = {items:[
@@ -228,11 +233,11 @@ async function scenario(browser, role, invited, width, browserEntry = false) {
       {id:2,title:'Практика чтения',size_bytes:65536},
     ]};
     else if (url.pathname === '/api/academy/vocabulary') body = {items:[]};
-    else if (url.pathname === '/api/academy/preparation/me') body = { item: null, can_manage: false };
+    else if (url.pathname === '/api/academy/preparation/me') body = { item: {id: 42}, can_manage: supervisor };
     else if (url.pathname === '/api/ball/course') {
       materialRequests++;
-      status = invited ? 200 : 404;
-      body = invited ? {...course, progress} : {detail:'Раздел недоступен'};
+      status = canView ? 200 : 404;
+      body = canView ? {...course, progress} : {detail:'Раздел недоступен'};
     } else if (url.pathname === '/api/ball/course/playback/synthetic.mp4') {
       body = {url:'/api/ball/course/media/synthetic.mp4?ticket=synthetic', expires_in:300};
     } else if (url.pathname === '/api/ball/course/progress') {
@@ -295,12 +300,24 @@ async function scenario(browser, role, invited, width, browserEntry = false) {
       assert.match(await books.last().innerText(), /Скачать PDF · 64 КБ/);
     }
     const tab = page.locator('[data-academy-section="ball"]');
+    const dance = page.locator('[data-course-action="dance"][data-value="demo"]');
+    const shortcut = page.locator('#modal [data-account-action="ball"]');
+    const assertAcademy = async () => {
+      assert.equal(await tab.count(), 1);
+      assert.equal(await tab.getAttribute('aria-label'), 'Подготовка к балу');
+      assert.equal(await page.locator('[data-academy-section="preparation"], #prepContent').count(), 0);
+      assert.equal(await page.locator('#view').getByText(/менторств/i).count(), 0);
+    };
+    await assertAcademy();
+    assert.equal(materialRequests, 0, 'The library should not load the dance course');
+    await tab.click();
+    await dance.waitFor();
+    assert.equal(await tab.getAttribute('aria-pressed'), 'true');
+    assert.equal(await page.locator('.ball-course a[target="_blank"]').count(), 0);
+    assert.equal(await page.locator('[data-section-go="ballManage"]').count(), 0);
+    const variant = browserEntry ? 'browser' : invited ? 'invited' : 'open';
+    await page.screenshot({ path: path.join(output, `${variant}-${role}-${width}.png`), fullPage: true });
     if (invited) {
-      await tab.click();
-      const dance = page.locator('[data-course-action="dance"][data-value="demo"]');
-      await dance.waitFor();
-      assert.equal(await page.locator('.ball-course a[target="_blank"]').count(), 0);
-      await page.screenshot({ path: path.join(output, `invited-${role}-${width}.png`), fullPage: true });
       if (role === 'participant' && width <= 390 && !browserEntry) {
         const pairEntry = page.locator('[data-course-action="mini"]');
         assert(await pairEntry.evaluate(node => Boolean(node.compareDocumentPosition(
@@ -385,28 +402,43 @@ async function scenario(browser, role, invited, width, browserEntry = false) {
         await checkPracticePlayer(page, width);
         await require('./check_ball_training.cjs')({page,width,output});
       }
+      // Losing an event invitation must not affect the right to practise.
       invited = false;
-      await page.getByRole('button', { name: 'Библиотека', exact: true }).click();
-      await page.locator('.academy-materials').waitFor();
-      assert.equal(await tab.count(), 0, 'Revoked invitation must disappear on the next Academy render');
-      assert.equal(await page.locator('.ball-course').count(), 0);
-      if (role === 'participant' && width <= 390) {
-        await page.locator('#tabMore').click();
-        await page.locator('#modal').waitFor();
-        assert.equal(await page.locator('[data-account-action="ball"]').count(), 0);
-        await page.locator('#modalCloseX').click();
-      }
-    } else {
-      assert.equal(await tab.count(), 0);
-      assert.equal(materialRequests, 0);
-      assert.equal(await page.locator('#view').getByText(/бал/).count(), 0);
-      if (role === 'participant') await page.screenshot({ path: path.join(output, `hidden-${width}.png`), fullPage: true });
     }
-    if (manager) {
+    await page.getByRole('button', { name: 'Библиотека', exact: true }).click();
+    await page.locator('.academy-materials').waitFor();
+    await assertAcademy();
+    await openAccountAction(page, 'ball');
+    await dance.waitFor();
+    assert.equal(await tab.getAttribute('aria-pressed'), 'true');
+    if (role !== 'participant') {
       await openAccountAction(page, 'switch');
       await page.locator('[data-cabinet="' + (own ? 'own' : 'region:1') + '"]').click();
-      await page.locator('#tabMore').click();
-      await page.getByRole('button', { name: 'Участники бала', exact: true }).click();
+      await page.locator('body[data-cabinet-mode="' + (own ? 'own' : 'region') + '"]').waitFor();
+      await openAccountAction(page, 'ball');
+      await dance.waitFor();
+      await assertAcademy();
+      assert.equal(await page.locator('[data-section-go="ballManage"]').count(), Number(manager));
+      if (variant !== 'invited') await page.screenshot({ path:path.join(output,`work-${variant}-${role}-${width}.png`), fullPage:true });
+    }
+    // An account that loses access must not retain an open course or a shortcut,
+    // even if an old invitation still exists.
+    const previousReads = materialRequests;
+    invited = true;
+    canView = false;
+    await page.getByRole('button', { name:'Библиотека',exact:true }).click();
+    await page.locator('.academy-materials').waitFor();
+    assert.equal(await tab.count(), 0);
+    assert.equal(await page.locator('.ball-course').count(), 0);
+    assert.equal(materialRequests, previousReads);
+    assert.equal(preparationRequests, 0, 'Mentorship must not load in the background');
+    assert.equal(adminRequests, 0, 'Opening training must not load participant lists');
+    await page.locator('#tabMore').click();
+    await page.locator('#modal').waitFor();
+    assert.equal(await shortcut.count(), 0);
+    assert.equal(await page.locator('#modal [data-more="ballManage"]').count(), Number(manager));
+    if (manager) {
+      await page.locator('#modal').getByRole('button', { name: 'Участники бала', exact: true }).click();
       await page.locator('.ball-management').waitFor();
       const originalFont = await page.evaluate(() => document.documentElement.style.fontSize);
       if (width === 320) await page.evaluate(() => { document.documentElement.style.fontSize = '125%'; });
@@ -433,6 +465,9 @@ async function scenario(browser, role, invited, width, browserEntry = false) {
       await page.locator('#confirmYes').click();
       await page.locator('#ballFirstInvite').waitFor();
       assert.equal(mutations, 2);
+    } else {
+      assert.equal(mutations, 0);
+      await page.locator('#modalCloseX').click();
     }
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false, `${role} overflows at ${width}`);
     assert.deepEqual(errors, []);
@@ -455,9 +490,14 @@ async function scenario(browser, role, invited, width, browserEntry = false) {
         }
       }
     }
-    if (!process.argv[3]) await scenario(browser, 'participant', true, 390, true);
+    if (!process.argv[3]) {
+      await scenario(browser, 'participant', true, 390, {browserEntry:true});
+      results.push({role:'participant', invited:true, width:390, browserEntry:true, passed:true});
+      await scenario(browser, 'leader', false, 390, {browserEntry:true,managementEnabled:false});
+      results.push({role:'leader', invited:false, width:390, browserEntry:true, managementEnabled:false, passed:true});
+    }
     fs.writeFileSync(path.join(output, process.argv[3] ? 'checks-focused.json' : 'checks.json'), JSON.stringify(results, null, 2));
-    console.log(JSON.stringify({ cases: results.length + (process.argv[3] ? 0 : 1), passed: true }));
+    console.log(JSON.stringify({ cases: results.length, passed: true }));
   } finally {
     await browser.close();
   }

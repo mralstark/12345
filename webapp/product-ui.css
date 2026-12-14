@@ -251,7 +251,7 @@ html:has(#view[data-page-transition="incoming"]) { overflow-x: clip; }
 .product-ui .stat__value { flex: 0 1 auto; min-width: 0; max-width: 100%; margin-top: 0; font-size: clamp(1.5rem,3vw,1.875rem); line-height: 1.25; overflow-wrap: anywhere; }
 .product-ui .card { padding: 20px; }
 .product-ui .card--rows { padding: 0 16px; }
-.product-ui .pcard, .product-ui .academy-materials, .product-ui .prep-roster { padding: 0; }
+.product-ui .pcard, .product-ui .academy-materials { padding: 0; }
 .product-ui .card .card, .product-ui .modal .card { background: rgba(255,255,255,.025); box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; }
 .product-ui .row { padding-block: 16px; gap: 12px; }
 .product-ui .row__title { font-size: 1rem; line-height: 1.4; }
@@ -548,7 +548,7 @@ html:has(#view[data-page-transition="incoming"]) { overflow-x: clip; }
 }
 /* One material for all interactive chrome. Controls inside a glass group use
    its existing backdrop instead of stacking expensive blur filters. */
-.product-ui :is(.btn,.btn-icon,.cabinet,.chip,.more-list__item,.management-shortcut,.modal__close,.post__menu,.post__more,.act:not(.act--views),.viewer__close,.article-remove-photo,.article-tool,.back-link,.bureau__act,.duty__act,.attach,.thumb__drop,.compose,.prep-person,.calendar__nav button) {
+.product-ui :is(.btn,.btn-icon,.cabinet,.chip,.more-list__item,.management-shortcut,.modal__close,.post__menu,.post__more,.act:not(.act--views),.viewer__close,.article-remove-photo,.article-tool,.back-link,.bureau__act,.duty__act,.attach,.thumb__drop,.compose,.calendar__nav button) {
   background-color: var(--control-fill);
   background-image: var(--control-light);
   border: 1px solid var(--control-edge);
@@ -595,7 +595,6 @@ html:has(#view[data-page-transition="incoming"]) { overflow-x: clip; }
 .product-ui .thumb__drop { width: 44px; height: 44px; top: 0; right: 0; border-radius: 50%; background-color: rgba(18,18,21,.7); }
 .product-ui .thumb__drop svg { width: 16px; height: 16px; }
 .product-ui .thumb--add { border-color: transparent; background: var(--control-fill); border-radius: 14px; }
-.product-ui .prep-person { border-radius: 14px; margin-block: 6px; }
 .product-ui .bureau__act--drop { color: var(--danger); }
 .product-ui button.calendar__day {
   appearance: none; -webkit-appearance: none; font: inherit;
@@ -615,7 +614,6 @@ html:has(#view[data-page-transition="incoming"]) { overflow-x: clip; }
   cursor: pointer; color: var(--text);
 }
 .product-ui details[open] > summary { background-color: rgba(224,189,131,.08); }
-.product-ui .prep-step > summary { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 .product-ui .modal { width: calc(100% - 16px); max-width: 560px; border-radius: 30px 30px 0 0; }
 .product-ui .modal__title { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; font: 600 1.375rem/1.3 var(--font-reading); letter-spacing: -.02em; }
 .product-ui .modal:focus-visible { outline: none; }
@@ -645,26 +643,26 @@ html:has(#view[data-page-transition="incoming"]) { overflow-x: clip; }
 .product-ui .album__cell::after { content: ''; position: absolute; inset: 0; pointer-events: none; }
 .product-ui .article-teaser__body { background: none; }
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .product-ui :is(.btn,.btn-icon,.cabinet,.chip,.more-list__item,.management-shortcut,.modal__close,.post__menu,.post__more,.act:not(.act--views),.article-tool,.article-remove-photo,.bureau__act,.duty__act,.attach,.thumb__drop,.compose,.prep-person,.calendar__nav button,.back-link,.academy-search,.tasks-search) {
+  .product-ui :is(.btn,.btn-icon,.cabinet,.chip,.more-list__item,.management-shortcut,.modal__close,.post__menu,.post__more,.act:not(.act--views),.article-tool,.article-remove-photo,.bureau__act,.duty__act,.attach,.thumb__drop,.compose,.calendar__nav button,.back-link,.academy-search,.tasks-search) {
     -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
   }
-  .product-ui :is(.card,.post,.modal) :is(.btn,.btn-icon,.cabinet,.chip,.more-list__item,.management-shortcut,.modal__close,.post__menu,.post__more,.act,.article-tool,.article-remove-photo,.bureau__act,.duty__act,.attach,.thumb__drop,.prep-person,.calendar__nav button) {
+  .product-ui :is(.card,.post,.modal) :is(.btn,.btn-icon,.cabinet,.chip,.more-list__item,.management-shortcut,.modal__close,.post__menu,.post__more,.act,.article-tool,.article-remove-photo,.bureau__act,.duty__act,.attach,.thumb__drop,.calendar__nav button) {
     -webkit-backdrop-filter: none; backdrop-filter: none;
   }
   .product-ui details > summary { -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
   .product-ui :is(.card,.post,.modal) details > summary { -webkit-backdrop-filter: none; backdrop-filter: none; }
 }
 @media (hover: hover) {
-  .product-ui :is(.btn,.btn-icon,.cabinet,.chip,.more-list__item,.modal__close,.act:not(.act--views),.article-tool,.article-remove-photo,.bureau__act,.duty__act,.attach,.thumb__drop,.compose,.prep-person,.calendar__nav button):not(:disabled):not(:where(.btn--off, .glass-segments--ready > button)):hover { background-color: rgba(255,255,255,.12); border-color: transparent; }
+  .product-ui :is(.btn,.btn-icon,.cabinet,.chip,.more-list__item,.modal__close,.act:not(.act--views),.article-tool,.article-remove-photo,.bureau__act,.duty__act,.attach,.thumb__drop,.compose,.calendar__nav button):not(:disabled):not(:where(.btn--off, .glass-segments--ready > button)):hover { background-color: rgba(255,255,255,.12); border-color: transparent; }
   .product-ui .btn:is(.btn--ghost,.btn--vk):not(:disabled):hover { color: var(--text); }
   .product-ui .btn.btn--danger:not(:disabled):hover { color: var(--danger); }
   .product-ui .btn:not(.btn--ghost):not(.btn--danger):not(.btn--vk):not(.btn--off):not(:disabled):hover { background-color: var(--primary-fill); color: var(--primary-ink); filter: brightness(.94); }
   .product-ui .chip.chip--active:hover { background: var(--local-selection); }
   .product-ui .row--clickable:hover { background: rgba(255,255,255,.035); }
 }
-.product-ui :is(.btn,.btn-icon,.cabinet,.chip,.more-list__item,.modal__close,.act:not(.act--views),.article-tool,.article-remove-photo,.bureau__act,.duty__act,.attach,.thumb__drop,.compose,.prep-person,.calendar__nav button,.tab):not(:disabled):not(:where(.btn--off)):active { transform: scale(.965); }
+.product-ui :is(.btn,.btn-icon,.cabinet,.chip,.more-list__item,.modal__close,.act:not(.act--views),.article-tool,.article-remove-photo,.bureau__act,.duty__act,.attach,.thumb__drop,.compose,.calendar__nav button,.tab):not(:disabled):not(:where(.btn--off)):active { transform: scale(.965); }
 .product-ui .row--clickable:active { background-color: rgba(224,189,131,.1); background-image: none; box-shadow: none; }
-.product-ui :is(.btn,.btn-icon,.chip,.cabinet,.article-tool,.article-remove-photo,.bureau__act,.duty__act,.attach,.compose,.prep-person,.calendar__nav button):disabled { opacity: .46; cursor: default; transform: none; box-shadow: none; }
+.product-ui :is(.btn,.btn-icon,.chip,.cabinet,.article-tool,.article-remove-photo,.bureau__act,.duty__act,.attach,.compose,.calendar__nav button):disabled { opacity: .46; cursor: default; transform: none; box-shadow: none; }
 .product-ui :is(button,a,input,select,textarea,[role="button"]):focus-visible { outline: 2px solid #eacb97; outline-offset: 3px; }
 @media (min-width: 768px) {
   .product-ui .modal { width: min(560px,100%); border-radius: 30px; }
@@ -711,8 +709,8 @@ html:has(#view[data-page-transition="incoming"]) { overflow-x: clip; }
   -webkit-backdrop-filter: none; backdrop-filter: none;
 }
 @media (prefers-reduced-motion: reduce) {
-  .product-ui :is(.view,.btn,.btn-icon,.chip,.cabinet,.more-list__item,.act,.row--clickable,.tab,.modal__close,.article-tool,.article-remove-photo,.bureau__act,.duty__act,.attach,.thumb__drop,.compose,.prep-person,.calendar__nav button) { transition: none; animation: none; }
-  .product-ui :is(.btn,.btn-icon,.cabinet,.chip,.more-list__item,.modal__close,.act:not(.act--views),.tab,.article-tool,.article-remove-photo,.bureau__act,.duty__act,.attach,.thumb__drop,.compose,.prep-person,.calendar__nav button):not(:disabled):active { transform: none; }
+  .product-ui :is(.view,.btn,.btn-icon,.chip,.cabinet,.more-list__item,.act,.row--clickable,.tab,.modal__close,.article-tool,.article-remove-photo,.bureau__act,.duty__act,.attach,.thumb__drop,.compose,.calendar__nav button) { transition: none; animation: none; }
+  .product-ui :is(.btn,.btn-icon,.cabinet,.chip,.more-list__item,.modal__close,.act:not(.act--views),.tab,.article-tool,.article-remove-photo,.bureau__act,.duty__act,.attach,.thumb__drop,.compose,.calendar__nav button):not(:disabled):active { transform: none; }
   .product-ui #pEdit:not(:disabled):active { background-color: color-mix(in srgb, var(--primary-fill) 86%, var(--primary-ink)); }
 }
 /* The reading preference is explicit in the profile. Alternate materials
@@ -739,10 +737,10 @@ html:has(#view[data-page-transition="incoming"]) { overflow-x: clip; }
   .product-ui::before { display: none; }
   .product-ui :is(.bottom-nav,.card,.post,.stat,.hero-card,.modal,.modal__header,.article-overlay,.article-preview-pane) { background: var(--work-surface); -webkit-backdrop-filter: none; backdrop-filter: none; }
   .product-ui .tab--active { color: #241a08; }
-  .product-ui :is(.btn,.btn-icon,.cabinet,.chip,.more-list__item,.management-shortcut,.modal__close,.post__menu,.post__more,.act:not(.act--views),.article-tool,.article-remove-photo,.bureau__act,.duty__act,.attach,.thumb__drop,.compose,.prep-person,.calendar__nav button,.back-link,.academy-search,.tasks-search,input,select,textarea,summary) { background: var(--readable-field); -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: none; }
+  .product-ui :is(.btn,.btn-icon,.cabinet,.chip,.more-list__item,.management-shortcut,.modal__close,.post__menu,.post__more,.act:not(.act--views),.article-tool,.article-remove-photo,.bureau__act,.duty__act,.attach,.thumb__drop,.compose,.calendar__nav button,.back-link,.academy-search,.tasks-search,input,select,textarea,summary) { background: var(--readable-field); -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: none; }
   .product-ui :is(.btn:not(.btn--ghost):not(.btn--danger):not(.btn--vk):not(:where(.btn--off)),.btn-icon--accent) { background: var(--primary-fill); color: var(--primary-ink); }
   .product-ui .chip.chip--active, .product-ui .more-list__item.more-list__item--active { background: var(--text); color: var(--bg); }
-  .product-ui :is(.btn,.btn-icon,.cabinet,.chip,.more-list__item,.modal__close,.act:not(.act--views),.article-tool,.article-remove-photo,.bureau__act,.duty__act,.attach,.thumb__drop,.compose,.prep-person,.calendar__nav button):not(:disabled):active { background: var(--surface-raised); color: var(--text); }
+  .product-ui :is(.btn,.btn-icon,.cabinet,.chip,.more-list__item,.modal__close,.act:not(.act--views),.article-tool,.article-remove-photo,.bureau__act,.duty__act,.attach,.thumb__drop,.compose,.calendar__nav button):not(:disabled):active { background: var(--surface-raised); color: var(--text); }
 }
 @media (forced-colors: active) {
   .product-ui .report-choice > select { position: static; opacity: 1; }

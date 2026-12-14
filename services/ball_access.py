@@ -1,8 +1,8 @@
-"""Account-bound ball invitations with current regional permissions."""
+"""Training for active accounts and separate regional event invitations."""
 from datetime import datetime, timezone
 
 from fastapi import HTTPException
-from sqlalchemy import or_, select, text, update
+from sqlalchemy import and_, func, or_, select, text, update
 from sqlalchemy.exc import IntegrityError, OperationalError
 
 import config
@@ -47,19 +47,33 @@ def active_account_query():
     ).where(User.is_active.is_(True), Member.is_active.is_(True), Region.is_active.is_(True))
 
 
-def personal_invitation(user):
-    return select(BallParticipant).join(
-        User, User.id == BallParticipant.user_id,
-    ).join(Member, Member.id == User.member_id).join(Region, Region.id == Member.region_id).where(
-        User.id == user.id, User.is_active.is_(True), Member.is_active.is_(True),
-        Region.is_active.is_(True), BallParticipant.invited.is_(True))
-
-
-async def require_invited(session, user, *, lock=False):
-    query = personal_invitation(user)
+async def _course_access(session, user, *, lock=False):
+    # A staff account may have no member card. When a card exists it must
+    # still belong to an active member and region. No invitation is created.
+    # The optional invitation version only invalidates old media links.
+    query = (
+        select(
+            func.coalesce(BallParticipant.id, 0).label("id"),
+            func.coalesce(BallParticipant.revision, 0).label("revision"),
+            BallParticipant.invited,
+        )
+        .select_from(User)
+        .outerjoin(Member, Member.id == User.member_id)
+        .outerjoin(Region, Region.id == Member.region_id)
+        .outerjoin(BallParticipant, BallParticipant.user_id == User.id)
+        .where(
+            User.id == user.id, User.is_active.is_(True),
+            or_(User.member_id.is_(None), and_(Member.is_active.is_(True), Region.is_active.is_(True))),
+        )
+    )
     if lock:
-        query = query.with_for_update(of=BallParticipant)
-    grant = await session.scalar(query)
+        # Serialize first writes even for a user with no invitation or progress.
+        query = query.with_for_update(of=User, key_share=True)
+    return (await session.execute(query)).one_or_none()
+
+
+async def require_course_access(session, user, *, lock=False):
+    grant = await _course_access(session, user, lock=lock)
     if grant is None:
         raise HTTPException(404, "Раздел недоступен")
     return grant
@@ -67,14 +81,15 @@ async def require_invited(session, user, *, lock=False):
 
 async def invitation_summary(session, user):
     _, manager = await management_scope(session, user)
-    invited = await session.scalar(personal_invitation(user))
-    if not manager and invited is None:
+    access = await _course_access(session, user)
+    if not manager and access is None:
         return None
-    return {"invited": invited is not None, "can_manage": manager}
+    return {"invited": bool(access and access.invited), "can_manage": manager,
+            "can_view_course": access is not None}
 
 
 async def preparation(session, user):
-    await require_invited(session, user)
+    await require_course_access(session, user)
     return {"title": "Подготовка к балу"}
 
 

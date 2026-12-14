@@ -62,7 +62,7 @@ async function scenario(browser, name, options = {}) {
       return route.fulfill({ json: {
         id: 1, full_name: options.fullName || 'Тестовый Алексей', role: 'superuser', roles: ['superuser'], role_label: 'Суперюзер',
         has_personal_cabinet: true, regions: [{ id: 1, name: 'Тестовый регион' }], editable_region_ids: [1], counters: {},
-        ball: { invited: false, can_manage: true },
+        ball: { invited: false, can_view_course: true, can_manage: true },
       } });
     }
     if (url.pathname === '/api/news') return route.fulfill({ json: { items: [], can_post: true, reaction_set: [] } });

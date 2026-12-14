@@ -249,7 +249,7 @@ async function scenario(browser, role, membership, width, variant = 'content', o
       is_supervisor: manager, can_manage_preparation: manager, can_post_news: manager, funding_enabled: own,
       regions: role === 'participant' ? [] : own ? regions : [regions[0]], editable_region_ids: manager ? [1] : [],
       counters: { news: 2, new_tasks: taskArrived ? 1 : 0, personal_events: 0 },
-      ...(manager ? { ball: { invited: false, can_manage: true } } : {}),
+      ball: { invited: false, can_view_course: true, can_manage: manager },
     };
     else if (url.pathname === '/api/news' && method === 'POST' && options.authoring) {
       newsSubmissionKeys.push(route.request().headers()['idempotency-key']);
@@ -342,7 +342,6 @@ async function scenario(browser, role, membership, width, variant = 'content', o
     else if (url.pathname === '/api/tasks/seen') { taskUnread = false; body = { ok: true }; }
     else if (url.pathname === '/api/academy/books') body = { items: empty ? [] : [{ id: 1, title: 'Введение в историю идей', size_bytes: 1258291 }, { id: 2, title: 'Практика внимательного чтения', size_bytes: 650000 }] };
     else if (url.pathname === '/api/academy/vocabulary') body = { items: empty ? [] : [{ term: 'Ответственность', definition: 'Готовность отвечать за собственные решения и результат.' }, { term: 'Наставник', definition: 'Человек, который помогает обсуждать цели и опыт.' }] };
-    else if (url.pathname === '/api/academy/preparation/me') body = { item: null, can_manage: false };
     else if (url.pathname === '/api/downloads/prepare') body = { url: '/fixture/book.pdf', filename: 'test-book.pdf', expires_in: 600 };
     else if (url.pathname === '/api/profile/me' && profileLoadGate) {
       await profileLoadGate;
@@ -1622,7 +1621,11 @@ async function scenario(browser, role, membership, width, variant = 'content', o
 
     await goTab('character');
     await page.locator('.academy-layout').waitFor();
-    assert.equal(await page.locator('[data-academy-section="ball"]').count(), 0);
+    const academyBall = page.locator('[data-academy-section="ball"]');
+    assert(await academyBall.isVisible(), 'The ball course is available without an invitation');
+    assert.equal(await page.locator('[data-academy-section="preparation"]').count(), 0);
+    assert(!requests.some(r => r.path.startsWith('/api/academy/preparation') || r.path.startsWith('/api/ball/course')),
+      'Opening the library should not load mentorship or the dance course');
     await audit('academy-books');
     await page.screenshot({ path: path.join(screenshotDir, name + '-academy.png'), fullPage: true });
     if (!empty) {

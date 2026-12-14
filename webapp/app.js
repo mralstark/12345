@@ -123,6 +123,10 @@ function hasOwnCabinet() {
 
 function tabsConfig() {
   const sections = availableCabinetSections();
+  // Keep the Academy reachable when new cabinet layouts are added.
+  if (state.me?.ball?.can_view_course && !sections.some(item => item.id === 'character')) {
+    sections.push({id:'character', label:'Академия'});
+  }
   if (state.me?.messenger_enabled) {
     sections.splice(1, 0, { id:'messenger', label:'Чаты', badge: state.me.impersonated_by ? 0 : messengerUnread });
   }
@@ -440,7 +444,7 @@ const sectionHelp = {
   applications: 'Заявка, одобрить вступление', tasks: 'Задача, поручить, выполнить, проверить результат',
   bureau: 'назначить должность должности закрепить регион', regions: 'Открыть отделение и управлять назначениями',
   ballManage: 'Пригласить на бал, отозвать приглашение, участники',
-  character: 'Библиотека, вокабуляр и подготовка к менторству', documents: 'Загрузить и скачать документы региона',
+  character: 'Библиотека, словарь и вокабуляр', documents: 'Загрузить и скачать документы региона',
   news: 'Лента, публикации и черновики', profile: 'Личные сведения и настройки', home: 'Новости и события',
   myEvents: 'Мероприятия, в которых можно участвовать', shop: 'Товары и заказы'
 };
@@ -494,8 +498,8 @@ function moreSheet(items, extraItems) {
   const profileAction = canOpenProfile
     ? accountRow('profile', 'Профиль', tabIcon('profile'), tail(), activeId === 'profile' ? 'aria-current="page"' : '')
     : '';
-  const practice = state.cabinetMode === 'personal' && state.me?.ball?.invited && has('character')
-    ? accountRow('ball', 'Подготовка к балу', tabIcon('ball'), tail(), 'data-search="бал танцы репетиция подготовка"')
+  const practice = state.me?.ball?.can_view_course
+    ? accountRow('ball', 'Подготовка к балу', tabIcon('ball'), tail(), 'data-search="подготовка к балу танцы репетиция тренировка"')
     : '';
   const sessionActions = (canManageLogin ? accountRow('login', 'Способы входа', tabIcon('key')) : '') +
     (usesBrowserSession() ? accountRow('logout', 'Выйти', tabIcon('logout'), '<span class="more-list__tail"></span>') : '');
@@ -539,7 +543,7 @@ function moreSheet(items, extraItems) {
       on('[data-account-action="profile"]', 'click', () => { closeModal(true); goSection('profile', true); }, root);
       on('[data-account-action="ball"]', 'click', () => {
         closeModal(true);
-        // The Academy renderer revalidates the invitation before requesting the course.
+        // Academy refreshes the account before fetching the course.
         requestNavigation(() => {
           state.academySection = 'ball';
           state.tab = 'character';

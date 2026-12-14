@@ -1,4 +1,4 @@
-"""Private ball preparation for invited, registered accounts."""
+"""Ball preparation for signed-in accounts and separate invitation management."""
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
