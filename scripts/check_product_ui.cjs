@@ -878,15 +878,24 @@ async function scenario(browser, role, membership, width, variant = 'content', o
           crest: getComputedStyle(document.body, '::after').backgroundImage,
           panel: material('.post'), dock: material('#tabs'), control: material('#feedSearchToggle'),
           filters: material('.feed-filters'), shortcut: material('.work-queue__item'),
+          webkitBackdrop: CSS.supports('-webkit-backdrop-filter','blur(1px)'),
           supportsBlur: CSS.supports('backdrop-filter','blur(1px)') || CSS.supports('-webkit-backdrop-filter','blur(1px)'),
         };
       });
       function expectGlass(glass, maxAlpha) {
         assert(glass.wallpaper.includes('graphite-folds-') && glass.crest.includes('emblem-transparent.png'));
         if (!glass.supportsBlur) return;
-        for (const {color, filter} of [glass.panel, glass.dock, glass.control, glass.filters, glass.shortcut]) {
+        for (const surface of [glass.panel, glass.dock, glass.control, glass.filters, glass.shortcut]) {
+          const {color, filter} = surface;
           const [red, green, blue, alpha] = color.match(/[\d.]+/g).map(Number);
-          assert(red === green && green === blue && alpha > 0 && alpha <= maxAlpha, 'Expected clear neutral glass: ' + color);
+          assert(red === green && green === blue && alpha > 0, 'Expected neutral glass: ' + color);
+          if (surface === glass.dock && glass.webkitBackdrop) {
+            // Some WebKit compositors retain the filter string but paint no blur.
+            // Limit how much of a line of text can show through the navigation.
+            assert(alpha >= .8 && alpha <= .9, 'Expected translucent, readable WebKit dock: ' + color);
+          } else {
+            assert(alpha <= maxAlpha, 'Expected clear glass: ' + color);
+          }
           assert(filter.includes('blur('), 'The outer glass surface should blur its backdrop');
         }
       }
