@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>Кабинет Братства Академистов</title>
   <meta name="theme-color" content="#181818" />
+  <link rel="preload" href="/static/fonts/trajan-pro-3-regular-b258e7eb.woff2" as="font" type="font/woff2" crossorigin="anonymous" />
   <style>
     #startupHelp{display:none}.entry-shell #startupHelp{display:block;visibility:hidden;animation:startup-help 0s 12s forwards}
     @keyframes startup-help{to{visibility:visible}}.entry-shell #startupHelp a{color:inherit;display:inline-flex;align-items:center;min-height:44px;text-underline-offset:3px}
@@ -53,10 +54,9 @@
     <div class="intro__scrim"></div>
     <div class="intro__content">
       <div id="introGreetingWrap" class="intro__greeting" role="group" aria-labelledby="introGreeting" tabindex="-1" autofocus>
-        <div class="intro__brand">
+        <button type="button" class="intro__brand" aria-label="Открыть кабинет">
           <img class="intro__mark" src="/static/entry-mark.webp" alt="" width="40" height="40" />
-          <button type="button" class="intro__skip">Пропустить</button>
-        </div>
+        </button>
         <div class="intro__greeting-text" id="introGreeting"></div>
       </div>
       <div id="introCaptionWrap" class="intro__caption">

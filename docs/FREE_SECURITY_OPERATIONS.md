@@ -30,6 +30,13 @@
 Диагностика: `journalctl -u bratstvo-monitor.service`.
 Для альтернативного каталога бэкапов задайте `--backup-dir` в override юнита.
 
+После обновления проверьте `systemctl is-enabled bratstvo-monitor.timer`
+и `systemctl is-active bratstvo-monitor.timer`. При замене релиза возобновляются
+ранее работавшие таймеры. Если мониторинг нужен, но таймер был выключен,
+выполните ручную проверку и после её успеха включите
+`systemctl enable --now bratstvo-monitor.timer`. Через один интервал убедитесь,
+что в `status.json` увеличился `checked_at`, а список `issues` пуст.
+
 ## Журналы
 
 Изменяющие API-запросы записывают в journald идентификатор действительного

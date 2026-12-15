@@ -19,10 +19,6 @@ async def authenticated_actor(_request):
     return 1
 
 
-async def authorized_retry(_request, _body):
-    return None
-
-
 @pytest.mark.parametrize("temporary_status", [422, 429, 500, 502, 503, 504])
 async def test_error_does_not_poison_same_key_retry(temporary_status):
     store = IdempotencyStore()
@@ -30,14 +26,17 @@ async def test_error_does_not_poison_same_key_retry(temporary_status):
 
     async def handle(_request):
         nonlocal calls
+        replay = _request.state.article_operation.claim_or_replay(1, b"photo-digest")
+        if replay is not None:
+            return replay
         calls += 1
         status = temporary_status if calls == 1 else 200
         return StreamingResponse(iter([b"result"]), status_code=status, headers={"content-length": "6"})
 
-    assert (await store.execute(request(), handle, authenticate=authenticated_actor, check_replay=authorized_retry)).status_code == temporary_status
-    assert (await store.execute(request(), handle, authenticate=authenticated_actor, check_replay=authorized_retry)).status_code == 200
+    assert (await store.execute(request(), handle, authenticate=authenticated_actor)).status_code == temporary_status
+    assert (await store.execute(request(), handle, authenticate=authenticated_actor)).status_code == 200
     assert calls == 2
-    assert (await store.execute(request(), handle, authenticate=authenticated_actor, check_replay=authorized_retry)).status_code == 200
+    assert (await store.execute(request(), handle, authenticate=authenticated_actor)).status_code == 200
     assert calls == 2
 
 
@@ -48,23 +47,27 @@ async def test_live_request_cannot_expire_or_be_evicted_by_new_keys():
 
     async def handle(_request):
         nonlocal calls
+        replay = _request.state.article_operation.claim_or_replay(1, b"photo-digest")
+        if replay is not None:
+            return replay
         calls += 1
         started.set()
         await release.wait()
         return StreamingResponse(iter([b"ok"]), headers={"content-length": "2"})
 
-    first = asyncio.create_task(store.execute(request(), handle, authenticate=authenticated_actor, check_replay=authorized_retry))
+    first = asyncio.create_task(store.execute(request(), handle, authenticate=authenticated_actor))
     await started.wait()
-    duplicate = asyncio.create_task(store.execute(request(), handle, authenticate=authenticated_actor, check_replay=authorized_retry))
+    duplicate = asyncio.create_task(store.execute(request(), handle, authenticate=authenticated_actor))
     await asyncio.sleep(0)
     blocked = await store.execute(
-        request("a-different-upload-lifecycle-key"), handle, authenticate=authenticated_actor, check_replay=authorized_retry,
+        request("a-different-upload-lifecycle-key"), handle, authenticate=authenticated_actor,
     )
     assert blocked.status_code == 503
     assert calls == 1 and not duplicate.done()
     release.set()
     responses = await asyncio.gather(first, duplicate)
     assert [r.status_code for r in responses] == [200, 200]
+    assert [r.body for r in responses] == [b"ok", b"ok"]
     assert calls == 1
 
 
@@ -82,7 +85,7 @@ async def test_session_responses_keep_all_cookie_headers_without_replay():
 
     for _ in range(2):
         response = await store.execute(
-            request(path="/api/auth/browser/logout"), handle, authenticate=authenticated_actor, check_replay=authorized_retry,
+            request(path="/api/auth/browser/logout"), handle, authenticate=authenticated_actor,
         )
         cookies = response.headers.getlist("set-cookie")
         assert len(cookies) == 2
@@ -104,7 +107,7 @@ async def test_response_above_bound_is_left_to_the_original_request():
     async def handle(_request):
         return StreamingResponse(content(), headers={"content-length": "6"})
 
-    result = await store.execute(request(), handle, authenticate=authenticated_actor, check_replay=authorized_retry)
+    result = await store.execute(request(), handle, authenticate=authenticated_actor)
     assert not consumed
     assert not store._entries
     assert b"".join([part async for part in result.body_iterator]) == b"result"
@@ -120,6 +123,6 @@ async def test_authentication_precedes_keeping_an_inflight_entry():
         pytest.fail("Unauthenticated requests cannot reserve a replay entry")
 
     for _ in range(2):
-        reply = await store.execute(request(), handle, authenticate=unauthorized, check_replay=authorized_retry)
+        reply = await store.execute(request(), handle, authenticate=unauthorized)
         assert reply.status_code == 401
         assert not store._entries

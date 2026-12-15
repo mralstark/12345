@@ -2,15 +2,13 @@
 захода в чат бота (handlers/apply.py по-прежнему работает, это второй вход
 в тот же MembershipApplication, не замена).
 
-Права: пока только superuser (обкатываем интерфейс перед тем, как отдавать
-его federal — см. handlers/apply.py::_require_reviewer, где federal уже
-проверяет анкеты в боте). Расширить на federal — просто добавить роль
-в _CAN_REVIEW.
+Область доступа проверяется при каждом чтении и изменении анкеты.
 
 Правка полей анкеты — те же поля, что и у «Исправить» в боте (handlers/apply.py
 ::_EDIT_FIELDS): ФИО, телефон, дата рождения, факультет, место работы."""
 
 from datetime import date
+import re
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator
@@ -21,7 +19,6 @@ from api.auth import get_current_user, get_db
 from api.serializers import application_dict
 from database.models import (
     APPLICATION_STATE_PENDING,
-    ROLE_SUPERUSER,
     ROLE_LEADER,
     SUPERVISOR_ROLES,
     BureauMember,
@@ -30,6 +27,7 @@ from database.models import (
     University,
     User,
 )
+from services.application_edits import apply_application_edit, applications_with_verified_phone
 from services.applications import approve_application as svc_approve_application
 from services.applications import reject_application as svc_reject_application
 from utils.notify import notify_telegram, send_cabinet_welcome
@@ -39,8 +37,6 @@ from utils.parser import validate_birth_date
 from utils.tz import today as tz_today
 
 router = APIRouter(prefix="/applications", tags=["applications"])
-
-_CAN_REVIEW = (ROLE_SUPERUSER,)
 
 
 async def _reviewable_regions(session: AsyncSession, user: User) -> list[int]:
@@ -61,6 +57,14 @@ class ApplicationPatch(BaseModel):
     birth_date: date | None = None
     faculty: str | None = Field(default=None, max_length=255)
     workplace: str | None = Field(default=None, max_length=255)
+
+    @field_validator("birth_date", mode="before")
+    @classmethod
+    def require_date_not_timestamp(cls, value):
+        if value is not None and type(value) is not date:
+            if not isinstance(value, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
+                raise ValueError("Укажите дату рождения полностью")
+        return value
 
     @field_validator("birth_date")
     @classmethod
@@ -105,11 +109,12 @@ async def list_pending_applications(
             for u in (await session.execute(select(University).where(University.id.in_(university_ids)))).scalars().all()
         }
 
+    verified = await applications_with_verified_phone(session, (a.id for a in rows))
     return {
         "has_more": len(page) > limit,
         "next_after": rows[-1].id if len(page) > limit else None,
         "items": [
-            application_dict(a, regions.get(a.region_id), universities.get(a.university_id))
+            application_dict(a, regions.get(a.region_id), universities.get(a.university_id), phone_verified=a.id in verified)
             for a in rows
         ]
     }
@@ -122,24 +127,23 @@ async def edit_application(
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
 ) -> dict:
-    application = await session.get(MembershipApplication, application_id)
+    application = await session.get(
+        MembershipApplication, application_id, with_for_update=True, populate_existing=True,
+    )
     if application is None:
         raise HTTPException(404, "Анкета не найдена")
     await _require_application_access(session, user, application)
-    if application.state != APPLICATION_STATE_PENDING:
-        raise HTTPException(400, "Анкета уже рассмотрена")
-
-    data = payload.model_dump(exclude_unset=True)
-    for field, value in data.items():
-        if isinstance(value, str):
-            value = value.strip() or None
-        setattr(application, field, value)
+    apply_application_edit(application, payload.model_dump(exclude_unset=True))
     await session.commit()
     await session.refresh(application)
 
     region = await session.get(Region, application.region_id)
     university = await session.get(University, application.university_id) if application.university_id else None
-    return application_dict(application, region.name if region else None, university.name if university else None)
+    verified = await applications_with_verified_phone(session, [application.id])
+    return application_dict(
+        application, region.name if region else None, university.name if university else None,
+        phone_verified=application.id in verified,
+    )
 
 
 @router.post("/{application_id}/approve")

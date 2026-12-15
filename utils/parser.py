@@ -151,14 +151,16 @@ def parse_birth_date(raw: str, today: date) -> date:
 def normalize_phone(raw: str) -> str:
     """Приводит номер из Telegram/формы к E.164 без разделителей.
 
-    Российскую восьмёрку заменяем на +7; десятизначный номер считаем
-    российским. Остальные международные номера принимаем с 10–15 цифрами.
+    Российскую восьмёрку и десять местных цифр распознаём только
+    без явного кода страны. Номер с плюсом уже международный.
     """
     value = raw.strip()
+    if not re.fullmatch(r"\+?[0-9() \u00a0\u202f-]+", value):
+        raise ValueError("Введите действующий номер телефона")
     digits = re.sub(r"\D", "", value)
-    if len(digits) == 10:
+    if not value.startswith("+") and len(digits) == 10:
         digits = "7" + digits
-    elif len(digits) == 11 and digits.startswith("8"):
+    elif not value.startswith("+") and len(digits) == 11 and digits.startswith("8"):
         digits = "7" + digits[1:]
     if not 10 <= len(digits) <= 15 or digits.startswith("0"):
         raise ValueError("Введите действующий номер телефона")

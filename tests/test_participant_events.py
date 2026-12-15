@@ -198,7 +198,10 @@ async def test_cell_attendance_preserves_rsvp_outside_its_roster(client, session
 
     login(world["cell_leader"])
     assert (await client.get(url)).json()["attended_member_ids"] == []
-    saved = await client.put(url + "/attendance", json={"member_ids": [local_member.id], "total_attendees": 60})
+    saved = await client.put(url + "/attendance", json={
+        "changes": [{"member_id": local_member.id, "previous": None, "attended": True}],
+        "total_attendees": 60, "previous_total_attendees": None,
+    })
     assert saved.status_code == 200
     cell_detail = (await client.get(url)).json()
     assert cell_detail["attended_member_ids"] == [local_member.id]

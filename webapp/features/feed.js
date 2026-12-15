@@ -11,7 +11,7 @@ import {
   toast
 } from "../ui/format.js";
 import {
-  STALE_RENDER, getViewportTopInset, loadScreenModule, on, registerFeedCleanup, requestNavigation, screenScopeKey, setView,
+  STALE_RENDER, getViewportTopInset, loadScreenModule, on, registerViewCleanup, requestNavigation, screenScopeKey, setView,
   startRender,
   viewGen
 } from "../core/navigation.js";
@@ -193,7 +193,7 @@ async function renderFeed(gen) {
   let stopViews = wireFeed(data, nodes);
   let timer = null, controller = null, sequence = 0;
   let rememberArchive = () => {};
-  registerFeedCleanup(() => {
+  registerViewCleanup(() => {
     rememberArchive();
     clearTimeout(timer);
     sequence++;

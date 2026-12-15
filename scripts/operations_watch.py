@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 import time
 from urllib.parse import urlsplit
-from utils.bot_health import read_health, readiness_issues
+from utils.bot_health import NOTIFIER_MAX_AGE, read_health, readiness_issues
 
 
 API_PROBES = {"/healthz": "https-health", "/readyz": "https-readiness"}
@@ -69,19 +69,47 @@ def backup_fresh(directory, now=None):
     return 0 <= age <= 36 * 3600 and Path(str(newest) + ".hmac").is_file()
 
 
-async def database_available():
+def reminder_issues(queue):
+    issues = []
+    if queue["unknown"]:
+        issues.append("reminder-outcome-unknown")
+    if queue["expired"]:
+        issues.append("reminder-lease-expired")
+    if queue["failed"]:
+        issues.append("reminder-delivery-failed")
+    if queue["pending"] and queue["oldest_pending_seconds"] > NOTIFIER_MAX_AGE:
+        issues.append("reminder-queue-overdue")
+    return issues
+
+
+async def database_health():
+    """Measure live queue age even when the bot still polls but its worker stalls."""
     from sqlalchemy import text
-    from database.db import engine
+    from database.db import async_session, engine
+    failure = "database"
     try:
-        async def query():
-            async with engine.connect() as connection:
-                await connection.execute(text("SELECT 1"))
-        await asyncio.wait_for(query(), timeout=5)
-        return True
+        async with asyncio.timeout(8), async_session() as session:
+            if engine.dialect.name == "postgresql":
+                await session.execute(text("SET TRANSACTION READ ONLY"))
+            await session.execute(text("SELECT 1"))
+            failure = "reminder-queue-unavailable"
+            from services.reminder_delivery import reminder_metrics
+            metrics = await reminder_metrics(session)
+            # Only these counters may enter the operational state file.
+            queue = {name: metrics[name] for name in
+                     ("pending", "oldest_pending_seconds", "unknown", "expired", "failed")}
+            if any(type(value) is not int or value < 0 for value in queue.values()):
+                return [failure], None
+            return reminder_issues(queue), queue
     except Exception:
-        return False
+        return [failure], None
     finally:
         await engine.dispose()
+
+
+async def database_available():
+    issues, _ = await database_health()
+    return "database" not in issues
 
 
 async def telegram_available():
@@ -116,6 +144,10 @@ def bot_readiness():
 
 
 def collect(backup_dir):
+    return collect_report(backup_dir)[0]
+
+
+def collect_report(backup_dir):
     from config import BASE_DIR, STORAGE_DIR, WEBAPP_URL, validate_security_config
     issues = []
     try:
@@ -131,8 +163,8 @@ def collect(backup_dir):
             issues.append("tls-expiry")
     except (OSError, ValueError, KeyError, TypeError):
         issues.append("tls-validation")
-    if not asyncio.run(database_available()):
-        issues.append("database")
+    database_issues, queue = asyncio.run(database_health())
+    issues.extend(database_issues)
     # getMe succeeding does not prove the main process can receive updates.
     issues.extend(bot_readiness())
     usage = shutil.disk_usage(STORAGE_DIR)
@@ -153,10 +185,10 @@ def collect(backup_dir):
                           capture_output=True, text=True, timeout=5)
     if sync.returncode or sync.stdout.strip() != "yes":
         issues.append("clock-synchronization")
-    return sorted(issues)
+    return sorted(issues), queue
 
 
-def record_state(directory, issues, now=None):
+def record_state(directory, issues, now=None, *, reminder_queue=None):
     now = time.time() if now is None else now
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     if directory.is_symlink() or (os.name == "posix" and directory.stat().st_mode & 0o077):
@@ -171,7 +203,8 @@ def record_state(directory, issues, now=None):
     consecutive = previous.get("consecutive_failures", 0) + 1 if issues else 0
     changed = previous.get("issues") != issues
     result = {"checked_at": now, "issues": issues, "consecutive_failures": consecutive,
-              "last_healthy_at": previous.get("last_healthy_at") if issues else now}
+              "last_healthy_at": previous.get("last_healthy_at") if issues else now,
+              "reminder_queue": reminder_queue}
     fd, name = tempfile.mkstemp(prefix=".status-", dir=directory)
     try:
         with os.fdopen(fd, "w") as stream:
@@ -180,7 +213,8 @@ def record_state(directory, issues, now=None):
     finally:
         Path(name).unlink(missing_ok=True)
     if changed or issues:
-        print(json.dumps({"event": "operations-health", **result}))
+        print(json.dumps({"event": "operations-health", "checked_at": now, "issues": issues,
+                          "consecutive_failures": consecutive, "last_healthy_at": result["last_healthy_at"]}))
     return result
 
 
@@ -194,9 +228,9 @@ if __name__ == "__main__":
     parser.add_argument("--backup-dir", type=Path, default=Path("/var/backups/bratstvo"))
     args = parser.parse_args()
     try:
-        issues = collect(args.backup_dir)
+        issues, queue = collect_report(args.backup_dir)
     except Exception:
-        issues = ["monitor-check-failed"]
-    result = record_state(args.state_dir, issues)
+        issues, queue = ["monitor-check-failed"], None
+    result = record_state(args.state_dir, issues, reminder_queue=queue)
     asyncio.run(alert_health(args.state_dir, result, OPERATIONS_ALERT_TELEGRAM_ID))
     raise SystemExit(1 if result["issues"] else 0)

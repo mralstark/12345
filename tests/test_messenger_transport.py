@@ -12,6 +12,7 @@ from urllib.parse import quote
 import pytest
 from PIL import Image
 from sqlalchemy import select
+from starlette.requests import ClientDisconnect, Request
 
 import config
 from database.db import async_session
@@ -102,6 +103,33 @@ async def upload(client, address, name, data, kind="file"):
         content=data,
         headers={"X-Upload-Name": quote(name)},
     )
+
+
+async def test_interrupted_attachment_is_discarded_and_retry_succeeds(client, world, monkeypatch):
+    address = await group(client, world)
+    original = Request.stream
+
+    async def interrupted(request):
+        if request.url.path == address + "/attachments":
+            yield b"partial"
+            raise ClientDisconnect()
+        async for part in original(request):
+            yield part
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(Request, "stream", interrupted)
+        with patch("services.messenger_media.write_private_file") as write_file:
+            response = await upload(client, address, "lesson.txt", b"partial upload")
+            assert response.status_code == 499
+            write_file.assert_not_called()
+    async with async_session() as session:
+        assert await session.scalar(select(MessagingAttachment.id)) is None
+
+    retry = await upload(client, address, "lesson.txt", b"complete upload")
+    assert retry.status_code == 200
+    async with async_session() as session:
+        stored = (await session.scalars(select(MessagingAttachment.id))).all()
+    assert stored == [retry.json()["id"]]
 
 
 async def test_file_roundtrip_ranges_isolation_and_withdrawal(client, world):

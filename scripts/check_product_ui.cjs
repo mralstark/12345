@@ -19,7 +19,7 @@ const lensPhases = [0, .12, .18, .3, .44, .54, .66, .72, .84, .9, 1];
 
 function assertLensMotion(motion, label) {
   assert(motion, `${label} must animate`);
-  assert.equal(motion.duration, 780, `${label} must use the previous dock timing`);
+  assert(motion.duration >= 250 && motion.duration <= 350, `${label} must settle within the tab transition budget`);
   assert.deepEqual(motion.offsets, lensPhases, `${label} must keep the previous motion phases`);
   assert(motion.transformOnly && motion.minimumOpacity < .9, `${label} must stretch and lighten without changing layout`);
   assert(motion.arrivalScale >= 1.04 && motion.finalScale === 1, `${label} must grow briefly then settle at button size`);
@@ -247,6 +247,7 @@ async function scenario(browser, role, membership, width, variant = 'content', o
       id: sessionActor, full_name: sessionActor === 2 ? 'Сменённый Тестовый Аккаунт' : 'Константинопольская-Андреевская Александра', role, roles: [role], role_label: 'Тестовая роль',
       personal_status: membership, personal_status_label: membership === 'member' ? 'Академист' : 'Корпорант', has_personal_cabinet: true,
       is_supervisor: manager, can_post_news: manager, funding_enabled: own,
+      messenger_enabled: options.mode === 'section-speed',
       regions: role === 'participant' ? [] : own ? regions : [regions[0]], editable_region_ids: manager ? [1] : [],
       counters: { news: 2, new_tasks: taskArrived ? 1 : 0, personal_events: 0 },
       ball: { invited: false, can_view_course: true, can_manage: manager },
@@ -769,12 +770,12 @@ async function scenario(browser, role, membership, width, variant = 'content', o
       assert.equal(catalogue.status(), 200);
       assert.deepEqual(catalogueReads().map(request => request.path), [booksPath]);
       assert.equal(await books.count(), 0, 'Catalogue rows must wait for the fresh account context');
-      // Same cabinet as the feed. Keep the previous view visible but inert,
-      // exactly as for privateLoading. A scope change uses the skeleton.
+      // The selected tab must open without waiting for account data. Never
+      // put stale private records into the destination's loading shell.
       assert.equal(await root.getAttribute('aria-busy'), 'true');
-      assert(await root.evaluate(node => node.inert));
-      assert(await root.locator('#feedRecent').isVisible());
-      assert.equal(await page.locator('.page-loading[role="status"]').count(), 1);
+      assert.equal(await root.getAttribute('data-screen'), 'character');
+      assert.equal(await root.locator('#feedRecent').count(), 0);
+      assert.equal(await root.locator('.section-skeleton[role="status"]').count(), 1);
     } finally { release(); }
     await books.first().waitFor();
     evidence.contextGatesCatalogue = true;
@@ -819,9 +820,10 @@ async function scenario(browser, role, membership, width, variant = 'content', o
   }
 
   async function runMicroInteractions() {
+    if (options.mode === 'section-speed') return require('./check_section_speed.cjs')({page, settleMotion});
     if (options.mode === 'preflight') return require('./check_preflight_ui.cjs')({page, context, settleMotion, goTab, origin});
     if (options.mode === 'navigation-gestures') {
-      return require('./check_navigation_gestures.cjs')({page, context, settleMotion, goTab, observeSurfaceMotion, assertPageSlides});
+      return require('./check_navigation_gestures.cjs')({page, context, settleMotion, goTab, observeSurfaceMotion, assertPageSlides, screenshotDir, academyReplies});
     }
     if (options.mode === 'navigation-browser') {
       await settleMotion();
@@ -878,15 +880,24 @@ async function scenario(browser, role, membership, width, variant = 'content', o
           crest: getComputedStyle(document.body, '::after').backgroundImage,
           panel: material('.post'), dock: material('#tabs'), control: material('#feedSearchToggle'),
           filters: material('.feed-filters'), shortcut: material('.work-queue__item'),
+          webkitBackdrop: CSS.supports('-webkit-backdrop-filter','blur(1px)'),
           supportsBlur: CSS.supports('backdrop-filter','blur(1px)') || CSS.supports('-webkit-backdrop-filter','blur(1px)'),
         };
       });
       function expectGlass(glass, maxAlpha) {
         assert(glass.wallpaper.includes('graphite-folds-') && glass.crest.includes('emblem-transparent.png'));
         if (!glass.supportsBlur) return;
-        for (const {color, filter} of [glass.panel, glass.dock, glass.control, glass.filters, glass.shortcut]) {
+        for (const surface of [glass.panel, glass.dock, glass.control, glass.filters, glass.shortcut]) {
+          const {color, filter} = surface;
           const [red, green, blue, alpha] = color.match(/[\d.]+/g).map(Number);
-          assert(red === green && green === blue && alpha > 0 && alpha <= maxAlpha, 'Expected clear neutral glass: ' + color);
+          assert(red === green && green === blue && alpha > 0, 'Expected neutral glass: ' + color);
+          if (surface === glass.dock && glass.webkitBackdrop) {
+            // Some WebKit compositors retain the filter string but paint no blur.
+            // Limit how much of a line of text can show through the navigation.
+            assert(alpha >= .8 && alpha <= .9, 'Expected translucent, readable WebKit dock: ' + color);
+          } else {
+            assert(alpha <= maxAlpha, 'Expected clear glass: ' + color);
+          }
           assert(filter.includes('blur('), 'The outer glass surface should blur its backdrop');
         }
       }
@@ -1557,8 +1568,8 @@ async function scenario(browser, role, membership, width, variant = 'content', o
     await page.waitForFunction(() => !document.getElementById('intro') || document.getElementById('intro').classList.contains('intro--hidden'));
     assert.equal(await page.locator('#view [data-ball-materials], #view [data-dance-materials]').count(), 0);
     const destinations = await page.locator('#tabs button:visible').evaluateAll(buttons => buttons.map(button => button.dataset.tab || button.id));
-    assert.deepEqual(destinations, ['home', 'tasks', 'myEvents', 'character', 'tabMore'],
-      'Keep the four personal routes and the permanent Sections menu visible when chats are disabled');
+    assert.deepEqual(destinations, ['home', ...(options.mode === 'section-speed' ? ['messenger'] : []),
+      'tasks', 'myEvents', 'character', 'tabMore'], 'Keep the personal routes and Sections visible');
     if (options.micro) {
       const micro = await runMicroInteractions();
       assert.deepEqual(errors, [], name + ' JS errors');
@@ -1707,6 +1718,7 @@ async function scenario(browser, role, membership, width, variant = 'content', o
   try {
     if (microChecks) {
       for (const options of [
+        ...(process.env.PRODUCT_MICRO_MODE === 'section-speed' ? [{mode:'section-speed',width:390,searchBack:'telegram',reducedMotion:'no-preference'}] : []),
         ...(browserEngine === 'chromium' ? [{mode:'navigation-gestures', width:390, searchBack:'telegram', reducedMotion:'no-preference'}] : []),
         { mode:'navigation-browser', role:'superuser', width:320, searchBack:'browser', reducedMotion:'no-preference' },
         { mode:'preflight', width:390, searchBack:'telegram' },
@@ -1741,7 +1753,8 @@ async function scenario(browser, role, membership, width, variant = 'content', o
         if ((options.hoverCheck || options.academyLoading === 'measure') && process.env.PRODUCT_MICRO_MODE !== options.mode) continue;
         if (process.env.PRODUCT_MICRO_MODE && options.mode !== process.env.PRODUCT_MICRO_MODE) continue;
         if (browserEngine === 'webkit' && options.reducedTransparency) continue;
-        results.push(await scenario(browser, options.role || 'participant', 'activist', options.width || 390, 'content', { ...options, micro: true, longContent: true }));
+        const membership = options.mode === 'section-speed' ? 'member' : 'activist';
+        results.push(await scenario(browser, options.role || 'participant', membership, options.width || 390, 'content', { ...options, micro: true, longContent: true }));
       }
     } else {
     const actors = [['participant', 'activist'], ['participant', 'member'], ['leader', 'member'], ['coordinator', 'member'], ['superuser', 'member']];

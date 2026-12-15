@@ -18,6 +18,10 @@ from aiogram.methods import GetUpdates, SendMessage
 HEARTBEAT_INTERVAL = 10
 HEARTBEAT_MAX_AGE = 45
 POLL_MAX_AGE = 180
+NOTIFIER_INTERVAL = 15 * 60
+# Allow a full retry and one five-minute monitor interval.
+NOTIFIER_MAX_AGE = 2 * NOTIFIER_INTERVAL + 5 * 60
+NOTIFIER_STAGES = ("birthdays", "deadlines", "overdue", "events", "recurrences", "courses")
 _update_context = ContextVar("bot_health_update", default=None)
 logger = logging.getLogger(__name__)
 
@@ -53,6 +57,21 @@ class BotHealth:
     def write(self):
         self.data["updated_at"] = time.time()
         atomic_json(self.path, self.data)
+
+    def stage_started(self, name):
+        if name not in NOTIFIER_STAGES:
+            raise ValueError("Unknown notifier stage")
+        stage = self.data.setdefault("notifier_stages", {}).setdefault(name, {})
+        stage.update(last_started_at=time.time(), running=True)
+
+    def stage_finished(self, name, count):
+        stage = self.data["notifier_stages"][name]
+        stage["running"] = False
+        # A check with nothing due succeeded. Only a failed check has no count.
+        if type(count) is not int or count < 0:
+            stage.update(last_failure_at=time.time(), failed=True)
+        else:
+            stage.update(last_success_at=time.time(), failed=False, last_count=count)
 
     async def heartbeat(self):
         while True:
@@ -156,4 +175,18 @@ def readiness_issues(data, now=None):
         issues.append("bot-configuration")
     if data.get("phase") == "polling" and not data.get("notifier_running"):
         issues.append("bot-notifier-stopped")
+    elif data.get("phase") == "polling" and "notifier_stages" in data:
+        # Older bots publish just notifier_running. Keep those files readable
+        # while upgrading, and give new instances time to finish a first pass.
+        stages = data["notifier_stages"]
+        if not isinstance(stages, dict):
+            return issues + ["bot-notifier-state-invalid"]
+        for name in NOTIFIER_STAGES:
+            stage = stages.get(name, {})
+            if not isinstance(stage, dict):
+                issues.append("bot-notifier-" + name + "-invalid")
+            elif stage.get("failed"):
+                issues.append("bot-notifier-" + name + "-failed")
+            elif age(stage.get("last_success_at", data.get("started_at"))) > NOTIFIER_MAX_AGE:
+                issues.append("bot-notifier-" + name + "-stale")
     return issues

@@ -504,7 +504,6 @@ function accountSheet() {
   const cabinets = cabinetItems();
   const personal = cabinets.find(c => c.kind === 'personal');
   const management = cabinets.filter(c => c.kind !== 'personal');
-  const work = management.find(c => c.kind === 'own') || management[0];
   const inWork = state.cabinetMode !== 'personal';
   const inProfile = !inWork && ['profile','shop'].includes(state.tab);
   const current = active => active ? 'aria-current="page"' : '';
@@ -519,7 +518,7 @@ function accountSheet() {
       }, root);
       on('[data-account-action="management"]', 'click', () => {
         closeModal(true);
-        if (work) switchCabinet(work.value);
+        switchCabinet('management');
       }, root);
       on('[data-account-action="profile"]', 'click', () => {
         closeModal(true);
@@ -876,6 +875,7 @@ function wireMiniPairEntry() {
 }
 
 let regionOrigin = null;
+let suspendedRegion = null;
 const regionQueries = new Map();
 function returnFromRegion() {
   const source = regionOrigin?.user === state.me.id ? regionOrigin.tab : 'regions';
@@ -883,9 +883,26 @@ function returnFromRegion() {
 }
 function switchCabinet(value, ownTab = 'analytics', explicitTab = false) {
   requestNavigation(() => {
+  // Only the account menu resumes a region. Explicit region choices, task
+  // links and ordinary Back navigation keep their own destinations.
+  let resumed = null;
+  if (value === 'management') {
+    const available = cabinetItems().filter(c => c.kind !== 'personal');
+    if (!available.length) return;
+    if (state.cabinetMode === 'personal' && suspendedRegion?.user === state.me.id &&
+        suspendedRegion.actor === state.me.impersonated_by &&
+        available.some(c => c.value === suspendedRegion.value)) {
+      resumed = suspendedRegion;
+    }
+    value = resumed?.value || available[0].value;
+  }
+  if (value === 'personal' && explicitTab && state.cabinetMode === 'region') {
+    suspendedRegion = {user:state.me.id, actor:state.me.impersonated_by,
+      value:'region:' + state.regionId, origin:regionOrigin};
+  } else if (value !== 'personal') suspendedRegion = null;
   cabinetSections.set(screenScopeKey(), state.tab);
   const drilldown = explicitTab && value.startsWith('region:') && state.cabinetMode === 'own' && ['analytics','regions'].includes(state.tab);
-  regionOrigin = drilldown ? {user:state.me.id,tab:state.tab} : null;
+  regionOrigin = drilldown ? {user:state.me.id,tab:state.tab} : resumed?.origin || null;
   if (value === 'personal') {
     state.cabinetMode = 'personal';
     state.tab = explicitTab && ownTab === 'profile' ? 'profile' : 'home';
@@ -1053,6 +1070,29 @@ function enterMessenger(link) {
   if (state.tab === 'messenger') renderTab(); else goSection('messenger');
 }
 
+// Notifications and chat links must land in the cabinet that owns the box.
+// Linked managers have no inbox in management, and coordinators' outbox
+// belongs to their own management cabinet even while inspecting a region.
+function prepareTaskLink(record) {
+  state.taskQueue = null;
+  if (record.box === 'inbox' && state.me.has_personal_cabinet) {
+    state.cabinetMode = 'personal';
+  } else if (record.box === 'outbox') {
+    if (hasOwnCabinet()) state.cabinetMode = 'own';
+    else if (state.me.regions?.length) state.cabinetMode = 'region';
+    else state.cabinetMode = 'personal';
+  } else if (state.cabinetMode === 'region' && hasOwnCabinet()) {
+    state.cabinetMode = 'own';
+  }
+  // A former manager can still read a task they authored. Do not mix it
+  // into the personal inbox or present it as a new assignment.
+  const displayOnly = state.cabinetMode === 'personal' && record.box === 'outbox';
+  state.tasksRequestedBox = displayOnly ? 'inbox' : record.box;
+  state.pendingTaskLink = displayOnly
+    ? {...record, box:'inbox', originalBox:'outbox', displayOnly:true}
+    : record;
+}
+
 async function renderMessenger(gen) {
   if (!messengerOwner || state.me?.impersonated_by) {
     setView('<section class="card"><h1>Чаты</h1><p>Переписку можно открыть только в собственном кабинете.</p></section>', gen);
@@ -1072,10 +1112,8 @@ async function renderMessenger(gen) {
     async task(id) {
       const record = await api('/tasks/entry/' + id);
       if (actor !== messengerOwner || gen !== viewGen) return;
-      if (record.box === 'outbox' && state.cabinetMode === 'personal' && (hasOwnCabinet() || state.me.regions?.length)) {
-        state.cabinetMode = hasOwnCabinet() ? 'own' : 'region';
-      }
-      state.tasksRequestedBox = record.box; state.pendingTaskLink = record; goSection('tasks');
+      prepareTaskLink(record);
+      goSection('tasks');
     },
   });
 }
@@ -1336,19 +1374,8 @@ async function boot() {
 
   if ((requestedArticle > 0 && Number.isSafeInteger(requestedArticle)) || (requestedPost > 0 && Number.isSafeInteger(requestedPost))) state.tab = state.me.has_personal_cabinet ? 'home' : 'news';
   if (linkedTask) {
-    if (linkedTask.box === 'outbox') {
-      if (hasOwnCabinet()) state.cabinetMode = 'own';
-      else if (state.me.regions.length) state.cabinetMode = 'region';
-    }
+    prepareTaskLink(linkedTask);
     state.tab = 'tasks';
-    if (state.cabinetMode === 'personal' && linkedTask.box === 'outbox') {
-      // A former manager retains access to a task they authored. Their
-      // current personal inbox remains the safe return destination.
-      state.pendingTaskLink = {...linkedTask, box:'inbox', originalBox:'outbox', displayOnly:true};
-    } else {
-      state.tasksRequestedBox = linkedTask.box;
-      state.pendingTaskLink = linkedTask;
-    }
   }
   const roomId = Number(params.get('conversation')), messageId = Number(params.get('message'));
   if ((state.me?.messenger_enabled || state.me?.impersonated_by) && Number.isSafeInteger(roomId) && roomId > 0) {

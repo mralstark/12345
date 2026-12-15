@@ -81,7 +81,10 @@ async def test_export_contains_both_counts_and_downloads_without_tma(client, wor
     monkeypatch.setattr("api.routers.documents.STORAGE_DIR", tmp_path)
     item = await event(client, world, total_attendees=60)
     member = (await client.post("/api/members", json={"region_id": world["moscow"].id, "full_name": "Участник встречи"})).json()
-    await client.put(f"/api/events/{item['id']}/attendance", json={"member_ids": [member["id"]]})
+    response = await client.put(f"/api/events/{item['id']}/attendance", json={
+        "changes": [{"member_id": member["id"], "previous": None, "attended": True}]
+    })
+    assert response.status_code == 200
     base = f"/api/reports/region/file?region_id={world['moscow'].id}&period=all"
     prepared = await client.post(base + "&format=xlsx")
     assert prepared.status_code == 200, prepared.text

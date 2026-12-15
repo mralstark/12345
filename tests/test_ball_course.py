@@ -169,6 +169,8 @@ async def test_marks_resume_reload_concurrent_retries_and_independent_participan
     assert (await save(client, revision=0)).status_code == 409
     mine = (await client.get(COURSE)).json()["progress"]
     assert mine["revision"] == 5 and len(mine["completed"]) == len(mine["practiced"]) == 1
+    assert mine["resume"] == {"dance_id": "sample", "chapter_id": "last"}
+    assert not mine["review"]
     login(participants["academist"])
     other = (await client.get(COURSE)).json()["progress"]
     assert other == {"revision": 0, "resume": None, "review": [], "completed": [], "practiced": []}

@@ -127,9 +127,60 @@ async def test_upload_retry_with_identical_key_adds_one_image(client, world):
     raw = picture()
     first, second = await asyncio.gather(upload(client, a, raw, headers=headers), upload(client, a, raw, headers=headers))
     assert first.status_code == second.status_code == 200
+    assert first.request.headers["content-type"] != second.request.headers["content-type"]
     assert first.json() == second.json()
     assert len(first.json()["photos"]) == 1
     assert first.json()["revision"] == a["revision"] + 1
+
+
+async def test_photo_retry_requires_same_file_and_revision(client, world):
+    a = await draft(client, world["federal"])
+    actor = build_init_data(user=json.dumps({"id": world["federal"].telegram_id}))
+    headers = {"Idempotency-Key": str(uuid.uuid4()), "Authorization": "tma " + actor}
+    original, other = picture(), picture()
+    assert original != other
+    first = await upload(client, a, original, headers=headers)
+    assert first.status_code == 200
+    changed = await upload(client, a, other, headers=headers)
+    revised = await upload(client, first.json(), original, headers=headers)
+    assert (changed.status_code, revised.status_code) == (409, 409)
+    assert "photos" not in changed.json() and "photos" not in revised.json()
+    retry = await upload(client, a, original, headers=headers)
+    assert retry.json() == first.json()
+    current = (await client.get(f"/api/news/articles/{a['id']}")).json()
+    assert len(current["photos"]) == 1 and current["revision"] == a["revision"] + 1
+
+
+async def test_parallel_photo_requests_with_one_key_cannot_share_different_results(client, world):
+    a = await draft(client, world["federal"])
+    actor = build_init_data(user=json.dumps({"id": world["federal"].telegram_id}))
+    headers = {"Idempotency-Key": str(uuid.uuid4()), "Authorization": "tma " + actor}
+    responses = await asyncio.gather(*(upload(client, a, picture(), headers=headers) for _ in range(2)))
+    assert sorted(r.status_code for r in responses) == [200, 409]
+    current = (await client.get(f"/api/news/articles/{a['id']}")).json()
+    assert len(current["photos"]) == 1 and current["revision"] == a["revision"] + 1
+
+
+async def test_photo_retry_rechecks_current_authority_and_validates_body(client, session, world):
+    from api.auth import get_current_user
+    from api.main import app
+
+    author = world["federal"]
+    a = await draft(client, author)
+    app.dependency_overrides.pop(get_current_user)
+    actor = build_init_data(user=json.dumps({"id": author.telegram_id}))
+    headers = {"Idempotency-Key": str(uuid.uuid4()), "Authorization": "tma " + actor}
+    raw = picture()
+    assert (await upload(client, a, raw, headers=headers)).status_code == 200
+    incomplete = await client.post(f"/api/news/articles/{a['id']}/photos", data={"revision": a["revision"]},
+                                   headers=headers)
+    assert incomplete.status_code == 422
+    author.role = "participant"
+    author.is_federal = False
+    author.is_coordinator = False
+    await session.commit()
+    denied = await upload(client, a, raw, headers=headers)
+    assert denied.status_code == 403 and "photos" not in denied.json()
 
 
 async def test_different_concurrent_requests_cannot_bypass_revision(client, world):

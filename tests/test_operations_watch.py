@@ -10,6 +10,19 @@ from scripts.operations_watch import api_issues, backup_fresh, record_state, tls
 from utils.bot_health import BotHealth
 
 
+def test_monitor_unit_loads_sealed_config_and_can_record_private_state():
+    from configparser import ConfigParser
+
+    unit = ConfigParser(interpolation=None)
+    unit.read(Path(__file__).resolve().parents[1] / "deploy" / "bratstvo-monitor.service", encoding="utf-8")
+    service = unit["Service"]
+    assert service["LoadCredential"] == "data-keyring:/run/bratstvo-keys/data-keyring.json"
+    assert service["LimitCORE"] == service["MemorySwapMax"] == "0"
+    assert service["StateDirectory"] == "bratstvo-monitor"
+    assert service["StateDirectoryMode"] == "0700"
+    assert "/var/lib/bratstvo-monitor" in service["ReadWritePaths"].split()
+
+
 def test_monitor_requires_authenticated_modern_tls_and_https():
     context = tls_context()
     assert context.minimum_version >= ssl.TLSVersion.TLSv1_2

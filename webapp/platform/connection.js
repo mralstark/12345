@@ -25,6 +25,8 @@ document.addEventListener('visibilitychange', connectionChanged);
 // Do not fetch any account data speculatively.
 const modules = new Map([
   ['character','academy'], ['academyManage','management'], ['members','management'],
+  ['tasks','tasks'], ['myEvents','events'], ['events','events'], ['analytics','reports'],
+  ['reports','reports'], ['regions','regions'], ['applications','regions'], ['finance','finance'],
   ['dashboard','management'], ['universities','management'], ['documents','documents'], ['shop','shop']
 ]);
 const warmed = new Set();

@@ -7,7 +7,7 @@ from collections import OrderedDict
 from dataclasses import dataclass, field
 from time import monotonic
 
-from fastapi import Request
+from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 
 
@@ -18,11 +18,24 @@ _ARTICLE_WRITE = re.compile(r"/api/news/articles/[1-9][0-9]*/(photos|publish)")
 @dataclass
 class _Entry:
     ready: asyncio.Event = field(default_factory=asyncio.Event)
+    intent: tuple[int, bytes | None] | None = None
     status_code: int | None = None
     body: bytes = b""
     headers: list[tuple[bytes, bytes]] = field(default_factory=list)
     error: BaseException | None = None
     finished_at: float | None = None
+
+    def claim_or_replay(self, revision: int, photo_digest: bytes | None = None) -> Response | None:
+        """Only the first request can set the intent. Retries arrive after ready."""
+        intent = (revision, photo_digest)
+        if not self.ready.is_set():
+            self.intent = intent
+            return None
+        if self.intent != intent:
+            raise HTTPException(409, "С этим ключом уже выполнен другой запрос. Проверьте статью.")
+        replay = Response(content=self.body, status_code=self.status_code)
+        replay.raw_headers = list(self.headers)
+        return replay
 
 
 class IdempotencyStore:
@@ -35,7 +48,7 @@ class IdempotencyStore:
         self._entries: OrderedDict[tuple[int, str, str, str], _Entry] = OrderedDict()
         self._lock = asyncio.Lock()
 
-    async def execute(self, request: Request, call_next, *, authenticate, check_replay) -> Response:
+    async def execute(self, request: Request, call_next, *, authenticate) -> Response:
         path = request.url.path
         method = request.method
         if (method not in {"POST", "PUT", "PATCH", "DELETE"}
@@ -47,9 +60,9 @@ class IdempotencyStore:
             return await call_next(request)
         if not _KEY_RE.fullmatch(raw_key):
             return JSONResponse(status_code=400, content={"detail": "Некорректный ключ идемпотентности"})
-        # Header shape remains part of the write contract. Only these POST
-        # operations use the process cache for their result.
-        if method != "POST" or (path != "/api/events" and not _ARTICLE_WRITE.fullmatch(path)):
+        # Event creation now uses a transaction-bound receipt. Let the endpoint
+        # check the current body and permissions even on an immediate retry.
+        if method != "POST" or not _ARTICLE_WRITE.fullmatch(path):
             return await call_next(request)
         actor_id = await authenticate(request)
         if isinstance(actor_id, Response):
@@ -86,18 +99,18 @@ class IdempotencyStore:
             else:
                 self._entries.move_to_end(cache_key)
 
+        request.state.article_operation = entry
         if not owner:
             await entry.ready.wait()
             if entry.error is not None:
                 raise entry.error
             if entry.status_code is None:
                 return JSONResponse(status_code=409, content={"detail": "Проверьте результат перед повтором запроса"})
-            denied = await check_replay(request, entry.body)
-            if denied is not None:
-                return denied
-            replay = Response(content=entry.body, status_code=entry.status_code)
-            replay.raw_headers = list(entry.headers)
-            return replay
+            # Reuse the route's normal body parsing, validation and authentication.
+            # The article handler checks permission on the resulting article and
+            # verifies the submitted revision and file before returning the reply.
+            request.state.idempotency_replay = True
+            return await call_next(request)
 
         try:
             response = await call_next(request)

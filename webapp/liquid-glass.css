@@ -673,6 +673,12 @@ html[data-theme="light"] { background-color: #f2f2f2; }
   }
   .product-ui[data-liquid-glass] button[aria-busy="true"] > :is(.compact-action__icon,.compact-action__short) { display: none; }
 }
+/* WebKit can report a blur on floating controls without compositing it.
+   Keep icons readable over a scrolling list even when the filter drops out. */
+@supports (-webkit-backdrop-filter: blur(1px)) {
+  body.product-ui[data-liquid-glass] { --liquid-rail: rgb(36 36 36 / 84%); }
+  [data-theme="light"] body.product-ui[data-liquid-glass] { --liquid-rail: rgb(252 252 252 / 86%); }
+}
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   html[data-theme] body.product-ui[data-liquid-glass] {
     --liquid-lens-face: var(--liquid-lens-solid);

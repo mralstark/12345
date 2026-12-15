@@ -116,8 +116,8 @@ let queuedRender = null;
 let navigationDepth = 0;
 let pendingScreenKey = null;
 let pageLoading = null;
-let disconnectFeed = null;
-function registerFeedCleanup(callback) { disconnectFeed = callback; }
+let disconnectView = null;
+function registerViewCleanup(callback) { disconnectView = callback; }
 let pendingViewInert = null;
 let pendingSectionAction = null;
 function rememberSectionAction(value) { pendingSectionAction = value; }
@@ -204,11 +204,11 @@ function hurryPageTransition(transition) {
   }
   transition.finishing = true;
   const remaining = transition.duration - (transition.animations[0].currentTime || 0);
-  for (const animation of transition.animations) animation.updatePlaybackRate(Math.max(1, remaining / 80));
+  for (const animation of transition.animations) animation.updatePlaybackRate(Math.max(1, remaining / 40));
   clearTimeout(transition.timer);
   transition.timer = setTimeout(() => {
     if (pageTransition === transition) finishPageTransition();
-  }, 135);
+  }, 80);
 }
 function flushNavigation() {
   if (pageTransition || pageSuspended || document.visibilityState === 'hidden') return;
@@ -238,6 +238,17 @@ function showPageLoading() {
     setView('<div class="section-refresh" role="status">Загружаем…</div>' +
       '<div class="section-skeleton" aria-hidden="true"><span></span><span></span><span></span></div>',
     viewGen, {skeleton:true});
+    return;
+  }
+  // Slide the destination shell immediately. Its data can arrive during the
+  // slide, without blocking navigation or starting a second transition.
+  const active = document.querySelector('#tabs .tab--active[data-tab]');
+  if (displayedScreenKey !== destination && displayedPage && active?.dataset.tab === state.tab &&
+      displayedPage.tab === displayedPage.section && !displayedPage.parent) {
+    const label = active.title || active.getAttribute('aria-label');
+    setView('<header class="screen-heading"><h1>' + esc(label) + '</h1></header>' +
+      '<div class="section-skeleton" role="status" aria-label="Загрузка раздела"><span></span><span></span><span></span></div>',
+      viewGen, {skeleton:true, enteringTab:true});
     return;
   }
   node.setAttribute('aria-busy', 'true');
@@ -275,6 +286,15 @@ function makePageGhost(node, backOffset) {
   const page = document.createElement('div');
   page.className = node.className + ' page-ghost__page';
   page.dataset.screen = node.dataset.screen || '';
+  // Offscreen batches cannot enter the vertically clipped outgoing page.
+  // Leave their exact height in place before scrubbing controls and IDs.
+  const blocks = Array.from(node.querySelectorAll('[data-transition-block]'), block =>
+    [block, block.getBoundingClientRect()]);
+  for (const [block, bounds] of blocks) {
+    if (bounds.bottom >= top && bounds.top <= bottom) continue;
+    block.style.height = bounds.height + 'px';
+    block.replaceChildren();
+  }
   // IDs are removed so immediate renderer bindings can only find new nodes.
   // Retain the geometry of the few controls whose layout used an ID selector.
   const geometryProperties = ['display','grid-template-columns','grid-template-rows','gap','flex-direction','flex-grow','flex-shrink','flex-basis','align-items','justify-content',
@@ -312,7 +332,7 @@ function makePageGhost(node, backOffset) {
   cover.innerHTML = '<div class="page-cover__scene"></div>';
   shell.append(page, cover);
   document.body.appendChild(shell);
-  return {shell, cover, backOffset};
+  return {shell, page, cover, backOffset};
 }
 function finishPageTransition() {
   const transition = pageTransition;
@@ -330,27 +350,29 @@ function finishPageTransition() {
   // their turn before executing the next requested navigation.
   Promise.resolve().then(flushNavigation);
 }
-function beginPageTransition(node, ghost, direction, detail) {
+function beginPageTransition(node, ghost, direction, detail, swipe = false) {
   const sign = direction === 'left' ? -1 : 1;
   const width = document.documentElement.clientWidth;
-  const start = 'translate3d(' + (ghost.backOffset ? ghost.backOffset - width : sign * width) + 'px,0,0)';
-  const duration = ghost.backOffset ? Math.max(120, MOTION.dismiss * (1 - ghost.backOffset / width))
+  const start = 'translate3d(' + (ghost.backOffset + sign * width) + 'px,0,0)';
+  const duration = ghost.backOffset ? Math.max(100, (swipe ? MOTION.section : MOTION.dismiss) * (1 - Math.abs(ghost.backOffset) / width))
     : detail ? MOTION.page : MOTION.section;
   const transition = {node,ghost,animations:[],timer:0,duration};
   pageTransition = transition;
   node.dataset.pageTransition = 'incoming';
   node.style.transform = ghost.cover.style.transform = start;
   transition.timer = setTimeout(finishPageTransition, duration + 180);
-  return () => {
-    if (pageTransition !== transition) return;
-    if (motionPreference.matches || pageSuspended || document.visibilityState === 'hidden') { finishPageTransition(); return; }
-    const frames = [{transform:start}, {transform:'translate3d(0,0,0)'}];
-    transition.animations = [ghost.cover, node].map(surface => animateSurface(surface, frames,
-      {duration, easing:sectionEasing, fill:'forwards'})).filter(Boolean);
-    if (!transition.animations.length) { finishPageTransition(); return; }
-    if (queuedNavigation) hurryPageTransition(transition);
-    Promise.all(transition.animations.map(animation => animation.finished.catch(() => {}))).then(() => { if (pageTransition === transition) finishPageTransition(); });
-  };
+  const frames = [{transform:start}, {transform:'translate3d(0,0,0)'}];
+  transition.animations = [ghost.cover, node].map(surface => animateSurface(surface, frames,
+    {duration, easing:sectionEasing, fill:'forwards'})).filter(Boolean);
+  if (swipe) {
+    const outgoing = animateSurface(ghost.page, [
+      {transform:'translate3d(0,0,0)'}, {transform:'translate3d(' + (-sign * width - ghost.backOffset) + 'px,0,0)'}
+    ], {duration, easing:sectionEasing, fill:'forwards'});
+    if (outgoing) transition.animations.push(outgoing);
+  }
+  if (!transition.animations.length) { finishPageTransition(); return; }
+  if (queuedNavigation) hurryPageTransition(transition);
+  Promise.all(transition.animations.map(animation => animation.finished.catch(() => {}))).then(() => { if (pageTransition === transition) finishPageTransition(); });
 }
 window.addEventListener('resize', finishPageTransition, {passive:true});
 document.addEventListener('visibilitychange', () => {
@@ -455,11 +477,12 @@ function associateFieldLabels(root) {
   });
 }
 
-function setView(html, gen, {skeleton = false, failed = false, direction = '', detail = false} = {}) {
+function setView(html, gen, {skeleton = false, enteringTab = false, failed = false, direction = '', detail = false} = {}) {
   if (sessionRenderingInvalidated || (gen !== undefined && gen !== viewGen)) throw STALE_RENDER;
-  if (disconnectFeed) { disconnectFeed(); disconnectFeed = null; }
-  finishStartup();
+  if (disconnectView) { disconnectView(); disconnectView = null; }
+  finishStartup(failed);
   const node = view();
+  const swipe = enteringTab && node.hasAttribute('data-tab-swipe');
   const backOffset = takeBackOffset(node);
   const sections = state.me && gen !== undefined ? tabsConfig() : [];
   const page = currentPage();
@@ -477,10 +500,10 @@ function setView(html, gen, {skeleton = false, failed = false, direction = '', d
   else if (screenChanged || node.dataset.skeleton === 'true') restoreTop = screenPositions.get(nextScreenKey) || 0;
   const returnViewFocus = screenChanged && (node.contains(document.activeElement) || pendingViewInert?.hadFocus);
   clearPageLoading();
-  const canSlide = direction && !skeleton && displayedScreenKey && displayedScopeKey === nextScopeKey && node.children.length &&
+  const canSlide = direction && (!skeleton || enteringTab) && displayedScreenKey && displayedScopeKey === nextScopeKey && node.children.length &&
     !node.dataset.skeleton && !motionPreference.matches && !pageSuspended &&
     document.visibilityState !== 'hidden' && typeof node.animate === 'function';
-  const ghost = canSlide ? makePageGhost(node, direction === 'left' ? backOffset : 0) : null;
+  const ghost = canSlide ? makePageGhost(node, swipe || direction === 'left' ? backOffset : 0) : null;
   disposeMessengerScreen({preserveView:Boolean(ghost)});
   scrollTrackingPaused = true;
   displayedScreenKey = nextScreenKey;
@@ -502,7 +525,7 @@ function setView(html, gen, {skeleton = false, failed = false, direction = '', d
   const region = state.cabinetMode === 'region' && state.me?.regions?.find(r => r.id === state.regionId);
   const context = region && !skeleton
     ? '<span class="screen-region">' + esc([region.name, state.me.cell?.name].filter(Boolean).join(' · ')) + '</span>' : '';
-  const homeActions = state.me && state.cabinetMode === 'personal' && state.tab === 'home' ? workQueueHtml() : '';
+  const homeActions = !skeleton && state.me && state.cabinetMode === 'personal' && state.tab === 'home' ? workQueueHtml() : '';
   const profileLink = homeActions
     ? '<button class="home-profile" type="button" title="Профиль" data-section-go="profile"><span class="sr-only">Открыть профиль </span>' +
       profileAvatar(null, state.me.full_name) + '</button>'
@@ -536,14 +559,15 @@ function setView(html, gen, {skeleton = false, failed = false, direction = '', d
       }
     });
   }
-  const startMotion = ghost ? beginPageTransition(node, ghost, direction, detail) : null;
+  if (ghost) beginPageTransition(node, ghost, direction, detail, swipe);
   restoreScreenPosition(nextScreenKey, gen, restoreTop, () => {
     if (returnViewFocus && document.activeElement === document.body && !document.body.classList.contains('has-modal')) {
       if (!node.hasAttribute('tabindex')) node.tabIndex = -1;
       node.focus({preventScroll:true});
     }
-    if (startMotion) startMotion();
   });
+  // A nested panel may finish loading after the first scroll restoration.
+  return restoreTop;
 }
 
 function currentPage() {
@@ -592,7 +616,7 @@ function on(selector, event, handler, root) {
 export {
   MOTION, STALE_RENDER, animateSurface, associateFieldLabels, cabinetSections,
   displayedScreenKey, finishPageTransition, getViewportTopInset, invalidateSessionRendering, loadScreenModule, motionPreference, on, pageTransition,
-  pendingSectionAction, pendingViewInert, registerFeedCleanup, rememberSectionAction,
+  pendingSectionAction, pendingViewInert, registerViewCleanup, rememberSectionAction,
   requestNavigation, screenKey, screenScopeKey, setView, showPageLoading,
   slideContent, startRender, stopMotion,
   viewGen

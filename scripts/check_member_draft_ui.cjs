@@ -19,6 +19,9 @@ async function walkthrough(browser, telegram, width) {
   const page = await context.newPage();
   page.setDefaultTimeout(7500);
   const errors = [], writes = [], checks = [];
+  const pages = [];
+  let revoked = false;
+  let delayed;
   let releaseFirstSave, releasePurchases;
   const people = Array.from({ length: 42 }, (_, index) => {
     const status = statuses[index % 2];
@@ -55,11 +58,23 @@ async function walkthrough(browser, telegram, width) {
     else if (url.pathname === '/api/tasks/assignees') result = { items: [] };
     else if (url.pathname === '/api/members' && method === 'GET') {
       const { searchParams } = url;
-      const items = people.filter(row => row.full_name.toLowerCase().includes((searchParams.get('q') || '').toLowerCase())
+      if (revoked) return route.fulfill({ status:403, json:{detail:'Нет доступа к составу'} });
+      const matches = people.filter(row => row.full_name.toLowerCase().includes((searchParams.get('q') || '').toLowerCase())
         && (!searchParams.get('status') || row.status === searchParams.get('status'))
         && (searchParams.get('new_purchases') !== 'true' || row.id === 2));
-      result = { items, new_purchases: 2, total: people.length, counts: statuses.map(s => ({ status: s.value, label: s.label,
+      const limit = Number(searchParams.get('limit'));
+      assert(limit && ['summary','options'].includes(searchParams.get('view')));
+      const start = Number(searchParams.get('after') || 0);
+      const items = matches.slice(start,start+limit).map(({id,full_name,status_label}) => ({id,full_name,status_label}));
+      const next = start+limit < matches.length ? String(start+limit) : null;
+      pages.push({start,limit,query:searchParams.get('q')});
+      if (start && delayed) await delayed;
+      result = { items, next_after:next, has_more:Boolean(next), new_purchases: 2, total: people.length, counts: statuses.map(s => ({ status: s.value, label: s.label,
         count: people.filter(p => p.status === s.value).length })) };
+    } else if (/^\/api\/members\/\d+$/.test(url.pathname) && method === 'GET') {
+      if (revoked) return route.fulfill({ status:403, json:{detail:'Нет доступа к составу'} });
+      assert.equal(url.searchParams.get('region_id'),'1');
+      result = people.find(record => record.id === Number(url.pathname.split('/').at(-1)));
     } else if (url.pathname === '/api/members/31/shop-purchases' && method === 'GET') {
       const status = await new Promise(resolve => { releasePurchases = resolve; });
       return route.fulfill({status, json:status === 200 ? {items:[]} : {detail:'Не удалось открыть покупки'}});
@@ -205,7 +220,16 @@ async function walkthrough(browser, telegram, width) {
 
     await page.locator('#addMember').tap();
     const newName = 'Контрольная Дарья Учебная';
+    await page.locator('#mName').fill('12345');
+    await page.locator('#mSave').tap();
+    await page.locator('#mNameError').waitFor();
+    assert.equal(writes.filter(w => w.method === 'POST').length, 0);
     await page.locator('#mName').fill(newName);
+    await page.locator('#mPhone').fill('1234');
+    await page.locator('#mSave').tap();
+    await page.locator('#mPhoneError').waitFor();
+    assert.equal(writes.filter(w => w.method === 'POST').length, 0);
+    await page.locator('#mPhone').clear();
     await page.locator('#modalCloseX').tap();
     const added = await checkPrompt('add-close', '#mName', newName);
     if (added) {
@@ -231,6 +255,54 @@ async function walkthrough(browser, telegram, width) {
       assert.equal(await search.inputValue(), 'Контрольная');
       assert.match(await filter.innerText(), /Все · 43/);
     }
+    // Narrow roster rows on page two must fetch an authorized, current card.
+    const name = "О'Коннор Юлия <Участник> & «Отделение»";
+    for (let id=44; id<=122; id++) people.push({
+      id, status:'activist', status_label:statuses[0].label, region_id:1, cell_id:7,
+      full_name:id===76 ? name : 'Другой Участник ' + id, comment:'Учебный комментарий ' + id,
+    });
+    await search.fill('');
+    const more = page.locator('#membersMore');
+    await more.waitFor();
+    assert.equal(await page.locator('[data-member]').count(),50);
+    await more.tap();
+    const second = page.locator('[data-member="76"]');
+    await second.waitFor();
+    assert.equal(await page.locator('[data-member]').count(),100);
+    assert.equal(await second.locator('.row__title').innerText(),name);
+    assert.equal(await second.locator('.row__title > *').count(),0);
+    await second.scrollIntoViewIfNeeded();
+    const pageTwoTop = await page.evaluate(()=>scrollY);
+    await second.tap();
+    assert.equal(await page.locator('#mName').inputValue(),name);
+    assert.equal(await page.locator('#mComment').inputValue(),'Учебный комментарий 76');
+    await page.locator('#mClose').tap();
+    await page.locator('#modal').waitFor({state:'detached'});
+    assert(Math.abs(await page.evaluate(()=>scrollY)-pageTwoTop)<=2);
+    let releasePage;
+    delayed = new Promise(resolve=>{ releasePage=resolve; });
+    const latePage = page.waitForResponse(r=>new URL(r.url()).searchParams.get('after')==='100');
+    try {
+      await more.tap();
+      await search.fill("О'Коннор");
+      await page.waitForFunction(()=>document.querySelectorAll('[data-member]').length===1);
+    } finally { releasePage(); delayed=null; }
+    await latePage;
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    assert.equal(await page.locator('[data-member]').count(),1,'Late response must not replace the filter');
+    assert.equal(pages.at(-1).start,0);
+    assert.equal(pages.at(-1).limit,50);
+    assert(await more.isHidden());
+    await search.fill('');
+    await more.waitFor();
+    await more.tap();
+    await second.waitFor();
+    revoked=true;
+    if (telegram) await more.tap(); else await second.tap();
+    await page.locator('#rosterReload').waitFor();
+    assert.equal(await page.locator('[data-member], #mComment, #memberSearch').count(),0);
+    assert(!(await page.locator('body').innerText()).includes(name));
+    checks.push({stage:'second-page-filter-return-and-revocation', guarded:true});
     assert.deepEqual(errors, []);
     return { host, viewport, fontPercent: 125, keyboardViewportHeight: 470, checks,
       purchaseQueue: {newPurchases:2, visibleMembers:purchaseMembers.length}, listScroll: { before: top, after: returnedTop },

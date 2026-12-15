@@ -283,12 +283,16 @@ async def test_event_budget_plan_vs_fact_and_attendance(client, world):
     assert card["fact_expense"] == 250000
     assert card["budget_diff"] == 50000
 
-    attendance = await client.put(
-        f"/api/events/{event['id']}/attendance", json={"member_ids": [member["id"]]}
-    )
+    attendance_url = f"/api/events/{event['id']}/attendance"
+    attendance = await client.put(attendance_url, json={
+        "changes": [{"member_id": member["id"], "previous": None, "attended": True}]
+    })
     assert attendance.json()["attended"] == [member["id"]]
 
-    unmark = await client.put(f"/api/events/{event['id']}/attendance", json={"member_ids": []})
+    assert (await client.put(attendance_url, json={"member_ids": []})).status_code == 409
+    unmark = await client.put(attendance_url, json={
+        "changes": [{"member_id": member["id"], "previous": True, "attended": False}]
+    })
     assert unmark.json()["attended"] == []
 
 

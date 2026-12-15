@@ -190,6 +190,9 @@ async def test_publish_retry_with_same_key_sends_only_once(client, world, monkey
     retry=await client.post(path,json={'revision':a['revision']},headers=headers)
     assert first.status_code==retry.status_code==200
     assert first.json()['id']==retry.json()['id']
+    changed=await client.post(path,json={'revision':a['revision'] + 1},headers=headers)
+    assert changed.status_code==409 and 'id' not in changed.json()
+    assert (await client.post(path,json={'revision':a['revision']},headers=headers)).json()==first.json()
     assert sent==[first.json()['id']]
 
 

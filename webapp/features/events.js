@@ -1,4 +1,5 @@
 import { bindCardActions, copyCardLink } from '../ui/card-actions.js';
+import { memberOptions } from '../core/member-options.js';
 import { feedback as tactileFeedback } from '../platform/experience.js';
 import {
   enterMessenger, messengerOwner, needRegion, renderTab, state, tabIcon,
@@ -1250,16 +1251,32 @@ async function saveEventChange(key, path, options, fields) {
 }
 
 const attendanceDrafts = new Map();
-function attendanceModal(event, back, saved) {
+function attendanceModal(event, back, saved, notice = '') {
   const key = eventWriteKey(event);
   if (eventWritePending(key)) return;
   const draft = attendanceDrafts.get(key);
-  const checked = new Set(draft?.ids || event.attended_member_ids);
+  const confirmed = new Set(event.attended_member_ids);
+  const declined = new Set(event.declined_member_ids);
+  const previous = id => confirmed.has(id) ? true : declined.has(id) ? false : null;
+  const checked = new Set(confirmed);
+  const initialTotal = event.total_attendees ?? null;
+  const conflicts = new Set();
+  // Restore only edits. A draft can outlive both a roster change and a new RSVP.
+  for (const change of draft?.changes || []) {
+    const id = change.member_id;
+    if (previous(id) !== change.previous && previous(id) !== change.attended) conflicts.add(id);
+    else if (change.attended) checked.add(id);
+    else checked.delete(id);
+  }
+  const totalConflict = draft?.total != null && draft.previousTotal !== initialTotal;
+  const totalValue = !totalConflict && draft?.total != null ? draft.total : initialTotal;
+  if (!notice && (conflicts.size || totalConflict)) notice = 'Данные изменились. Проверьте обновлённые поля.';
   modal('Участники · ' + event.title,
-    (draft ? '<p class="row__sub" role="status">Черновик восстановлен</p>' : '') +
+    (notice ? '<p class="row__sub" role="alert">' + esc(notice) + '</p>' :
+      draft ? '<p class="row__sub" role="status">Черновик восстановлен</p>' : '') +
     '<div class="field"><label for="attTotal">Всего посетителей, включая гостей</label>' +
     '<input id="attTotal" type="text" inputmode="numeric" maxlength="7" placeholder="Например, 60" value="' +
-    esc(draft?.total ?? event.total_attendees ?? '') + '" /></div>' +
+    esc(totalValue ?? '') + '" /></div>' +
     (event.members.length ? '<div class="field tasks-search attendance-search">' + tabIcon('search') +
       '<input id="attSearch" type="search" aria-label="Поиск по ФИО" placeholder="Поиск по ФИО" aria-controls="attList"></div>' : '') +
     '<p id="attCount" class="row__sub" role="status"></p>' +
@@ -1267,7 +1284,9 @@ function attendanceModal(event, back, saved) {
     event.members.map((member) =>
       '<label data-name="' + esc(member.full_name.toLocaleLowerCase('ru').replace(/ё/g,'е')) + '">' +
       '<input type="checkbox" value="' + member.id + '"' + (checked.has(member.id) ? ' checked' : '') + ' />' +
-      '<span>' + esc(member.full_name) + ' <span class="badge">' + esc(member.status_label) + '</span></span></label>').join('') +
+      '<span>' + esc(member.full_name) + ' <span class="badge">' + esc(member.status_label) + '</span>' +
+      (conflicts.has(member.id) ? '<span class="row__sub"> · ' +
+        (declined.has(member.id) ? 'Не идёт' : 'Ответ снят') + '</span>' : '') + '</span></label>').join('') +
     '</div>' +
     '<div class="btn-row"><button class="btn" id="attSave">Сохранить</button>' +
     '<button class="btn btn--ghost" id="attClose">К событию</button></div>',
@@ -1277,11 +1296,23 @@ function attendanceModal(event, back, saved) {
       const roster = originDialog.querySelector('#attList');
       const labels = [...roster.querySelectorAll('label')];
       const summary = originDialog.querySelector('#attCount');
-      const idsNow = () => Array.from(originDialog.querySelectorAll('#attList input:checked'), el => Number(el.value));
+      const inputs = [...roster.querySelectorAll('input')];
       const count = originDialog.querySelector('#attTotal');
-      const remember = () => attendanceDrafts.set(key, {ids:idsNow(),total:count.value});
+      const remember = () => {
+        const changes = [];
+        for (const field of inputs) {
+          const id = Number(field.value);
+          if (field.checked !== confirmed.has(id)) {
+            changes.push({member_id:id, previous:previous(id), attended:field.checked});
+          }
+        }
+        const total = count.value === String(initialTotal ?? '') ? undefined : count.value;
+        if (changes.length || total != null) attendanceDrafts.set(key, {changes, total, previousTotal:initialTotal});
+        else attendanceDrafts.delete(key);
+      };
+      if (draft) remember();
       const updateCount = () => {
-        const selected = 'Отмечено ' + idsNow().length + ' из ' + labels.length;
+        const selected = 'Отмечено ' + inputs.filter(field => field.checked).length + ' из ' + labels.length;
         summary.textContent = !labels.length ? 'В отделении пока нет участников' :
           roster.hidden ? 'Никого не нашли. ' + selected : selected;
       };
@@ -1301,23 +1332,47 @@ function attendanceModal(event, back, saved) {
       document.getElementById('attClose').onclick = back;
       submitOnce(document.getElementById('attSave'), 'Сохраняю…', async () => {
         const actionCheckpoint = pendingUiCheckpoint();
-        const ids = idsNow();
-        const submittedDraft = attendanceDrafts.get(key);
         const total = parseHeadcount(count);
         if (total === undefined) return;
+        remember();
+        const submittedDraft = attendanceDrafts.get(key);
+        const changes = submittedDraft?.changes || [];
+        const body = changes.length ? {changes} : {};
+        if (total !== initialTotal) {
+          body.previous_total_attendees = initialTotal;
+          body.total_attendees = total;
+        }
+        if (!Object.keys(body).length) {
+          attendanceDrafts.delete(key);
+          back();
+          return;
+        }
+        const current = () => isCurrentDialog(originDialog) && isUiCheckpointCurrent(actionCheckpoint);
         try {
           const result = await saveEventChange(key, '/events/' + event.id + '/attendance',
-            {method:'PUT', body:{member_ids:ids, total_attendees:total}}, [count, ...originDialog.querySelectorAll('#attList input')]);
+            {method:'PUT', body}, [count, ...inputs]);
           if (attendanceDrafts.get(key) === submittedDraft) attendanceDrafts.delete(key);
           event.attended_member_ids = result.attended;
-          event.total_attendees = total;
-          if (!isCurrentDialog(originDialog) || !isUiCheckpointCurrent(actionCheckpoint)) return;
+          event.declined_member_ids = result.declined_member_ids;
+          event.total_attendees = result.total_attendees;
+          if (!current()) return;
+          const accepted = new Set(result.attended);
+          const applied = changes.filter(item => accepted.has(item.member_id) === item.attended).length;
           tactileFeedback('success');
-          saved(result.attended.length < ids.length
-            ? 'Сохранено отметок — ' + result.attended.length + ' из ' + ids.length
+          saved(applied < changes.length
+            ? 'Сохранено отметок — ' + applied + ' из ' + changes.length
             : 'Посещаемость сохранена');
         } catch (error) {
-          if (isCurrentDialog(originDialog) && isUiCheckpointCurrent(actionCheckpoint)) fail(error, originDialog.querySelector('#attSave'));
+          if (!current()) return;
+          if (error.status !== 409) return fail(error, originDialog.querySelector('#attSave'));
+          try {
+            const fresh = await saveEventChange(key, '/events/' + event.id, {cache:'no-store'}, [count, ...inputs]);
+            if (!current()) return;
+            Object.assign(event, fresh);
+            attendanceModal(event, back, saved, 'Данные изменились. Проверьте отметки и число посетителей.');
+          } catch (refreshError) {
+            if (current()) fail(refreshError, originDialog.querySelector('#attSave'));
+          }
         }
       });
     }, back);
@@ -1338,7 +1393,7 @@ async function eventForm(event, prefillDate, back = closeModal) {
   const checkpoint = pendingUiCheckpoint();
   let members, cellsData;
   try {
-    [members,cellsData] = await Promise.all([api('/members?region_id=' + state.regionId),
+    [members,cellsData] = await Promise.all([memberOptions(state.regionId, () => isUiCheckpointCurrent(checkpoint)),
       state.me.role !== 'cell_leader' ? api('/cells?region_id=' + state.regionId) : {items:[]}]);
   } catch (error) { if (isUiCheckpointCurrent(checkpoint)) fail(error); return; }
   if (!isUiCheckpointCurrent(checkpoint)) return;
@@ -1439,7 +1494,7 @@ async function eventForm(event, prefillDate, back = closeModal) {
           cell_id: evCellEl ? (evCellEl.value ? Number(evCellEl.value) : null) : undefined,
           status: document.getElementById('evStatus').value,
           planned_budget: plannedBudget,
-          total_attendees: total,
+          total_attendees: event && total === (event.total_attendees ?? null) ? undefined : total,
           is_recurring: Boolean(rule),
           recurrence_rule: rule || null,
           recurrence_until: rule ? document.getElementById('evUntil').value || null : null,

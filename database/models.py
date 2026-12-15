@@ -28,7 +28,9 @@ from sqlalchemy import (
     true,
     text,
 )
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
+
+from utils.university_names import university_key
 
 from database.protected_fields import protected
 from database.base import Base
@@ -350,10 +352,15 @@ class University(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     name: Mapped[str] = mapped_column(String(255), unique=True)
-    # Регион/город, к которому относится вуз — для фильтрации при регистрации
-    # (человек выбрал отделение, видит только вузы этого города). Nullable:
-    # задел на будущие регионы без готового списка и на старые записи каталога,
-    # которые ещё предстоит сопоставить (scripts/migrate_university_region.py).
+    # Older writers can omit this column. The upgrade rebuilds their keys.
+    name_key: Mapped[str | None] = mapped_column(Text, unique=True, index=True, nullable=True)
+
+    @validates("name")
+    def update_name_key(self, _field, name: str) -> str:
+        self.name_key = university_key(name)
+        return name
+
+    # Регион управляет каталогом. При регистрации место учёбы выбирают глобально.
     region_id: Mapped[int | None] = mapped_column(ForeignKey("regions.id"), nullable=True, index=True)
     # Архивный вуз остаётся у уже привязанных участников, но больше не
     # предлагается при регистрации и редактировании состава.
@@ -575,6 +582,14 @@ class Transaction(Base):
     author: Mapped["User | None"] = relationship()
 
 
+class EventCreateReceipt(Base):
+    """Keep the original request claimed even if its event is removed."""
+
+    __tablename__ = "event_create_receipts"
+    request_ref: Mapped[str] = mapped_column(String(64), primary_key=True)
+    signature: Mapped[str] = mapped_column(String(97))
+
+
 class Event(Base):
     __tablename__ = "events"
     __table_args__ = (
@@ -583,6 +598,9 @@ class Event(Base):
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    create_request_ref: Mapped[str | None] = mapped_column(
+        ForeignKey("event_create_receipts.request_ref"), unique=True, index=True, nullable=True,
+    )
     region_id: Mapped[int] = mapped_column(ForeignKey("regions.id"), index=True)
     # None — мероприятие регионально-городское, не привязано к вузу.
     cell_id: Mapped[int | None] = mapped_column(ForeignKey("university_cells.id"), nullable=True, index=True)
@@ -1005,6 +1023,25 @@ class NewsComment(Base):
     post: Mapped["NewsPost"] = relationship(back_populates="comments")
 
 
+class ReminderDelivery(Base):
+    """Short-lived reminder reservations. Confirmed receipts stay on the source."""
+
+    __tablename__ = "reminder_deliveries"
+    __table_args__ = (
+        CheckConstraint("state IN ('pending','leased','sending','failed','unknown')", name="ck_reminder_delivery_state"),
+        Index("ix_reminder_deliveries_state_expiry", "state", "lease_until"),
+    )
+
+    # No message, identity, phone, title or recipient address in the queue.
+    delivery_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(16))
+    state: Mapped[str] = mapped_column(String(12))
+    lease: Mapped[str] = mapped_column(String(32))
+    lease_until: Mapped[int] = mapped_column(BigInteger)
+    created_at: Mapped[int] = mapped_column(BigInteger)
+    last_seen: Mapped[int] = mapped_column(BigInteger, index=True)
+
+
 class BirthdayNotice(Base):
     """Отметка «поздравление по этому человеку за этот год уже отправлено» —
     чтобы перезапуск бота в течение дня не слал уведомление второй раз."""
@@ -1044,6 +1081,8 @@ class MembershipApplication(Base):
     # Ячейка Братства выбирается отдельно от места учёбы: вуз может быть в
     # другом городе или обучение может быть заочным.
     cell_id: Mapped[int | None] = mapped_column(ForeignKey("university_cells.id"), nullable=True, index=True)
+    # NULL сохраняется только у старых анкет, в которых выбор не фиксировался.
+    cell_choice: Mapped[str | None] = mapped_column(String(8), nullable=True)
     telegram_id: Mapped[int | None] = mapped_column(protected("membership_applications", "telegram_id"), index=True, nullable=True)
     external_identity_id: Mapped[int | None] = mapped_column(ForeignKey("external_identities.id"), nullable=True)
     full_name: Mapped[str] = mapped_column(protected("membership_applications", "full_name"))

@@ -14,7 +14,7 @@ import {
   screenKey, startRender, stopMotion,
   viewGen
 } from "../core/navigation.js";
-import { installBackSwipe } from "./gestures.js";
+import { installNavigationSwipe } from "./gestures.js";
 import {
   backFromReport
 } from "../core/report-navigation.js";
@@ -178,22 +178,29 @@ if (telegramBack) telegramBack.onClick(() => {
   if (action) action();
 });
 
-if (tg?.initData) installBackSwipe(source => {
+installNavigationSwipe(source => {
   const layer = backLayers.at(-1);
   const article = source.closest('.article-overlay');
   const room = source.closest('.chat-open .chat-room');
   const surface = article || room || view();
   const action = currentBackAction();
-  if (!action || !surface.contains(source) || Boolean(layer) !== Boolean(article || room)) return;
+  const background = source === document.body && !layer;
+  if ((!background && !surface.contains(source)) || Boolean(layer) !== Boolean(article || room)) return;
   if (article && !article.querySelector('#articleBack')) return;
-  // Never swipe out of a form, the feed search, or an embedded course player.
-  if (!layer && !['shop','person','reports','funding','dashboard'].includes(state.tab)) return;
+  // Detail views and open conversations own Back. Only a top-level screen
+  // matching an actual dock destination can turn into an adjacent tab.
+  const back = tg?.initData && (layer || ['shop','person','reports','funding','dashboard'].includes(state.tab))
+    ? action : null;
+  const active = !layer && (!action || state.tab === 'dashboard') &&
+    document.querySelector('#tabs button.tab--active[data-tab]');
+  const tab = active && active.dataset.tab === state.tab ? active : null;
+  if (!back && !tab) return;
   const checkpoint = pendingUiCheckpoint();
   const current = () => isUiCheckpointCurrent(checkpoint) && backLayers.at(-1) === layer &&
     surface.isConnected && !surface.closest('[inert], [hidden], [aria-busy="true"]') &&
     !document.hidden && !pageTransition && !document.querySelector('.modal-backdrop, .viewer') &&
     state.me && displayedScreenKey === screenKey();
-  return current() ? {surface, current, back:action} : null;
+  return current() ? {surface, current, back, tab} : null;
 });
 
 function scaledDimmerColor(color, scale) {

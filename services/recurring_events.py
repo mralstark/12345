@@ -48,7 +48,16 @@ def next_occurrence(current: date, rule: str) -> date:
 
 
 async def materialize_event(session: AsyncSession, template: Event, today: date | None = None) -> list[Event]:
-    """Досоздаёт недостающие повторы шаблона до горизонта. Идемпотентна."""
+    """Фоновый запуск фиксирует повторы каждого шаблона отдельно."""
+    created = await stage_occurrences(session, template, today)
+    if created:
+        await session.commit()
+        logger.info("Повторяющееся мероприятие #%s: создано записей — %s", template.id, len(created))
+    return created
+
+
+async def stage_occurrences(session: AsyncSession, template: Event, today: date | None = None) -> list[Event]:
+    """Добавляет даты в транзакцию вызывающего кода без промежуточного коммита."""
     if not template.is_recurring or template.recurrence_rule not in RECURRENCE_RULES:
         return []
 
@@ -100,9 +109,6 @@ async def materialize_event(session: AsyncSession, template: Event, today: date 
         # lets only one of their writers claim each next occurrence.
         created.extend((await session.scalars(statement)).all())
 
-    await session.commit()
-    if created:
-        logger.info("Повторяющееся мероприятие #%s: создано записей — %s", template.id, len(created))
     return created
 
 

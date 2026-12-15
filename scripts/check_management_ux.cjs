@@ -24,8 +24,10 @@ const responses = {
   '/api/auth/options': {vk:false},
   '/api/auth/browser/status': {authenticated:true},
   '/api/me': {id:1, role:'superuser', roles:['superuser'], full_name:'Учебный Администратор',
-    regions, editable_region_ids:[1,2], has_personal_cabinet:false, funding_enabled:true, counters:{}},
+    regions, editable_region_ids:[1,2], is_supervisor:true, has_personal_cabinet:false, funding_enabled:true, counters:{}},
   '/api/analytics/regions': snapshot,
+  '/api/news': {items:[],can_post:false,reaction_set:[]},
+  '/api/academy/books': {items:[]},
   '/api/dashboard': {members:{total:1, by_status:[memberStatus]}, finance:{balance:0},
     birthdays:[{full_name:'Анна Тестова',date:'2026-12-18',turns:24}], upcoming_events:[]},
   '/api/members': {total:1, counts:[memberStatus], items:[{id:12, full_name:'Анна Тестова',
@@ -45,6 +47,10 @@ async function check(browser, width) {
   const page = await context.newPage();
   page.setDefaultTimeout(7500);
   const errors = [], writes = [], files = [];
+  const edits = [];
+  const pending = {id:34, full_name:'Учебная Анна', phone:'+442079460958', birth_date:'2000-02-29',
+    region_name:'Москва', status_label:'Академист', faculty:'Исторический'};
+  let tulaAvailable = true;
   let releaseFile;
   const fileRequested = new Promise(resolve => { releaseFile = resolve; });
   page.on('pageerror', error => errors.push(error.message));
@@ -52,6 +58,18 @@ async function check(browser, width) {
     const request = route.request(), url = new URL(request.url());
     if (url.origin !== origin) return route.abort();
     const key = url.pathname;
+    if (key === '/api/applications/pending') return route.fulfill({json:{items:[pending]}});
+    if (key === '/api/applications/34' && request.method() === 'PATCH') {
+      edits.push(request.postDataJSON());
+      Object.assign(pending, edits.at(-1));
+      return route.fulfill({json:pending});
+    }
+    if (!tulaAvailable && key === '/api/me') {
+      return route.fulfill({json:{...responses[key], regions:[regions[0]], editable_region_ids:[1]}});
+    }
+    if (!tulaAvailable && key === '/api/analytics/regions') {
+      return route.fulfill({json:{...snapshot, items:[snapshot.items[0]]}});
+    }
     if (key === '/api/finance/transactions' && request.method() === 'POST') {
       writes.push(request.postDataJSON());
       return route.fulfill({json:{id:4}});
@@ -113,6 +131,12 @@ async function check(browser, width) {
     await page.locator('[data-tab="analytics"]').click();
     await row.locator('button').click();
     await page.getByText('Состав по статусам', {exact:true}).waitFor();
+    const regionBack = page.locator('#backToManagement');
+    assert.equal(await regionBack.textContent(), 'К аналитике');
+    await regionBack.click();
+    await row.waitFor();
+    await row.locator('button').click();
+    await page.getByText('Состав по статусам', {exact:true}).waitFor();
     assert.match(await page.locator('.dashboard-birthdays').innerText(), /24\sгода/);
     const [filtered] = await Promise.all([
       page.waitForRequest(r => new URL(r.url()).pathname === '/api/members'),
@@ -124,6 +148,12 @@ async function check(browser, width) {
     assert.match(await birthDate.textContent(), /18\.12\.2002/);
     assert(await birthDate.evaluate(node => node.getClientRects().length === 1));
     await shot('members-filtered');
+    await openAccountAction(page,'profile');
+    await page.locator('#profileAppearance').waitFor();
+    await openAccountAction(page,'management');
+    await birthDate.waitFor();
+    assert.equal(await page.locator('#view .screen-region').textContent(),'Тула');
+    assert.equal(await regionBack.textContent(),'К аналитике');
     await section('cells','[data-cell="7"]');
     const cell = page.locator('[data-cell="7"]');
     assert.match(await cell.innerText(), /17 человек в составе/);
@@ -186,6 +216,60 @@ async function check(browser, width) {
     await page.locator('#rpPeriod').selectOption('year');
     assert.equal(await page.locator('#rpDownload').count(), 0);
     assert.equal(await pdf.innerText(), 'Скачать PDF');
+    await openAccountAction(page,'personal');
+    await page.locator('.feed-empty').waitFor();
+    await openAccountAction(page,'management');
+    await page.locator('#rpKind').waitFor();
+    assert.equal(await page.locator('#rpRegion').inputValue(), '2');
+    assert.equal(await page.locator('#rpKind').inputValue(), 'region');
+    assert.equal(await page.locator('#rpPeriod').inputValue(), 'year');
+    assert.equal(await page.locator('#reportBack').getAttribute('aria-label'), 'К операциям');
+    await page.locator('#reportBack').click();
+    await page.locator('#financeOverview .management-metrics').waitFor();
+    assert.equal(await regionBack.textContent(),'К аналитике');
+    await regionBack.click();
+    await row.waitFor();
+    // A refreshed account can lose its former region while the user is away.
+    await row.locator('button').click();
+    await page.getByText('Состав по статусам', {exact:true}).waitFor();
+    await openAccountAction(page,'profile');
+    await page.locator('#profileAppearance').waitFor();
+    tulaAvailable = false;
+    await section('character','.academy-materials');
+    const from = requests.length;
+    await openAccountAction(page,'management');
+    await page.locator('#view tr[data-region="1"]').waitFor();
+    assert.equal(await row.count(),0);
+    assert(!requests.slice(from).includes('/api/dashboard'));
+    await section('applications','[data-edit-application="34"]');
+    const edit = page.locator('[data-edit-application="34"]');
+    const saveApplication = page.locator('#aeSave');
+    const phone = page.locator('#aePhone');
+    await edit.click();
+    assert.equal(await phone.inputValue(),'+442079460958');
+    await phone.focus();
+    await page.locator('#aeFaculty').fill('Новый факультет');
+    await saveApplication.click();
+    await page.getByText('ВУЗ не указан · Новый факультет').waitFor();
+    assert.deepEqual(edits,[{faculty:'Новый факультет'}]);
+    await edit.click();
+    await phone.fill('+79000000001');
+    await page.locator('#aeClose').click();
+    await edit.click();
+    assert.equal(await phone.inputValue(),'+442079460958');
+    await saveApplication.click();
+    await edit.click();
+    await phone.fill('+81 312 345 678');
+    await page.locator('#aeFaculty').focus();
+    assert.equal(await phone.inputValue(),'+81 312 345 678');
+    await saveApplication.click();
+    await page.getByText('+81 312 345 678',{exact:false}).first().waitFor();
+    await edit.click();
+    await page.locator('#aeName').fill('12345');
+    await saveApplication.click();
+    await page.locator('#aeNameError').waitFor();
+    assert.deepEqual(edits,[{faculty:'Новый факультет'},{phone:'+81 312 345 678'}]);
+    await page.locator('#aeClose').click();
     assert.deepEqual(errors, []);
   } catch (error) {
     await shot('interrupted');
