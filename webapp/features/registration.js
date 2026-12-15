@@ -7,7 +7,7 @@ import {
   universityNameProblem
 } from "../core/http.js";
 import {
-  applyDateMask, applyPhoneMask, birthDateProblem, compactAction, esc, fail, fieldError,
+  applyDateMask, applyPhoneMask, validContactPhone, birthDateProblem, compactAction, esc, fail, fieldError,
   toast
 } from "../ui/format.js";
 import {
@@ -95,25 +95,25 @@ async function renderRegisterView(gen, prefillRegionId) {
     '<div class="field-hint" id="rPhoneStatus" role="status">Номер ещё не подтверждён</div>' +
     '<div id="rPhoneChat" class="btn-row" hidden><a class="btn btn--ghost" id="rPhoneBot" href="https://t.me/academist_lk_bot" target="_blank" rel="noopener noreferrer">Открыть чат с ботом</a><button type="button" class="btn btn--ghost" id="rPhoneCheck">Проверить номер</button></div></div>' +
     '<button class="btn" type="button" id="rPhoneNext" hidden>Продолжить</button>' +
-    '<div id="rDetails" hidden><div class="field"><label>ФИО</label><input id="rName" autocomplete="name" placeholder="Иванов Иван Иванович" /></div>' +
+    '<div id="rDetails" hidden><div class="field"><label>ФИО</label><input id="rName" maxlength="128" autocomplete="name" placeholder="Иванов Иван Иванович" /></div>' +
     '<div class="field"><label for="rBirth">Дата рождения</label><input id="rBirth" placeholder="20.02.2000" inputmode="numeric" maxlength="10" autocomplete="bday" aria-describedby="rBirthStatus" /><div class="field-hint" id="rBirthStatus" aria-live="polite">ДД.ММ.ГГГГ</div></div>' +
     '<div class="field"><label>Ник в Telegram <span class="label-optional">необязательно</span></label>' +
     '<input id="rTelegram" placeholder="@qwerty, если есть" /></div>' +
     '<div class="field"><label>Регион участия</label><select id="rRegion"><option value="">Выберите регион</option>' +
     regions.map((r) => '<option value="' + r.id + '">' + esc(r.label) + '</option>').join('') +
     '</select></div>' +
-    '<div class="field"><label>Ячейка Братства</label><select id="rCell" disabled><option value="">Сначала выберите регион</option></select>' +
+    '<div class="field"><label for="rCell">Ячейка Братства</label><select id="rCell" disabled><option value="">Сначала выберите регион</option></select>' +
     '<div class="row__sub" style="margin-top:var(--space-4)">Выбирается отдельно от места учёбы. Если нужной ячейки нет, оставьте «Региональное отделение».</div></div>' +
     '<div class="field"><label id="rUniversityLabel">Вуз</label><input id="rUniversityInput" autocomplete="off" placeholder="Название вуза" />' +
     '<div class="row__sub" style="margin-top:var(--space-4)">Если вуза нет в списке, напишите его полное название — он будет добавлен вместе с заявкой.</div>' +
     '<div id="rUniversitySuggestions" class="chips" style="margin-top:var(--space-8)"></div></div>' +
-    '<div class="field"><label id="rFacultyLabel">Факультет</label><input id="rFaculty" /></div>' +
+    '<div class="field"><label id="rFacultyLabel">Факультет</label><input id="rFaculty" maxlength="255" /></div>' +
     '<div class="field"><label>Курс</label><select id="rCourse">' +
     '<option value="">Выберите курс</option>' +
     [1, 2, 3, 4, 5, 6].map((n) => '<option value="' + n + '">' + n + '</option>').join('') +
     '<option value="graduated">Окончил</option>' +
     '</select></div>' +
-    '<div class="field" id="rWorkplaceField" hidden><label>Место работы</label><input id="rWorkplace" /></div>' +
+    '<div class="field" id="rWorkplaceField" hidden><label>Место работы</label><input id="rWorkplace" maxlength="255" /></div>' +
     '<div class="field" id="rEducationLevelField"><label>Уровень обучения</label><select id="rEducationLevel">' +
     '<option value="">Выберите уровень</option>' +
     '<option value="bachelor">Бакалавриат</option>' +
@@ -182,7 +182,7 @@ async function renderRegisterView(gen, prefillRegionId) {
   }
   next.onclick = () => {
     const number = phoneInput.value.trim();
-    if (!/^[+0-9()\s-]+$/.test(number) || !/^\d{10,15}$/.test(number.replace(/\D/g,''))) return fieldError('rPhone','Введите действующий номер телефона');
+    if (!validContactPhone(number)) return fieldError('rPhone','Введите действующий номер телефона');
     revealDetails(true);
   };
   function showPhoneState(phone) {
@@ -310,16 +310,31 @@ async function renderRegisterView(gen, prefillRegionId) {
   let selectedUniversityId = null;
   let uniTimer;
 
-  async function loadCells() {
+  let cellLoad = 0;
+  async function loadCells(savedCell = '') {
+    const request = ++cellLoad;
     const regionId = regionSelect.value;
-    cellSelect.disabled = !regionId;
-    cellSelect.innerHTML = '<option value="">Региональное отделение</option>';
+    cellSelect.disabled = true;
+    cellSelect.replaceChildren(new Option(regionId ? 'Загрузка…' : 'Сначала выберите регион', savedCell));
     if (!regionId) return;
+    let cells = [];
     try {
       const data = await api('/register/cells?region_id=' + regionId);
-      if (gen !== viewGen || regionSelect.value !== regionId) return;
-      cellSelect.innerHTML += data.items.map((c) => '<option value="' + c.id + '">' + esc(c.name) + '</option>').join('');
-    } catch (error) { /* ячейка необязательна */ }
+      cells = data.items || [];
+    } catch (error) {
+      if (gen === viewGen && request === cellLoad) toast('Ячейки не загрузились. Выберите отделение заново для повтора.');
+    }
+    if (gen !== viewGen || request !== cellLoad || regionSelect.value !== regionId) return;
+    cellSelect.replaceChildren(new Option('Региональное отделение',''), ...cells.map(c => new Option(c.name,String(c.id))));
+    cellSelect.disabled = false;
+    if (savedCell) {
+      cellSelect.value = savedCell;
+      if (!cellSelect.value) {
+        // Never silently replace a saved cell with a different affiliation.
+        cellSelect.add(new Option('Выберите ячейку или отделение', 'unavailable'), 0);
+        cellSelect.value = 'unavailable';
+      }
+    }
   }
 
   if (prefillRegionId && regions.some((r) => r.id === prefillRegionId)) {
@@ -333,12 +348,9 @@ async function renderRegisterView(gen, prefillRegionId) {
     }
     selectedUniversityId = Number.isSafeInteger(restored.university) ? restored.university : null;
     courseSelect.dispatchEvent(new Event('change'));
-    if (canTypePhone && restored.details && /^\d{10,15}$/.test(phoneInput.value.replace(/\D/g,''))) revealDetails(false);
+    if (canTypePhone && restored.details && validContactPhone(phoneInput.value.trim())) revealDetails(false);
   }
-  const initialRegion = regionSelect.value;
-  loadCells().then(() => {
-    if (restored?.fields?.rCell && regionSelect.value === initialRegion && gen === viewGen && !cellSelect.value) cellSelect.value = restored.fields.rCell;
-  });
+  loadCells(restored?.fields?.rCell);
   const remember = () => {
     if (!data.draft_scope || gen !== viewGen || !details.isConnected) return;
     const fields = Object.fromEntries(draftFields.map(id => [id, document.getElementById(id).value]));
@@ -346,7 +358,7 @@ async function renderRegisterView(gen, prefillRegionId) {
   };
   details.closest('.register-card').addEventListener('input', remember);
   details.closest('.register-card').addEventListener('change', remember);
-  regionSelect.addEventListener('change', loadCells);
+  regionSelect.addEventListener('change', () => loadCells());
 
   uniInput.addEventListener('input', () => {
     selectedUniversityId = null;
@@ -375,8 +387,8 @@ async function renderRegisterView(gen, prefillRegionId) {
     // Все поля обязательны — эта анкета уже упрощённая версия отбора на
     // сайте, сокращать её дальше не нужно.
     const regionId = regionSelect.value ? Number(regionSelect.value) : null;
-    const fullName = document.getElementById('rName').value.trim();
-    if (fullName.length < 2) return fieldError('rName', 'Введите ФИО');
+    const fullName = document.getElementById('rName').value.trim().replace(/\s+/g,' ');
+    if (Array.from(fullName).length < 2 || !/\p{L}/u.test(fullName)) return fieldError('rName', 'Укажите ФИО буквами');
     const birthRaw = document.getElementById('rBirth').value.trim();
     const birthProblem = checkBirth();
     if (birthProblem) {
@@ -387,19 +399,21 @@ async function renderRegisterView(gen, prefillRegionId) {
     const phone = document.getElementById('rPhone').value.trim();
     if ((inTelegram || vkRegistration) && !phoneVerified && !manualContactAllowed) return fieldError('rPhone', 'Подтвердите номер телефона');
     if (!phone) return fieldError('rPhone', 'Введите телефон');
-    if (!/^[+0-9()\s-]+$/.test(phone) || phone.replace(/\D/g, '').length < 10 || phone.replace(/\D/g, '').length > 15) return fieldError('rPhone', 'Введите действующий номер телефона');
+    if (!validContactPhone(phone)) return fieldError('rPhone', 'Введите действующий номер телефона');
     let telegramUsername = document.getElementById('rTelegram').value.trim();
     if (telegramUsername && !telegramUsername.startsWith('@')) telegramUsername = '@' + telegramUsername;
     if (telegramUsername && !/^@[A-Za-z][A-Za-z0-9_]{2,31}$/.test(telegramUsername)) {
       return fieldError('rTelegram', 'Введите ник латиницей, например @qwerty');
     }
     if (!regionId) return fieldError('rRegion', 'Выберите отделение');
+    if (cellSelect.disabled) return fieldError('rRegion', 'Дождитесь загрузки ячеек');
+    if (cellSelect.value === 'unavailable') return fieldError('rCell', 'Выберите ячейку или отделение');
     const uniName = uniInput.value.trim();
     if (!uniName) return fieldError('rUniversityInput', 'Введите название вуза');
     const uniProblem = universityNameProblem(uniName);
     if (uniProblem) return fieldError('rUniversityInput', uniProblem);
     const faculty = document.getElementById('rFaculty').value.trim();
-    if (!faculty) return fieldError('rFaculty', 'Введите факультет');
+    if (!/\p{L}/u.test(faculty)) return fieldError('rFaculty', 'Укажите название факультета');
     const courseRaw = document.getElementById('rCourse').value;
     if (!courseRaw) return fieldError('rCourse', 'Выберите курс');
     const graduatedUniversity = courseRaw === 'graduated';

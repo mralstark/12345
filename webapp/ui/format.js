@@ -39,29 +39,25 @@ function bindSearchClear(input, icon) {
   return sync;
 }
 
-// Маска телефона: всегда +7, ровно 10 цифр после неё (11 всего, как в
-// российском мобильном номере). "8" в начале молча меняем на "7" —
-// так обычно вводят номер по привычке.
+// Never rewrite a saved number on mount or move the caret during input.
+// Group a complete Russian number only after an actual user edit.
 function applyPhoneMask(input) {
   if (!input) return;
   input.type = 'tel';
   input.placeholder = '+7 900 000-00-00';
-  const format = () => {
-    let digits = input.value.replace(/\D/g, '');
-    if (digits[0] === '8') digits = '7' + digits.slice(1);
-    if (digits && digits[0] !== '7') digits = '7' + digits;
-    digits = digits.slice(0, 11);
-    if (!digits) { input.value = ''; return; }
-    let out = '+7';
-    const rest = digits.slice(1);
-    if (rest.length) out += ' ' + rest.slice(0, 3);
-    if (rest.length > 3) out += ' ' + rest.slice(3, 6);
-    if (rest.length > 6) out += '-' + rest.slice(6, 8);
-    if (rest.length > 8) out += '-' + rest.slice(8, 10);
-    input.value = out;
-  };
-  input.addEventListener('input', format);
-  if (input.value) format();
+  input.addEventListener('change', () => {
+    const digits = input.value.trim().replace(/[()\s-]/g, '');
+    if (/^(?:\+?7|8)[0-9]{10}$/.test(digits)) {
+      input.value = '+7 ' + digits.slice(-10).replace(/(\d{3})(\d{3})(\d{2})(\d{2})/, '$1 $2-$3-$4');
+    }
+  });
+}
+
+function validContactPhone(value) {
+  if (!/^\+?[0-9() \u00a0\u202f-]+$/.test(value)) return false;
+  const digits = value.replace(/\D/g, '');
+  if (!value.startsWith('+') && digits.length === 10) return true;
+  return /^[1-9][0-9]{9,14}$/.test(digits);
 }
 
 // Дата текстом (ДД.ММ.ГГГГ) — не native date picker (см. план «Снизу
@@ -238,7 +234,7 @@ function canManageUniversities() {
 }
 
 export {
-  applyDateMask, applyPhoneMask, bindSearchClear, birthDateProblem, canEdit, compactAction, dateNum, dateRu, dateShort, esc,
+  applyDateMask, applyPhoneMask, validContactPhone, bindSearchClear, birthDateProblem, canEdit, compactAction, dateNum, dateRu, dateShort, esc,
   fail, fieldError, isoToRuDate, managementMetrics, meHasRole, money, parseRubles, ruDateToIso,
   toast
 };

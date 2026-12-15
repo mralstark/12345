@@ -13,23 +13,46 @@ from database.models import (
     ROLE_PARTICIPANT,
     Member,
     MembershipApplication,
+    Region,
+    UniversityCell,
     User,
     ExternalIdentity,
     BrowserSession,
 )
+from services.application_validation import normalize_application_name, validate_application
 from services.education import academic_year
 from utils.tz import now as tz_now
 from utils.tz import today as tz_today
 from utils.university_cells import resolve_member_cell
 
 
+async def _approved_cell_id(session: AsyncSession, application: MembershipApplication) -> int | None:
+    # Keep the choice stable until the membership is committed. A cell can
+    # have been archived or moved since the applicant sent the form.
+    region = await session.get(Region, application.region_id, with_for_update={"read": True}, populate_existing=True)
+    if region is None or not region.is_active:
+        raise ValueError("Отделение больше не действует")
+    choice = application.cell_choice
+    if choice is None and application.cell_id is None:
+        # Older records did not distinguish an omitted choice from a regional one.
+        cell = await resolve_member_cell(session, application.region_id, application.university_id)
+        if cell is None:
+            return None
+        cell_id = cell.id
+    elif choice == "region" and application.cell_id is None:
+        return None
+    elif choice in (None, "cell") and application.cell_id is not None:
+        cell_id = application.cell_id
+    else:
+        raise ValueError("Проверьте выбранное отделение и ячейку в анкете")
+    cell = await session.get(UniversityCell, cell_id, with_for_update={"read": True}, populate_existing=True)
+    if cell is None or not cell.is_active or cell.region_id != application.region_id:
+        raise ValueError("Выбранная ячейка больше не доступна в этом отделении")
+    return cell.id
+
+
 async def approve_application(session: AsyncSession, application_id: int, reviewer_id: int | None) -> User:
-    """Создаёт Member + User сразу активным (telegram_id уже известен из
-    заявки — отдельная ссылка-приглашение не нужна) и резолвит ячейку по
-    вузу той же логикой, что и «Состав» (utils/university_cells.py).
-    reviewer_id — None для автоматического одобрения без участия человека
-    (api/routers/register.py — доверенные заранее известные люди, см.
-    config.AUTO_FEDERAL_FULL_NAMES)."""
+    """Create one member preserving the applicant's choice on manual and automatic approval."""
     external_id = (await session.execute(select(MembershipApplication.external_identity_id).where(
         MembershipApplication.id == application_id,
     ))).scalar_one_or_none()
@@ -44,9 +67,12 @@ async def approve_application(session: AsyncSession, application_id: int, review
     if application.state != APPLICATION_STATE_PENDING:
         raise ValueError("Заявка уже рассмотрена")
 
+    validate_application(application)
+    cell_id = await _approved_cell_id(session, application)
     member = Member(
         region_id=application.region_id,
-        full_name=application.full_name,
+        cell_id=cell_id,
+        full_name=normalize_application_name(application.full_name),
         phone=application.phone,
         telegram_username=application.telegram_username,
         # Статус человек выбрал сам при регистрации (не всегда «активист» —
@@ -72,16 +98,8 @@ async def approve_application(session: AsyncSession, application_id: int, review
     session.add(member)
     await session.flush()
 
-    # Принадлежность к ячейке выбирается отдельно от вуза. Для старых заявок
-    # без cell_id сохраняем прежнее поведение как совместимый fallback.
-    if application.cell_id is not None:
-        member.cell_id = application.cell_id
-    else:
-        cell = await resolve_member_cell(session, application.region_id, application.university_id)
-        member.cell_id = cell.id if cell is not None else None
-
     user = User(
-        full_name=application.full_name,
+        full_name=member.full_name,
         role=ROLE_PARTICIPANT,
         member_id=member.id,
         phone=application.phone,

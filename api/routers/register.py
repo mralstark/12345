@@ -9,7 +9,6 @@
 состоялся."""
 
 import unicodedata
-import re
 from hashlib import sha256
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
@@ -38,6 +37,7 @@ from database.models import (
     User,
 )
 from services.admin_actions import create_federal
+from services.application_validation import normalize_application_name, validate_application
 from services.applications import approve_application
 from utils.notify import escape_telegram_html, notify_telegram, send_cabinet_welcome
 from utils.parser import normalize_phone, normalize_telegram_username, parse_birth_date
@@ -207,8 +207,8 @@ class RegisterSubmit(BaseModel):
     faculty: str = Field(min_length=1, max_length=255)
     # 1-6 либо «Окончил» (graduated_university=True, курс тогда пустой) —
     # тот же выбор, что и в «Составе» (api/routers/members.py).
-    course: int | None = Field(default=None, ge=1, le=6)
-    graduated_university: bool = False
+    course: int | None = Field(default=None, strict=True, ge=1, le=6)
+    graduated_university: bool = Field(default=False, strict=True)
     # Обязательно, только если «Окончил» — проверяется ниже, не через Field,
     # т.к. зависит от значения другого поля.
     workplace: str | None = Field(default=None, max_length=255)
@@ -222,10 +222,10 @@ class RegisterSubmit(BaseModel):
 
     @model_validator(mode="after")
     def require_university(self) -> "RegisterSubmit":
-        self.full_name = " ".join(self.full_name.split())
+        self.full_name = normalize_application_name(self.full_name)
         self.faculty = self.faculty.strip()
-        if len(self.full_name) < 2 or not self.faculty:
-            raise ValueError("Укажите ФИО и факультет")
+        if not self.faculty:
+            raise ValueError("Укажите факультет")
         if self.university_id is None and not (self.university_name or "").strip():
             raise ValueError("Укажите ВУЗ")
         return self
@@ -261,8 +261,6 @@ async def register_submit(
         raise HTTPException(400, str(exc)) from None
 
     try:
-        if not re.fullmatch(r"[+0-9()\s-]+", payload.phone.strip()):
-            raise ValueError("Введите действующий номер телефона")
         submitted_phone = normalize_phone(payload.phone)
         telegram_username = (
             normalize_telegram_username(payload.telegram_username)
@@ -300,16 +298,25 @@ async def register_submit(
     if existing_request is not None:
         raise HTTPException(409, "Заявка с этим телефоном уже отправлена. Дождитесь решения руководителя")
 
-    if payload.status not in MEMBER_STATUS_LABELS:
-        raise HTTPException(400, "Неизвестный статус")
-    if payload.graduated_university:
-        if not (payload.workplace or "").strip():
-            raise HTTPException(400, "Укажите место работы")
-    else:
-        if payload.course is None:
-            raise HTTPException(400, "Укажите курс")
-        if payload.education_level not in EDUCATION_LEVEL_LABELS:
-            raise HTTPException(400, "Неизвестный уровень обучения")
+    application = MembershipApplication(
+        region_id=region.id,
+        cell_id=payload.cell_id,
+        cell_choice="cell" if payload.cell_id is not None else "region",
+        telegram_id=identity.telegram_id,
+        external_identity_id=identity.external_identity_id,
+        full_name=payload.full_name,
+        phone=phone,
+        telegram_username=telegram_username,
+        birth_date=birth_date,
+        faculty=payload.faculty,
+        course=payload.course,
+        graduated_university=payload.graduated_university,
+        workplace=(payload.workplace or "").strip() or None,
+        # Older clients may leave a hidden education level after selecting graduation.
+        education_level=None if payload.graduated_university else payload.education_level,
+        member_status=payload.status,
+    )
+    validate_application(application)
 
     pending = (
         await session.execute(
@@ -321,6 +328,10 @@ async def register_submit(
     ).scalar_one_or_none()
     if pending is not None:
         raise HTTPException(409, "Анкета уже отправлена и ждёт подтверждения руководителя")
+
+    cell = await session.get(UniversityCell, payload.cell_id) if payload.cell_id is not None else None
+    if payload.cell_id is not None and (cell is None or cell.region_id != region.id or not cell.is_active):
+        raise HTTPException(400, "Выберите действующую ячейку выбранного отделения")
 
     if payload.university_id is not None:
         university = await session.get(University, payload.university_id)
@@ -344,27 +355,7 @@ async def register_submit(
             university = University(name=university_name, region_id=region.id)
             session.add(university)
 
-    cell = await session.get(UniversityCell, payload.cell_id) if payload.cell_id is not None else None
-    if payload.cell_id is not None and (cell is None or cell.region_id != region.id or not cell.is_active):
-        raise HTTPException(400, "Выберите действующую ячейку выбранного отделения")
-
-    application = MembershipApplication(
-        region_id=region.id,
-        cell_id=cell.id if cell else None,
-        telegram_id=identity.telegram_id,
-        external_identity_id=identity.external_identity_id,
-        full_name=payload.full_name.strip(),
-        phone=phone,
-        telegram_username=telegram_username,
-        birth_date=birth_date,
-        university=university,
-        faculty=payload.faculty.strip(),
-        course=payload.course,
-        graduated_university=payload.graduated_university,
-        workplace=(payload.workplace or "").strip() or None,
-        education_level=None if payload.graduated_university else payload.education_level,
-        member_status=payload.status,
-    )
+    application.university = university
     session.add(application)
     try:
         await session.commit()

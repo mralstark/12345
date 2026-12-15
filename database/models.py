@@ -1055,6 +1055,8 @@ class MembershipApplication(Base):
     # Ячейка Братства выбирается отдельно от места учёбы: вуз может быть в
     # другом городе или обучение может быть заочным.
     cell_id: Mapped[int | None] = mapped_column(ForeignKey("university_cells.id"), nullable=True, index=True)
+    # NULL сохраняется только у старых анкет, в которых выбор не фиксировался.
+    cell_choice: Mapped[str | None] = mapped_column(String(8), nullable=True)
     telegram_id: Mapped[int | None] = mapped_column(protected("membership_applications", "telegram_id"), index=True, nullable=True)
     external_identity_id: Mapped[int | None] = mapped_column(ForeignKey("external_identities.id"), nullable=True)
     full_name: Mapped[str] = mapped_column(protected("membership_applications", "full_name"))

@@ -14,6 +14,7 @@ async function scenario(browser, name, options = {}) {
     reducedMotion: options.welcome || options.conversation ? 'no-preference' : 'reduce',
   });
   const photos = [];
+  const registrations = [];
   const profileReady = options.welcome && new Promise(resolve => { options.releaseProfile = resolve; });
   const feedReady = options.welcome && new Promise(resolve => { options.releaseFeed = resolve; });
   const fontReady = options.font === 'late' && new Promise(resolve => { options.releaseFont = resolve; });
@@ -48,6 +49,17 @@ async function scenario(browser, name, options = {}) {
     const url = new URL(route.request().url());
     if (url.pathname.startsWith('/static/_release/1/')) url.pathname = url.pathname.replace('/static/_release/1/', '/static/');
     if (url.origin !== origin) { externalRequests++; return route.abort(); }
+    if (options.signup && url.pathname === '/api/register/context') return route.fulfill({json:{
+      provider:'telegram', draft_scope:'fixture-signup', verified_phone:'+442079460958',
+      regions:[{id:1,label:'Учебный регион'}], birth_date_min:'1900-01-01', birth_date_max:'2026-12-15',
+    }});
+    if (options.signup && url.pathname === '/api/register/cells') return route.fulfill({json:{
+      items:[{id:8,name:'Учебная ячейка'}],
+    }});
+    if (options.signup && url.pathname === '/api/register/submit') {
+      registrations.push(route.request().postDataJSON());
+      return route.fulfill({json:{ok:true}});
+    }
     if (url.pathname === '/api/auth/options') return route.fulfill({ json: { vk: false } });
     if (url.pathname === '/api/auth/browser/status') return statusOffline ? route.fulfill({status:503,body:'Offline'}) :
       route.fulfill({ json: { authenticated:signedIn, registration:false, ...(pending ? {pending} : {}) } });
@@ -127,9 +139,51 @@ async function scenario(browser, name, options = {}) {
   try {
     const hash = new URLSearchParams({ tgWebAppData: initData, tgWebAppVersion: '7.10', tgWebAppPlatform: options.platform || 'android' });
     const profileRequest = options.welcome && page.waitForRequest('**/api/me');
-    const entry = options.conversation ? '/?conversation=18' : '/';
+    const entry = options.signup ? '/?view=register&region_id=1' : options.conversation ? '/?conversation=18' : '/';
     await page.goto(origin + (options.browserEntry ? '/?web=1' : entry + '#' + hash), {waitUntil:'domcontentloaded'});
-    if (options.welcome) {
+    if (options.signup) {
+      const graduate = options.signup === 'region';
+      const submit = page.locator('#rSubmit');
+      await page.locator('#rCell:enabled').waitFor({timeout:8000});
+      assert.equal(await page.locator('#rPhone').inputValue(),'+442079460958');
+      assert.equal(await page.locator('#rCell').inputValue(),'');
+      await page.locator('#rName').fill('12345');
+      await submit.click();
+      await page.locator('#rNameError').waitFor();
+      await page.locator('#rName').fill('  О’Коннор    Анна-Мария ');
+      await page.locator('#rBirth').fill('29.02.2025');
+      await submit.click();
+      assert.equal(await page.locator('#rBirth').getAttribute('aria-invalid'),'true');
+      await page.locator('#rBirth').fill('29.02.2000');
+      await page.locator('#rUniversityInput').fill('Учебный университет');
+      await page.locator('#rFaculty').fill('Исторический');
+      await page.locator('#rCourse').selectOption('2');
+      await page.locator('#rEducationLevel').selectOption('bachelor');
+      if (graduate) {
+        await page.locator('#rCourse').selectOption('graduated');
+        await page.locator('#rStatus').selectOption('alumni');
+        await submit.click();
+        await page.locator('#rWorkplaceError').waitFor();
+        await page.locator('#rWorkplace').fill('Учебный центр');
+      } else {
+        await page.locator('#rCell').selectOption('8');
+        await page.locator('#rStatus').selectOption('activist');
+      }
+      assert.equal(registrations.length,0);
+      await submit.click();
+      await page.getByText('Анкета отправлена',{exact:false}).waitFor({timeout:5000});
+      assert.equal(registrations.length,1);
+      const [sent] = registrations;
+      assert.equal(sent.full_name,'О’Коннор Анна-Мария');
+      assert.equal(sent.phone,'+442079460958');
+      assert.equal(sent.region_id,1);
+      assert.equal(sent.cell_id,graduate ? null : 8);
+      assert.equal(sent.graduated_university,graduate);
+      assert.equal(sent.course,graduate ? null : 2);
+      assert.equal(sent.education_level,graduate ? null : 'bachelor');
+      assert.equal(sent.workplace,graduate ? 'Учебный центр' : null);
+      assert.deepEqual(errors,[]);
+    } else if (options.welcome) {
       await profileRequest;
       const intro = page.locator('#intro');
       assert.equal(await intro.isVisible(), false);
@@ -327,6 +381,8 @@ async function scenario(browser, name, options = {}) {
   const browser = await launchBrowser(process.env.PRODUCT_BROWSER);
   try {
     const result = [];
+    result.push(await scenario(browser, 'register-region', {signup:'region', viewport:{width:320,height:680}}));
+    result.push(await scenario(browser, 'register-cell', {signup:'cell', platform:'tdesktop', viewport:{width:1366,height:860}}));
     result.push(await scenario(browser, 'welcome', {welcome:'auto'}));
     result.push(await scenario(browser, 'welcome-narrow', {welcome:'keyboard', viewport:{width:320,height:640},
       fullName:'Проверочная Александрина-Екатерина Тестовна'}));

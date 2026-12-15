@@ -18,6 +18,7 @@ STEPS = (
     ("migrate_event_create_receipts", {}),
     ("migrate_document_list_index", {}),
     ("migrate_document_upload_receipts", {}),
+    ("migrate_application_choice", {}),
     ("migrate_notification_preferences", {}),
     ("migrate_messaging", {}),
 )
