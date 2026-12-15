@@ -1,13 +1,15 @@
 """Articles stay inside the existing authenticated feed; drafts are author-only."""
+import hashlib
 import json
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Request, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.auth import get_current_user, get_db
+from config import MAX_UPLOAD_BYTES
 from database.models import NewsPost, User
 from services.articles import (
     article_payload, article_photos, content_photo_ids, get_article, validate_content,
@@ -49,6 +51,34 @@ async def require_saved_identity(session, user, post):
     # organisational scope change merely because the author still owns the draft.
     if post.byline_kind != BYLINE_PERSONAL and current != (post.byline, post.byline_kind):
         raise AccessDenied("Права официальной подписи изменились. Создайте новый черновик")
+
+
+async def article_retry(request: Request, session, user, revision: int, file: UploadFile | None = None):
+    operation = getattr(request.state, "article_operation", None)
+    if operation is None:
+        return None
+    if operation.ready.is_set():
+        # A successful publish may have deleted the draft. Check the resulting
+        # post, including current authority to use its original byline.
+        result = json.loads(operation.body)
+        post = await get_article(session, user, result["id"], edit=True)
+        if post.region_id != result["region_id"]:
+            raise HTTPException(409, "Область статьи изменилась. Откройте её заново")
+        await require_saved_identity(session, user, post)
+    if file is None:
+        return operation.claim_or_replay(revision)
+    # Hash file bytes only. Multipart boundaries change on every retry.
+    digest = hashlib.sha256()
+    remaining = MAX_UPLOAD_BYTES
+    try:
+        while chunk := await file.read(min(128 * 1024, remaining + 1)):
+            remaining -= len(chunk)
+            if remaining < 0:
+                raise ValueError(f"Фото больше допустимых {MAX_UPLOAD_BYTES // (1024 * 1024)} МБ")
+            digest.update(chunk)
+    finally:
+        await file.seek(0)
+    return operation.claim_or_replay(revision, digest.digest())
 
 
 async def claim_revision(session, post, revision):
@@ -149,8 +179,11 @@ async def save(article_id: int, payload: ArticleIn, user: User = Depends(get_cur
 
 
 @router.post("/{article_id}/photos")
-async def upload_photo(article_id: int, revision: int = Form(..., ge=1), file: UploadFile = File(...),
+async def upload_photo(article_id: int, request: Request, revision: int = Form(..., ge=1), file: UploadFile = File(...),
                        user: User = Depends(get_current_user), session: AsyncSession = Depends(get_db)):
+    retry = await article_retry(request, session, user, revision, file)
+    if retry is not None:
+        return retry
     post = await get_article(session, user, article_id, edit=True)
     if post.publication_state != "draft":
         raise HTTPException(409, "Добавляйте фотографии в черновик редактирования")
@@ -178,8 +211,11 @@ async def upload_photo(article_id: int, revision: int = Form(..., ge=1), file: U
 
 
 @router.post("/{article_id}/publish")
-async def publish(article_id: int, payload: RevisionIn, background_tasks: BackgroundTasks,
+async def publish(article_id: int, payload: RevisionIn, background_tasks: BackgroundTasks, request: Request,
                   user: User = Depends(get_current_user), session: AsyncSession = Depends(get_db)):
+    retry = await article_retry(request, session, user, payload.revision)
+    if retry is not None:
+        return retry
     post = await get_article(session, user, article_id, edit=True)
     if post.publication_state != "draft":
         return await article_payload(session, user, post)

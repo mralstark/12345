@@ -62,9 +62,8 @@ from config import (
     STORAGE_DIR,
     validate_security_config,
 )
-from database.db import async_session, init_db, check_database_encryption
+from database.db import init_db, check_database_encryption
 from utils.access import AccessDenied
-from services.articles import get_article
 from services.browser_login import BROWSER_ACTOR_HEADER, BROWSER_CHANGED_HEADER
 from services.images import ImageProcessorBusy
 from services.messaging.access import MessagingError
@@ -152,23 +151,6 @@ async def authenticate_cached_mutation(request: Request) -> int | JSONResponse:
     return user.id
 
 
-async def check_cached_mutation_access(request: Request, body: bytes) -> JSONResponse | None:
-    request.state.idempotency_replay = True
-    try:
-        user = await get_current_user(request, request.headers.get("authorization", ""))
-        result = json.loads(body)
-        async with async_session() as session:
-            post = await get_article(session, user, result["id"], edit=True)
-            if post.region_id != result["region_id"]:
-                raise HTTPException(409, "Область статьи изменилась. Откройте её заново")
-            await articles.require_saved_identity(session, user, post)
-    except HTTPException as error:
-        return JSONResponse(status_code=error.status_code, content={"detail": error.detail}, headers=error.headers)
-    except AccessDenied as error:
-        return JSONResponse(status_code=403, content={"detail": str(error)})
-    return None
-
-
 def _client_signal(raw: str) -> dict | None:
     # This is optional telemetry, never an identity or a security decision.
     match = re.fullmatch(r"(0|[1-9][0-9]{0,2}00)/(ok|runtime|promise)", raw)
@@ -187,7 +169,7 @@ async def security_headers(request: Request, call_next):
     started = time.monotonic()
     try:
         response = await idempotency_store.execute(
-            request, call_next, authenticate=authenticate_cached_mutation, check_replay=check_cached_mutation_access,
+            request, call_next, authenticate=authenticate_cached_mutation,
         )
         status_code = response.status_code
     finally:
