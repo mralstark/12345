@@ -13,6 +13,8 @@ html:has([data-back-swipe]) { overflow-x: clip; }
   will-change: transform;
 }
 @media (max-width: 767px) {
+  /* Let the player seek without triggering browser history navigation. */
+  [data-course-player] { touch-action: pan-y pinch-zoom; }
   .modal__grabber { touch-action: pinch-zoom; }
   .modal__header { touch-action: pan-x pinch-zoom; }
 }

@@ -73,8 +73,9 @@ export function installNavigationSwipe(resolve) {
     const origin = start.touches[0];
     if (start.touches.length !== 1 || innerWidth >= 768 || origin.clientX < 28 ||
         origin.clientX > innerWidth - 28 || (window.visualViewport?.scale || 1) > 1 ||
-        start.target.closest(controls) || document.activeElement?.matches('input,textarea,select,[contenteditable]') ||
+        start.target.closest(controls) ||
         document.getSelection()?.toString() || scrollsHorizontally(start.target)) return;
+    const editing = document.activeElement?.matches('input,textarea,select,[contenteditable]');
     const target = resolve(start.target);
     if (!target) return;
     const {surface, current, back, tab} = target;
@@ -85,6 +86,7 @@ export function installNavigationSwipe(resolve) {
     const {signal} = controller;
     const width = innerWidth;
     let dragging = false, offset = 0;
+    let extreme = 0, reversing = false;
     let destination, preview, direction, velocity = 0, lastTime = start.timeStamp;
     const stop = () => {
       controller.abort();
@@ -110,6 +112,12 @@ export function installNavigationSwipe(resolve) {
       if (!dragging) {
         if (Math.max(Math.abs(dx), dy) < 10) return;
         if (Math.abs(dx) <= dy * 1.5) return cancel();
+        // A swipe on the page behind the keyboard must not trigger browser
+        // Back. Controls, horizontal scrollers and screen edges opt out above.
+        if (editing) {
+          event.preventDefault();
+          return cancel();
+        }
         direction = dx < 0 ? 1 : -1;
         if (!(canBack && dx > 0)) {
           if (!tab || !tab.matches('.tab--active')) return cancel();
@@ -133,6 +141,14 @@ export function installNavigationSwipe(resolve) {
       velocity = -direction * (travel - offset) / Math.max(1, event.timeStamp - lastTime);
       lastTime = event.timeStamp;
       offset = travel;
+      if (destination) {
+        // A deliberate pull back cancels even a long swipe. Let the user
+        // resume it in the same gesture, ignoring jitter near each turn.
+        const distance = Math.abs(travel);
+        const turned = reversing ? distance - extreme : extreme - distance;
+        if (turned >= 24) reversing = !reversing;
+        extreme = reversing ? Math.min(extreme, distance) : Math.max(extreme, distance);
+      }
       if (motionPreference.matches) return;
       preview?.move(offset);
       surface.dataset.backSwipe = '';
@@ -144,7 +160,7 @@ export function installNavigationSwipe(resolve) {
       if (event.cancelable) event.preventDefault();
       if (destination) {
         const fast = velocity >= .5 && event.timeStamp - lastTime < 90;
-        if (!tab.matches('.tab--active') || !destination.isConnected ||
+        if (reversing || !tab.matches('.tab--active') || !destination.isConnected ||
             Math.abs(offset) < (fast ? 48 : width * .25)) return cancel();
         stop();
         preview?.finish(true);
