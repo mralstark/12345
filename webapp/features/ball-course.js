@@ -22,21 +22,21 @@ const bookmark = '<svg aria-hidden="true" class="course-bookmark" viewBox="0 0 2
   '<path d="M6 4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v17l-6-4-6 4z"/></svg>';
 const practiceMarks = {
   practiced: {icon:'<span class="course-tick" aria-hidden="true">' + tabIcon('check') + '</span>',
-    labels:['Пройдено','Пройдено'], titles:['Отметить фрагмент как пройденный','Снять отметку о прохождении']},
-  review: {icon:bookmark, labels:['На повтор','В списке'],
-    titles:['Добавить в список «Хочу повторить»','Убрать из списка «Хочу повторить»']},
+    label:'Пройдено', titles:['Отметить фрагмент как пройденный','Снять отметку о прохождении']},
+  review: {icon:bookmark, label:'Закладка',
+    titles:['Поставить закладку на фрагмент','Снять закладку с фрагмента']},
 };
 function practiceButton(action) {
-  const {icon, labels} = practiceMarks[action];
+  const {icon, label} = practiceMarks[action];
   return '<button class="btn btn--ghost" type="button" data-course-action="' + action + '">' +
-    icon + '<span class="course-mark-label">' + labels[0] + '</span></button>';
+    icon + '<span>' + label + '</span></button>';
 }
 function row(action, id, label, hint, image = '') {
   return '<button type="button" class="course-row" data-course-action="' + action + '" data-value="' + esc(id) + '">' +
     (image ? '<span class="course-thumb">' + still(image, '') + '</span>' : '') +
     '<span class="course-row-copy"><strong>' + esc(label) + '</strong>' +
-    (hint ? '<small>' + esc(hint) + '</small>' : '') +
-    (action === 'chapter' ? '<span class="course-mark"></span>' : '') + '</span>' + tabIcon('chevron') + '</button>';
+    (hint ? '<small>' + esc(hint) + '</small>' : '') + '</span>' +
+    (action === 'chapter' ? '<span class="course-mark"></span>' : '') + tabIcon('chevron') + '</button>';
 }
 function back(label) {
   return '<button type="button" class="course-back" data-course-action="back" data-course-back title="' + esc(label) + '">' +
@@ -62,7 +62,8 @@ export function openCourse(root, course, isCurrent, leaveCourse) {
     entry.dance_id === danceId && entry.item_id === itemId);
   const tempo = new Map();
   const tickets = new Map();
-  let catalogScroll = 0;
+  let catalogScroll = 0, chapterTop = 0;
+  const chapterRow = id => [...root.querySelectorAll('[data-course-action="chapter"]')].find(row => row.dataset.value === id);
 
   function dispose() {
     if (disposed) return;
@@ -111,8 +112,6 @@ export function openCourse(root, course, isCurrent, leaveCourse) {
     }});
     const task = pending.then(async () => {
       if (!live()) return;
-      // Check after earlier saves settle, including a fast next / previous pair.
-      if (action === 'resume' && progress.resume?.dance_id === danceId && progress.resume?.chapter_id === itemId) return;
       try { acceptProgress(await change()); }
       catch (error) {
         if (error.status !== 409 || !live()) throw error;
@@ -136,26 +135,21 @@ export function openCourse(root, course, isCurrent, leaveCourse) {
       retry(hadFocus);
     };
   }
-  function remember(danceId, chapterId) {
-    const seq = generation;
-    const attempt = () => save('resume',danceId,chapterId).catch(error => reportSaveError(error,attempt,seq));
-    attempt();
-  }
   function openDance(id) {
     dance = course.dances.find(item => item.id === id);
     if (!dance) return;
     catalogScroll = window.scrollY;
     screen = 'dance';
-    // Start the full recording in the row's activation, without changing
-    // the learner's saved chapter. Nested Back must never restart the video.
+    // Only the catalog row starts a full recording. Nested Back stays silent.
     render('right', true);
   }
   function openChapter(id, position = null, direction = 'right') {
     chapter = dance.chapters.find(item => item.id === id);
     if (!chapter) return;
+    if (screen === 'dance') chapterTop = chapterRow(id).getBoundingClientRect().top;
+    // Only a return from a quiz needs a position. Browsing does not edit progress.
     chapterPosition = position;
     screen = 'chapter'; render(direction);
-    remember(dance.id,chapter.id);
   }
   function chapterVideoPosition() {
     const video = root.querySelector('.course-media video');
@@ -199,9 +193,16 @@ export function openCourse(root, course, isCurrent, leaveCourse) {
       openChapter(id, position, 'left');
       return;
     }
+    const chapterId = chapter?.id;
     chapter = null;
     screen = 'dance';
     render('left');
+    if (chapterId) {
+      // The silent cover can be shorter than the video. Anchor the row itself.
+      const step = chapterRow(chapterId);
+      window.scrollBy({top:step.getBoundingClientRect().top - chapterTop, behavior:'instant'});
+      step.focus();
+    }
   }
 
   function catalog() {
@@ -269,20 +270,18 @@ export function openCourse(root, course, isCurrent, leaveCourse) {
         const practiced = matches('practiced', dance.id, id);
         const review = matches('review', dance.id, id);
         control.querySelector('.course-mark').innerHTML =
-          (practiced ? '<span>Пройдено</span>' : '') +
-          (review ? bookmark + '<span class="sr-only">В списке «Хочу повторить»</span>' : '');
+          (practiced ? practiceMarks.practiced.icon + '<span class="sr-only">Пройдено</span>' : '') +
+          (review ? bookmark + '<span class="sr-only">Фрагмент с закладкой</span>' : '');
       });
       return;
     }
     if (screen !== 'chapter') return;
-    for (const [action,{labels,titles}] of Object.entries(practiceMarks)) {
+    for (const [action,{titles}] of Object.entries(practiceMarks)) {
       const control = root.querySelector('[data-course-action="' + action + '"]');
       if (!control) continue;
       const pressed = matches(action,dance.id,chapter.id);
       control.setAttribute('aria-pressed',String(pressed));
-      const index = Number(pressed);
-      control.querySelector('.course-mark-label').textContent = labels[index];
-      control.title = titles[index];
+      control.title = titles[Number(pressed)];
     }
   }
   function showMarkStatus() {

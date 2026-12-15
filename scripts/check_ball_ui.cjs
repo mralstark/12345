@@ -21,7 +21,8 @@ const course = {
   ],questions:[]},
   {id:'waltz',title:'Медленный вальс с переменой направления',duration:40,video:'waltz.mp4',chapters:[],questions:[]},
   {id:'final',title:'Финальный танец',duration:40,video:'final.mp4',chapters:[],questions:[]}],
-  progress: { revision: 0, resume: null, completed: [], practiced: [], review: [] },
+  progress: { revision: 5, resume: {dance_id:'demo',chapter_id:'finish'}, completed: [], practiced: [],
+    review: [{dance_id:'demo',item_id:'turn'}, {dance_id:'polka',item_id:'basic'}] },
 };
 fs.mkdirSync(output, { recursive: true });
 
@@ -168,6 +169,51 @@ async function checkMeter(page, width) {
   await page.evaluate(size => { document.documentElement.style.fontSize = size; },saved);
 }
 
+async function checkBookmark(page, width) {
+  const step = page.getByRole('button',{name:/Поворот в паре.*Фрагмент с закладкой/});
+  const practice = page.locator('.course-practice');
+  const bookmark = pressed => practice.getByRole('button',{name:'Закладка',exact:true,pressed});
+  const selected = bookmark(true), clear = bookmark(false);
+  const retry = practice.getByRole('button',{name:'Повторить сохранение'});
+  const size = page.viewportSize();
+  if (width <= 390) await page.setViewportSize({width,height:450});
+  await step.evaluate(node => node.scrollIntoView({block:'center',behavior:'instant'}));
+  const top = (await step.boundingBox()).y;
+  if (width <= 390) assert(await page.evaluate(() => window.scrollY > 0));
+  await step.click();
+  await selected.waitFor();
+  assert.equal(await selected.getAttribute('title'),'Снять закладку с фрагмента');
+  const font = await page.evaluate(() => document.documentElement.style.fontSize);
+  if (width === 320) await page.evaluate(() => {document.documentElement.style.fontSize='125%';});
+  assert(await selected.evaluate(node => {
+    const r = node.getBoundingClientRect();
+    return r.width >= 44 && r.height >= 44 && node.scrollWidth <= node.clientWidth + 1 &&
+      document.documentElement.scrollWidth <= innerWidth + 1;
+  }));
+  await selected.press('Enter');
+  await clear.waitFor();
+  assert.equal(await clear.getAttribute('title'),'Поставить закладку на фрагмент');
+  await clear.press('Enter');
+  await retry.waitFor();
+  assert(await clear.isEnabled(), 'Do not show a bookmark after a failed save');
+  assert(await retry.evaluate(node => document.activeElement === node));
+  await retry.press('Enter');
+  await selected.waitFor();
+  assert(await selected.evaluate(node => document.activeElement === node));
+  assert.equal(await page.locator('.course-media video').count(), 0, 'Bookmark must not start playback');
+  if (width === 320) await page.evaluate(value => {document.documentElement.style.fontSize=value;},font);
+  await page.evaluate(() => {
+    const back = window.Telegram.WebApp.BackButton;
+    if (!back.isVisible) throw new Error('Missing Telegram Back');
+    back.go();
+  });
+  await step.locator('.course-bookmark').waitFor();
+  assert(await step.evaluate(node => document.activeElement === node));
+  if (width <= 390) assert(Math.abs((await step.boundingBox()).y - top) < 2, 'Restore the bookmarked chapter in place');
+  assert.equal(await page.locator('.course-media video').count(), 0, 'Returning to a bookmark stays silent');
+  await page.setViewportSize(size);
+}
+
 async function scenario(browser, role, invited, width, {browserEntry = false, managementEnabled = true} = {}) {
   const supervisor = ['leader', 'coordinator', 'federal', 'superuser'].includes(role);
   const manager = supervisor && managementEnabled;
@@ -180,16 +226,18 @@ async function scenario(browser, role, invited, width, {browserEntry = false, ma
   let canView = true;
   let materialRequests = 0, preparationRequests = 0, adminRequests = 0;
   let mutations = 0;
-  let markWrites = 0;
+  let markWrites = 0, bookmarkWrites = 0, resumeWrites = 0;
   let markGate;
-  let progress = {...course.progress, review:[{dance_id:'demo',item_id:'turn'}]};
+  let progress = course.progress;
   const context = await browser.newContext({ viewport: { width, height: 940 }, hasTouch: width <= 390, reducedMotion: 'reduce' });
   await context.addInitScript(installVideoClock);
   await context.addInitScript(ios => {
     window.__externalLinks = [];
+    if (innerWidth === 320) localStorage.setItem('bratstvo_theme','light');
     window.Telegram = { WebApp: {
       platform: ios ? 'ios' : 'tdesktop',
-      initData: 'synthetic-only', ready() {}, expand() {}, onEvent() {}, isVersionAtLeast() { return false; },
+      initData: 'synthetic-only', ready() {}, expand() {}, onEvent() {}, isVersionAtLeast(version) { return version === '6.1'; },
+      BackButton: {isVisible:false, show(){this.isVisible=true;}, hide(){this.isVisible=false;}, onClick(fn){this.go=fn;}},
       openLink(url) { window.__externalLinks.push(url); },
     } };
   }, width === 390 && role === 'participant' && !browserEntry);
@@ -229,14 +277,20 @@ async function scenario(browser, role, invited, width, {browserEntry = false, ma
     } else if (url.pathname === '/api/ball/course/progress') {
       const {action,dance_id,item_id,value,revision} = route.request().postDataJSON();
       assert.equal(revision,progress.revision);
-      if (action === 'practiced' && ++markWrites === 1) {
-        await markGate;
+      if ((action === 'practiced' && ++markWrites === 1) || (action === 'review' && ++bookmarkWrites === 2)) {
+        if (action === 'practiced') await markGate;
         status = 503;
         body = {detail:'Учебный сбой сохранения'};
       } else {
         progress = {...progress, revision:revision + 1};
-        if (action === 'resume') progress.resume = {dance_id,chapter_id:item_id};
-        if (action === 'practiced' || action === 'review') progress[action] = value ? [{dance_id,item_id}] : [];
+        if (action === 'resume') {
+          resumeWrites++;
+          progress.resume = {dance_id,chapter_id:item_id};
+        }
+        if (action === 'practiced' || action === 'review') {
+          const others = progress[action].filter(pair => pair.dance_id !== dance_id || pair.item_id !== item_id);
+          progress[action] = value ? [...others,{dance_id,item_id}] : others;
+        }
         body = progress;
       }
     } else if (url.pathname === '/api/ball/admin') {
@@ -306,9 +360,12 @@ async function scenario(browser, role, invited, width, {browserEntry = false, ma
     if (invited) {
       if (role === 'participant' && !browserEntry) {
         await checkFullDances({page,width,output});
+        await dance.click();
+        await checkBookmark(page,width);
+        assert.equal(bookmarkWrites,3);
+        assert.deepEqual(progress.review, [{dance_id:'polka',item_id:'basic'}, {dance_id:'demo',item_id:'turn'}]);
       }
       if (role === 'participant' && width <= 390 && !browserEntry) {
-        await dance.click();
         await checkMeter(page, width);
         await page.getByRole('button',{name:/Поворот в паре/}).click();
         const practice = page.locator('.course-practice');
@@ -318,13 +375,9 @@ async function scenario(browser, role, invited, width, {browserEntry = false, ma
         const feedback = practice.locator('.course-mark-status');
         assert(await next.evaluate(node => Boolean(document.querySelector('.course-instruction').compareDocumentPosition(
           node) & Node.DOCUMENT_POSITION_FOLLOWING)));
-        assert.equal(await review.innerText(), 'В списке');
+        assert.equal(await review.innerText(), 'Закладка');
         assert.equal(await mark.innerText(), 'Пройдено');
-        await review.click();
-        await practice.getByRole('button',{name:'На повтор',pressed:false}).waitFor();
-        assert.equal(await page.locator('.course-media video').count(), 0, 'Bookmark must not start playback');
-        await review.click();
-        await practice.getByRole('button',{name:'В списке',pressed:true}).waitFor();
+        assert.equal(await review.getAttribute('aria-pressed'),'true');
         let releaseFailure;
         markGate = new Promise(resolve => { releaseFailure = resolve; });
         await mark.click();
@@ -350,16 +403,22 @@ async function scenario(browser, role, invited, width, {browserEntry = false, ma
         await dance.waitFor();
         await checkCatalog(page, course.dances.length);
         await dance.click();
-        const step = page.getByRole('button',{name:/Поворот в паре.*Пройдено.*В списке «Хочу повторить»/});
+        const step = page.getByRole('button',{name:/Поворот в паре.*Пройдено.*Фрагмент с закладкой/});
         await step.locator('.course-bookmark').waitFor();
+        assert(await step.locator('.course-tick').evaluate(node => {
+          const box = node.getBoundingClientRect(), tick = node.querySelector('svg').getBoundingClientRect();
+          return tick.left >= box.left && tick.right <= box.right && tick.top >= box.top && tick.bottom <= box.bottom;
+        }), 'The checkmark stays inside its box beside the bookmark');
+        await page.waitForFunction(() => document.querySelector('.course-stage video')?.paused === false);
+        assert.equal(await page.locator('.course-stage video').evaluate(node => node.currentTime),0);
         await page.screenshot({path:path.join(output, 'marks-' + width + '.png'), fullPage:true});
         await step.click();
         await mark.click();
         await practice.getByRole('button',{name:'Пройдено',pressed:false}).waitFor();
         assert.equal(await review.getAttribute('aria-pressed'),'true');
         await page.locator('.course-back').click();
-        const reviewOnly = page.getByRole('button',{name:/Поворот в паре.*В списке «Хочу повторить»/});
-        assert.doesNotMatch(await reviewOnly.innerText(), /Пройдено/);
+        const reviewOnly = page.getByRole('button',{name:/Поворот в паре.*Фрагмент с закладкой/});
+        assert.equal(await reviewOnly.locator('.course-tick').count(),0);
         await reviewOnly.click();
         assert.equal(markWrites,3);
         await page.locator('.course-media').evaluate(node => {
@@ -454,6 +513,8 @@ async function scenario(browser, role, invited, width, {browserEntry = false, ma
       await page.locator('#modalCloseX').click();
     }
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false, `${role} overflows at ${width}`);
+    assert.equal(resumeWrites,0, 'Viewing a chapter must not write progress');
+    assert.deepEqual(progress.resume,course.progress.resume);
     assert.deepEqual(errors, []);
   } finally {
     await context.close();
