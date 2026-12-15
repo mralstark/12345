@@ -4,7 +4,7 @@ from datetime import date as date_
 from datetime import time as time_
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 from sqlalchemy import and_, case, func, select, tuple_, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -72,9 +72,37 @@ class EventPatch(BaseModel):
     recurrence_until: date_ | None = None
 
 
+class AttendanceChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    member_id: int = Field(strict=True, gt=0, le=2**63 - 1)
+    previous: StrictBool | None
+    attended: StrictBool
+
+
 class AttendanceIn(BaseModel):
-    member_ids: list[int] = Field(max_length=500)
+    model_config = ConfigDict(extra="forbid")
+
+    # Older clients submit a complete list without its original values.
+    member_ids: list[int] | None = Field(default=None, max_length=500)
+    changes: list[AttendanceChange] = Field(default_factory=list, max_length=500)
     total_attendees: int | None = Field(default=None, ge=0, le=1_000_000, strict=True)
+    previous_total_attendees: int | None = Field(default=None, ge=0, le=1_000_000, strict=True)
+
+    @model_validator(mode="after")
+    def check_form(self) -> "AttendanceIn":
+        fields = self.model_fields_set
+        if "member_ids" in fields:
+            if self.member_ids is None or {"changes", "previous_total_attendees"} & fields:
+                raise ValueError("Обновите список участников")
+            return self
+        if ("total_attendees" in fields) != ("previous_total_attendees" in fields):
+            raise ValueError("Укажите прежнее и новое число посетителей")
+        if not self.changes and "total_attendees" not in fields:
+            raise ValueError("Нет изменений")
+        if len({item.member_id for item in self.changes}) != len(self.changes):
+            raise ValueError("Участник указан несколько раз")
+        return self
 
 
 class RsvpIn(BaseModel):
@@ -316,13 +344,12 @@ async def get_event(
     members_result = await session.execute(members_stmt.order_by(Member.id))
     members = sorted(members_result.scalars().all(), key=lambda m: (m.full_name.casefold(), m.id))
     attendance_result = await session.execute(
-        select(EventAttendance.member_id).where(
+        select(EventAttendance.member_id, EventAttendance.attended).where(
             EventAttendance.event_id == event.id,
-            EventAttendance.attended.is_(True),
             EventAttendance.member_id.in_(members_stmt.with_only_columns(Member.id)),
         )
     )
-    attended_ids = list(attendance_result.scalars())
+    answers = dict(attendance_result.all())
 
     transactions = select(Transaction).where(Transaction.event_id == event.id, Transaction.region_id == event.region_id)
     if cell is not None:
@@ -357,7 +384,8 @@ async def get_event(
         {
             "fact_income": income,
             "budget_diff": (event.planned_budget - fact) if event.planned_budget is not None else None,
-            "attended_member_ids": attended_ids,
+            "attended_member_ids": [mid for mid, answer in answers.items() if answer],
+            "declined_member_ids": [mid for mid, answer in answers.items() if not answer],
             "members": [member_dict(m) for m in members],
             "tasks": [event_task_dict(t, *assignee_by_task.get(t.id, (None, None))) for t in tasks],
             "transactions": [
@@ -532,7 +560,8 @@ async def set_attendance(
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
 ) -> dict:
-    """Чек-лист участников: приходит полный список отмеченных (ТЗ §8)."""
+    """Apply only the changes made in this checklist, under the same lock as RSVP."""
+    await reserve_event_write(session)
     event = await session.get(Event, event_id, with_for_update=True)
     if event is None:
         raise HTTPException(404, "Мероприятие не найдено")
@@ -543,9 +572,11 @@ async def set_attendance(
     members_stmt = select(Member.id).where(Member.region_id == event.region_id, Member.is_active.is_(True))
     if cell is not None:
         members_stmt = members_stmt.where(Member.cell_id == cell.id)
-    members_result = await session.execute(members_stmt)
-    allowed = set(members_result.scalars().all())
-    chosen = {member_id for member_id in payload.member_ids if member_id in allowed}
+    changed_ids = {item.member_id for item in payload.changes}
+    if changed_ids:
+        allowed = set(await session.scalars(members_stmt.where(Member.id.in_(changed_ids))))
+        if allowed != changed_ids:
+            raise HTTPException(409, "Состав изменился. Обновите список участников.")
 
     existing_result = await session.execute(
         select(EventAttendance).where(
@@ -554,16 +585,41 @@ async def set_attendance(
     )
     existing = {row.member_id: row for row in existing_result.scalars().all()}
 
-    for member_id in chosen - set(existing):
-        session.add(EventAttendance(event_id=event.id, member_id=member_id, attended=True))
-    for member_id, row in existing.items():
-        row.attended = member_id in chosen
+    answers = {mid: row.attended for mid, row in existing.items()}
+    if payload.member_ids is not None:
+        # A stale snapshot cannot distinguish a new RSVP from an explicit
+        # uncheck, or a cancelled RSVP from a new check. Never guess.
+        if set(payload.member_ids) != {mid for mid, answer in answers.items() if answer}:
+            raise HTTPException(409, "Обновите кабинет и заново откройте список участников.")
+
+    for item in payload.changes:
+        current = answers.get(item.member_id)
+        if current == item.attended:
+            continue  # Safe to replay after the first response was lost.
+        if current != item.previous:
+            raise HTTPException(409, "Ответ участника изменился. Проверьте свежие отметки.")
 
     if "total_attendees" in payload.model_fields_set:
+        if payload.member_ids is None and event.total_attendees not in (
+            payload.previous_total_attendees, payload.total_attendees
+        ):
+            raise HTTPException(409, "Число посетителей изменилось. Проверьте новое значение.")
         event.total_attendees = payload.total_attendees
 
+    for item in payload.changes:
+        if item.member_id in existing:
+            existing[item.member_id].attended = item.attended
+        else:
+            session.add(EventAttendance(event_id=event.id, member_id=item.member_id, attended=item.attended))
+        answers[item.member_id] = item.attended
+    total = event.total_attendees
     await session.commit()
-    return {"ok": True, "attended": sorted(chosen)}
+    return {
+        "ok": True,
+        "attended": sorted(mid for mid, answer in answers.items() if answer),
+        "declined_member_ids": sorted(mid for mid, answer in answers.items() if not answer),
+        "total_attendees": total,
+    }
 
 
 @router.put("/{event_id}/rsvp")

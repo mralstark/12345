@@ -150,9 +150,20 @@ async function scenario(browser, host, width, loadingCheck = loadingMode) {
         writes.push({method:req.method(), path:p, payload, key:req.headers()['idempotency-key']});
         if (handleWrite) return handleWrite(route,payload);
         if (p.endsWith('/attendance')) {
-          first.attended_member_ids = payload.member_ids.filter(id => id !== 22);
-          first.total_attendees = payload.total_attendees;
-          return json({ok:true,attended:first.attended_member_ids});
+          assert(!Object.hasOwn(payload,'member_ids'));
+          const confirmed = new Set(first.attended_member_ids);
+          const declined = new Set(first.declined_member_ids);
+          for (const change of payload.changes || []) {
+            const id = change.member_id;
+            if (id === 22 && first.total_attendees == null) continue; // Partial acknowledgement.
+            if (change.attended) { confirmed.add(id); declined.delete(id); }
+            else { confirmed.delete(id); declined.add(id); }
+          }
+          first.attended_member_ids = [...confirmed];
+          first.declined_member_ids = [...declined];
+          if (Object.hasOwn(payload,'total_attendees')) first.total_attendees = payload.total_attendees;
+          return json({ok:true,attended:first.attended_member_ids,
+            declined_member_ids:first.declined_member_ids,total_attendees:first.total_attendees});
         }
         if (p.endsWith('/rsvp')) {
           first.going = payload.going;
@@ -691,6 +702,9 @@ async function scenario(browser, host, width, loadingCheck = loadingMode) {
     handleWrite = null;
     await click('#attSave');
     await expectText('#modal .attendance-result','Сохранено отметок — 1 из 2');
+    assert.deepEqual(writes.at(-1).payload, {changes:[
+      {member_id:21,previous:null,attended:true},{member_id:22,previous:null,attended:true}
+    ],total_attendees:36,previous_total_attendees:null});
     await expectText('#modal .event-details','1 из 2');
     assert(await page.locator('#modal').textContent().then(t => t.includes('36')));
     await page.getByText('Отмечено членов отделения',{exact:true}).scrollIntoViewIfNeeded();
@@ -700,13 +714,42 @@ async function scenario(browser, host, width, loadingCheck = loadingMode) {
     const priorWrites = writes.length;
     for (const total of ['34','35','34']) {
       await click('#evAttendance');
+      if (first.total_attendees === 36) first.attended_member_ids.push(22);
       await page.locator('#attTotal').fill(total);
       await click('#attSave');
       await page.locator('#evAttendance').waitFor();
+      await expectText('#modal .event-details','2 из 2');
     }
-    assert.deepEqual(writes.slice(priorWrites).map(w => w.payload.total_attendees),[34,35,34]);
+    assert.deepEqual(writes.slice(priorWrites).map(w => w.payload),[
+      {total_attendees:34,previous_total_attendees:36},
+      {total_attendees:35,previous_total_attendees:34},
+      {total_attendees:34,previous_total_attendees:35},
+    ]);
     assert.equal(first.total_attendees,34);
-    check('Быстрая правка общего числа и возврат к прежнему значению',{serverTotal:first.total_attendees});
+    check('Правка числа гостей не отправляет отметки и сохраняет новую запись',{serverTotal:first.total_attendees});
+
+    await click('#evAttendance');
+    const second = page.locator('#attList input[value="22"]');
+    await second.uncheck();
+    first.attended_member_ids = [21];
+    handleWrite = route => route.fulfill({status:409,json:{detail:'Изменились отметки'}});
+    await click('#attSave');
+    await expectText('#attList','Ответ снят');
+    assert.deepEqual(writes.at(-1).payload,{changes:[{member_id:22,previous:true,attended:false}]});
+    assert.equal(await second.isChecked(),false);
+    await second.check();
+    await page.locator('#attTotal').fill('40');
+    first.declined_member_ids = [22];
+    await click('#attSave');
+    await expectText('#attList','Не идёт');
+    assert.equal(await second.isChecked(),false);
+    assert.equal(await page.locator('#attTotal').inputValue(),'40');
+    handleWrite = null;
+    await click('#attSave');
+    await page.locator('#evAttendance').waitFor();
+    assert.deepEqual(writes.at(-1).payload,{total_attendees:40,previous_total_attendees:34});
+    assert.deepEqual(first.declined_member_ids,[22]);
+    check('Свежий отказ после конфликта виден, остальные правки остаются в черновике',{});
 
     await click('#evAttendance');
     await page.locator('#attTotal').fill('37');
