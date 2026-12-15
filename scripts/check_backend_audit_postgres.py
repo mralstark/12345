@@ -24,9 +24,11 @@ from scripts.migrate_document_list_index import migrate as migrate_documents
 from scripts.migrate_event_create_receipts import migrate as migrate_event_receipts
 from scripts.migrate_event_occurrence import migrate as migrate_events
 from scripts.migrate_task_create_receipts import migrate as migrate_tasks
+from scripts.migrate_university_key import migrate as migrate_university_key
 from scripts.release_migrations import run as migrate_release
 from services.applications import approve_application
 from services.recurring_events import materialize_event
+from services.university_catalog import find_or_add, suggestions
 
 
 def require_preview() -> None:
@@ -208,6 +210,47 @@ async def check_tasks(leader: User, assignee_id: int) -> None:
         app.dependency_overrides.pop(get_current_user, None)
 
 
+async def check_universities(region_id: int) -> None:
+    async def add(name):
+        async with async_session() as session:
+            row = await find_or_add(session, name, region_id)
+            await session.commit()
+            return row.id
+
+    ids = await asyncio.wait_for(asyncio.gather(
+        add("Университет  Проверки"), add("  УНИВЕРСИТЕТ проверки "), add("университет проверки"),
+    ), timeout=20)
+    assert len(set(ids)) == 1
+    async with async_session() as session:
+        rows = await suggestions(session, "УниверСИТЕТ   ПровЕрКи")
+        assert [row.id for row in rows] == [ids[0]]
+        old = await suggestions(session, "исторический каталог")
+        assert len(old) == 1 and old[0].name == "Исторический   Каталог"
+
+
+async def check_roster(leader: User, region_id: int) -> None:
+    # check_participation has already enrolled one regional member.
+    async with async_session() as db:
+        db.add_all(Member(region_id=region_id, full_name=f"Учебная запись {n // 2:04d}") for n in range(1000))
+        await db.commit()
+        people = list(await db.execute(select(Member.id, Member.full_name).where(Member.region_id == region_id)))
+        expected = [r.id for r in sorted(people, key=lambda row: (row.full_name.casefold(), row.id))]
+    assert len(expected) == 1001
+    app.dependency_overrides[get_current_user] = lambda: leader
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            params = {"region_id":region_id, "limit":50, "view":"summary"}
+            for start in range(0, len(expected), 50):
+                result = await client.get("/api/members", params=params)
+                assert result.status_code == 200
+                page = result.json()
+                assert [r["id"] for r in page["items"]] == expected[start:start + 50]
+                assert bool(page["next_after"]) == (start + 50 < len(expected))
+                params["after"] = page["next_after"]
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+
+
 async def verify(baseline: Path, out: Path) -> None:
     require_preview()
     async with engine.connect() as conn:
@@ -215,10 +258,14 @@ async def verify(baseline: Path, out: Path) -> None:
         postgres = await conn.scalar(text("SHOW server_version"))
     legacy_command(baseline, """
 import asyncio
-from database.db import check_database_encryption, engine, init_db
+from database.db import async_session, check_database_encryption, engine, init_db
+from database.models import University
 async def setup():
     await init_db()
     await check_database_encryption()
+    async with async_session() as db:
+        db.add(University(name="Исторический   Каталог"))
+        await db.commit()
     await engine.dispose()
 asyncio.run(setup())
 """)
@@ -228,10 +275,15 @@ asyncio.run(setup())
     await migrate_events()
     await migrate_event_receipts()
     await migrate_application_choice()
+    await migrate_university_key()
     await migrate_documents()
     await check_events(parent_id)
+    async with async_session() as session:
+        region_id = (await session.get(Event, parent_id)).region_id
+    await check_universities(region_id)
     await check_event_creation(leader, parent_id)
     await check_participation(leader)
+    await check_roster(leader, region_id)
     await check_tasks(leader, assignee_id)
     # The previous reader can still open the migrated data without restoring a snapshot.
     legacy_command(baseline, """
@@ -255,7 +307,8 @@ asyncio.run(check())
         "postgres": postgres,
         "checks": ["upgrade", "repeat migration", "concurrent recurrence", "reschedule",
                    "concurrent event creation", "event retry", "concurrent task creation",
-                   "task retry", "regional enrolment", "stale attendance", "concurrent guest count", "previous reader"],
+                   "task retry", "regional enrolment", "stale attendance", "concurrent guest count",
+                   "prior university keys", "concurrent university creation", "1001 members in order", "previous reader"],
         "passed": True,
     }, indent=2) + "\n", encoding="utf-8")
 

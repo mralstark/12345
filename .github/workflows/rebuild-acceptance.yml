@@ -77,6 +77,7 @@ jobs:
           baseline="$RUNNER_TEMP/cabinet-backend-baseline"
           git worktree add --quiet --detach "$baseline" b08337ce5240df44e7e1a09a4849367e9a44dfd9
           MESSENGER_ENABLED=0 python -m scripts.preview_postgres --bin "$bin" -- python -m scripts.check_backend_audit_postgres --baseline "$baseline" --out test-artifacts/postgres/backend-audit.json
+          MESSENGER_ENABLED=0 python -m scripts.preview_postgres --bin "$bin" -- python -m scripts.check_reminder_postgres --out test-artifacts/postgres/reminders.json
       - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
         with:
           name: postgres-acceptance
@@ -153,6 +154,7 @@ jobs:
             node scripts/check_entry_ui.cjs test-artifacts/entry
             node scripts/check_ball_ui.cjs test-artifacts/ball
             node scripts/check_member_draft_ui.cjs test-artifacts/roster
+            node scripts/check_management_ux.cjs test-artifacts/management
             node scripts/check_profile_draft_ui.cjs test-artifacts/profile
             node scripts/check_news_composer_ui.cjs test-artifacts/composer
             node scripts/check_event_forms_ui.cjs test-artifacts/events
