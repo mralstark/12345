@@ -1,7 +1,5 @@
 """Региональный каталог вузов и его управление."""
 
-import unicodedata
-
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
@@ -19,8 +17,10 @@ from database.models import (
     UniversityCell,
     User,
 )
+from services.university_catalog import find_or_add, suggestions
 from utils.access import AccessDenied
 from utils.permissions import has_any_role
+from utils.university_names import university_key, university_name
 
 router = APIRouter(prefix="/universities", tags=["universities"])
 
@@ -32,13 +32,6 @@ def _university_dict(university: University) -> dict:
         "region_id": university.region_id,
         "is_active": university.is_active,
     }
-
-
-def _normalise_name(raw: str) -> str:
-    name = unicodedata.normalize("NFKC", " ".join(raw.split()))
-    if len(name) < 2:
-        raise HTTPException(400, "Название вуза слишком короткое")
-    return name
 
 
 async def _require_catalog_manager(
@@ -74,20 +67,8 @@ async def search_universities(
 ) -> dict:
     """Активные вузы для автодополнения. Формы передают region_id и поэтому
     не могут случайно привязать человека к вузу другого отделения."""
-    stmt = select(University).where(University.is_active.is_(True)).order_by(University.name)
-    if region_id is not None:
-        stmt = stmt.where(University.region_id == region_id)
-    result = await session.execute(stmt.limit(5_000))
-    items = list(result.scalars().all())
-
-    # Регистронезависимый поиск считаем в Python: lower() в SQLite не
-    # приводит кириллицу к нижнему регистру (тот же нюанс, что и в
-    # api/routers/members.py::list_members).
-    needle = q.strip().lower()
-    if needle:
-        items = [u for u in items if needle in u.name.lower()]
-
-    return {"items": [_university_dict(u) for u in items[:20]]}
+    items = await suggestions(session, q, region_id=region_id)
+    return {"items": [_university_dict(u) for u in items]}
 
 
 class UniversityIn(BaseModel):
@@ -108,19 +89,17 @@ async def manage_universities(
 ) -> dict:
     """Полный список региона, включая архив, для руководящего интерфейса."""
     await _require_catalog_manager(session, user, region_id)
-    rows = list(
-        (
-            await session.execute(
-                select(University)
-                .where(University.region_id == region_id)
-                .order_by(University.is_active.desc(), University.name)
-            )
-        ).scalars().all()
+    rows = await session.execute(
+        select(University, func.count(Member.id))
+        .outerjoin(Member, (Member.university_id == University.id) & Member.is_active.is_(True))
+        .where(University.region_id == region_id)
+        .group_by(University.id)
+        .order_by(University.is_active.desc(), University.name_key, University.id)
     )
     items = []
-    for university in rows:
+    for university, count in rows:
         item = _university_dict(university)
-        item["members_total"] = await _member_count(session, university.id)
+        item["members_total"] = count
         items.append(item)
     return {"items": items}
 
@@ -143,33 +122,13 @@ async def create_university(
     else:
         await _require_catalog_manager(session, user, payload.region_id)
 
-    name = _normalise_name(payload.name)
-
-    key = name.lower()
-    existing = (await session.execute(select(University))).scalars().all()
-    for university in existing:
-        if university.name.lower() == key:
-            if payload.region_id is not None:
-                if university.region_id not in (None, payload.region_id):
-                    raise HTTPException(409, "ВУЗ уже относится к другому региону")
-                university.region_id = payload.region_id
-                university.is_active = True
-                await session.commit()
-            return _university_dict(university)
-
-    university = University(name=name, region_id=payload.region_id)
-    session.add(university)
-    try:
-        await session.commit()
-    except IntegrityError:
-        await session.rollback()
-        existing = (
-            await session.execute(select(University).where(University.name == name))
-        ).scalar_one_or_none()
-        if existing is not None:
-            return _university_dict(existing)
-        raise HTTPException(409, "ВУЗ с таким названием уже существует") from None
-    await session.refresh(university)
+    university = await find_or_add(session, payload.name, payload.region_id)
+    if payload.region_id is not None:
+        if university.region_id not in (None, payload.region_id):
+            raise HTTPException(409, "ВУЗ уже относится к другому региону")
+        university.region_id = payload.region_id
+        university.is_active = True
+    await session.commit()
     return _university_dict(university)
 
 
@@ -191,9 +150,11 @@ async def update_university(
 
     data = payload.model_dump(exclude_unset=True)
     if "name" in data:
-        name = _normalise_name(data["name"])
-        rows = list((await session.execute(select(University))).scalars().all())
-        if any(row.id != university.id and row.name.lower() == name.lower() for row in rows):
+        name = university_name(data["name"])
+        duplicate = await session.scalar(select(University.id).where(
+            University.id != university.id, University.name_key == university_key(name),
+        ))
+        if duplicate is not None:
             raise HTTPException(409, "ВУЗ с таким названием уже существует")
         university.name = name
         # Название ячейки производно от вуза; поддерживаем их в согласованном

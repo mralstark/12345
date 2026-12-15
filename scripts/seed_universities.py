@@ -1,7 +1,5 @@
-"""Список вузов по отделениям (план «Снизу вверх», §3) — при регистрации
-человек выбирает отделение и видит только вузы своего города, поэтому список
-должен быть заранее полным по каждому из 5 регионов, а не расти по одному
-вузу за раз, как раньше. Собран веб-поиском по открытым источникам (Wikipedia,
+"""Список вузов по отделениям. При регистрации поиск идёт по всему каталогу,
+а регион определяет, кто управляет записью. Собран по открытым источникам (Wikipedia,
 официальные сайты вузов) и сверен на дубли/переименования/слияния.
 
 Идемпотентно — повторный запуск не плодит дубли: существующее по имени (без
@@ -18,6 +16,7 @@ from sqlalchemy import select
 
 from database.db import async_session
 from database.models import Region, University
+from utils.university_names import university_key
 
 UNIVERSITIES_BY_REGION: dict[str, list[str]] = {
     "Красноярск": [
@@ -173,7 +172,7 @@ UNIVERSITIES_BY_REGION: dict[str, list[str]] = {
 async def seed() -> None:
     async with async_session() as session:
         regions = {r.name: r for r in (await session.execute(select(Region))).scalars().all()}
-        existing = {u.name.lower(): u for u in (await session.execute(select(University))).scalars().all()}
+        existing = {university_key(u.name): u for u in (await session.execute(select(University))).scalars().all()}
 
         added = 0
         linked = 0
@@ -183,7 +182,7 @@ async def seed() -> None:
                 print(f"Регион «{region_name}» не найден в этой базе — пропускаю его список ({len(names)} вузов).")
                 continue
             for name in names:
-                key = name.lower()
+                key = university_key(name)
                 university = existing.get(key)
                 if university is None:
                     university = University(name=name, region_id=region.id)

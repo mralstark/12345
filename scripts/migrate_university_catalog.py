@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from database.db import async_session, engine
 from database.models import Base, University
+from utils.university_names import compact_name, university_key
 
 
 async def _add_column_if_missing(conn: AsyncConnection, table: str, column: str, ddl: str) -> bool:
@@ -40,6 +41,7 @@ async def migrate() -> None:
             print("Создана таблица universities")
         else:
             print("Таблица universities уже есть")
+            await _add_column_if_missing(conn, "universities", "name_key", "TEXT")
 
         if await _add_column_if_missing(conn, "members", "university_id", "INTEGER"):
             print("Добавлена колонка members.university_id")
@@ -66,7 +68,7 @@ async def migrate() -> None:
         # сопоставление с уже существующим каталогом, и дедупликация внутри
         # самого переноса целиком на Python-стороне, без func.lower() в SQL.
         by_normalized: dict[str, University] = {
-            u.name.lower(): u for u in (await session.execute(select(University))).scalars().all()
+            university_key(u.name): u for u in (await session.execute(select(University))).scalars().all()
         }
 
         rows = (
@@ -78,10 +80,10 @@ async def migrate() -> None:
         created = 0
         matched = 0
         for member_id, raw in rows:
-            name = raw.strip()
+            name = compact_name(raw)
             if not name:
                 continue
-            key = name.lower()
+            key = university_key(name)
 
             university = by_normalized.get(key)
             if university is None:

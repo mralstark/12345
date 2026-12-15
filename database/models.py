@@ -28,7 +28,9 @@ from sqlalchemy import (
     true,
     text,
 )
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
+
+from utils.university_names import university_key
 
 from database.protected_fields import protected
 from database.base import Base
@@ -350,10 +352,15 @@ class University(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     name: Mapped[str] = mapped_column(String(255), unique=True)
-    # Регион/город, к которому относится вуз — для фильтрации при регистрации
-    # (человек выбрал отделение, видит только вузы этого города). Nullable:
-    # задел на будущие регионы без готового списка и на старые записи каталога,
-    # которые ещё предстоит сопоставить (scripts/migrate_university_region.py).
+    # Older writers can omit this column. The upgrade rebuilds their keys.
+    name_key: Mapped[str | None] = mapped_column(Text, unique=True, index=True, nullable=True)
+
+    @validates("name")
+    def update_name_key(self, _field, name: str) -> str:
+        self.name_key = university_key(name)
+        return name
+
+    # Регион управляет каталогом. При регистрации место учёбы выбирают глобально.
     region_id: Mapped[int | None] = mapped_column(ForeignKey("regions.id"), nullable=True, index=True)
     # Архивный вуз остаётся у уже привязанных участников, но больше не
     # предлагается при регистрации и редактировании состава.

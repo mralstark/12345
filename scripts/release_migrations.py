@@ -9,6 +9,7 @@ STEPS = (
     ("migrate_messaging", {"structure_only": True}),
     ("migrate_security_constraints", {}), ("migrate_web_identity", {}),
     ("migrate_articles", {}), ("migrate_university_active", {}),
+    ("migrate_university_key", {}),
     ("migrate_operational_roles_and_reviews", {}), ("migrate_cabinet_revisions", {}),
     ("migrate_gamification", {}), ("migrate_service_reliability", {}),
     ("migrate_cell_status", {}), ("migrate_ball", {}),

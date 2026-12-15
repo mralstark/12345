@@ -15,6 +15,7 @@ from datetime import date, timedelta
 from sqlalchemy import func, select
 
 from database.db import async_session, init_db, check_database_encryption
+from utils.university_names import university_key
 from database.models import (
     EVENT_STATUS_DONE,
     EVENT_STATUS_PLANNED,
@@ -174,11 +175,11 @@ async def main() -> None:
         # Заодно демонстрирует авто-создание ячейки (utils/university_cells) —
         # несколько человек на один вуз в регионе должны схлопнуться в одну ячейку.
         university_cache: dict[str, University] = {
-            u.name.lower(): u for u in (await session.execute(select(University))).scalars().all()
+            university_key(u.name): u for u in (await session.execute(select(University))).scalars().all()
         }
 
         async def get_or_create_university(name: str) -> University:
-            key = name.lower()
+            key = university_key(name)
             university = university_cache.get(key)
             if university is None:
                 university = University(name=name)

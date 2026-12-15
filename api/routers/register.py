@@ -8,7 +8,6 @@
 иного способа убедиться, что отбор на сайте для этого telegram_id и правда
 состоялся."""
 
-import unicodedata
 from hashlib import sha256
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
@@ -39,6 +38,7 @@ from database.models import (
 from services.admin_actions import create_federal
 from services.application_validation import normalize_application_name, validate_application
 from services.applications import approve_application
+from services.university_catalog import find_or_add, suggestions
 from utils.notify import escape_telegram_html, notify_telegram, send_cabinet_welcome
 from utils.parser import normalize_phone, normalize_telegram_username, parse_birth_date
 from utils.tz import today as tz_today
@@ -141,16 +141,7 @@ async def register_universities(
     Регион участия выбирается отдельно: человек может учиться заочно или в
     другом городе и состоять в нужном ему отделении.
     """
-    stmt = (
-        select(University)
-        .where(University.is_active.is_(True))
-        .order_by(University.name)
-    )
-    items = list((await session.execute(stmt.limit(5_000))).scalars().all())
-    needle = q.strip().lower()
-    if needle:
-        items = [u for u in items if needle in u.name.lower()]
-    return {"items": [_university_dict(u) for u in items[:20]]}
+    return {"items": [_university_dict(u) for u in await suggestions(session, q)]}
 
 
 @router.get("/cells")
@@ -343,17 +334,9 @@ async def register_submit(
         # Неизвестный вуз создаётся только вместе с валидной заявкой. Отдельный
         # публичный POST /universities по-прежнему запрещён: так один Telegram-
         # аккаунт не сможет бесконтрольно засорять справочник без заявок.
-        university_name = unicodedata.normalize("NFKC", " ".join((payload.university_name or "").split()))
-        if len(university_name) < 2:
-            raise HTTPException(400, "Напишите название вуза полностью")
-        key = university_name.casefold()
-        universities = (await session.execute(select(University))).scalars().all()
-        university = next((item for item in universities if item.name.casefold() == key), None)
-        if university is not None and not university.is_active:
+        university = await find_or_add(session, payload.university_name or "", region.id)
+        if not university.is_active:
             raise HTTPException(400, "Этот ВУЗ архивирован — обратитесь к руководителю отделения")
-        if university is None:
-            university = University(name=university_name, region_id=region.id)
-            session.add(university)
 
     application.university = university
     session.add(application)
