@@ -31,7 +31,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.12'
           cache: pip
@@ -45,7 +45,7 @@ jobs:
         env:
           MESSENGER_TEST_NGINX: /usr/sbin/nginx
           REBUILD_PROXY_EVIDENCE: test-artifacts/release/proxy.json
-      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: release-and-proxy
           path: test-artifacts/release/
@@ -58,7 +58,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.12'
           cache: pip
@@ -77,7 +77,7 @@ jobs:
           baseline="$RUNNER_TEMP/cabinet-backend-baseline"
           git worktree add --quiet --detach "$baseline" b08337ce5240df44e7e1a09a4849367e9a44dfd9
           MESSENGER_ENABLED=0 python -m scripts.preview_postgres --bin "$bin" -- python -m scripts.check_backend_audit_postgres --baseline "$baseline" --out test-artifacts/postgres/backend-audit.json
-      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: postgres-acceptance
           path: test-artifacts/postgres/
@@ -90,11 +90,11 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.12'
           cache: pip
-      - uses: actions/setup-node@395ad3262231945c25e8478fd5baf05154b1d79f
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '24'
           package-manager-cache: false
@@ -115,7 +115,7 @@ jobs:
           NODE_PATH: ${{ github.workspace }}/scripts/browser-tests/node_modules
           CABINET_PLAYWRIGHT_PATH: ${{ github.workspace }}/scripts/browser-tests/node_modules/playwright
         run: python -m scripts.qa_messenger_history --out test-artifacts/messenger-history
-      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
           name: cabinet-role-evidence
@@ -136,7 +136,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - uses: actions/setup-node@395ad3262231945c25e8478fd5baf05154b1d79f
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '24'
           package-manager-cache: false
@@ -157,7 +157,7 @@ jobs:
             node scripts/check_news_composer_ui.cjs test-artifacts/composer
             node scripts/check_event_forms_ui.cjs test-artifacts/events
           fi
-      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
           name: cabinet-${{ matrix.browser }}
