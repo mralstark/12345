@@ -4,7 +4,6 @@ import { slideContent } from '../core/navigation.js';
 import { esc } from '../ui/format.js';
 import { closeModal, syncTelegramBack } from '../ui/dialogs.js';
 import { bindMedia, player, still } from './ball-course-media.js';
-import { courseCover, courseSteps, createTraining, progressBar } from './ball-training.js';
 import { bindBeat, metronome } from './ball-beat.js';
 
 function time(seconds) {
@@ -14,6 +13,10 @@ function time(seconds) {
 function button(action, label, value = '', cls = 'btn btn--ghost') {
   return '<button class="' + cls + '" type="button" data-course-action="' + action + '" data-value="' +
     esc(value) + '">' + esc(label) + '</button>';
+}
+function progressBar(value, total, label) {
+  return '<progress class="dance-progress" aria-label="' + esc(label) + '" value="' +
+    value + '" max="' + total + '">' + value + ' / ' + total + '</progress>';
 }
 const bookmark = '<svg aria-hidden="true" class="course-bookmark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">' +
   '<path d="M6 4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v17l-6-4-6 4z"/></svg>';
@@ -48,24 +51,18 @@ export function openCourse(root, course, isCurrent, leaveCourse) {
   let progress = course.progress;
   let screen = 'catalog', dance = null, chapter = null, question = null, chosen = null;
   let chapterPosition = null;
-  let chapterReturn = null;
   let previousQuiz = null, pending = Promise.resolve(), clearMedia = () => {}, disposed = false;
   let generation = 0, checking = null;
-  let refreshedAt = Date.now(), rehearsalIndex = 0;
+  let refreshedAt = Date.now();
   const markSaves = new Map();
   const markKey = (danceId, chapterId) => danceId + '/' + chapterId;
-  const pair = course.dances.slice(0,2).map(item => item.id);
   const view = root.closest('#view');
   const live = () => !disposed && root.isConnected && isCurrent();
   const matches = (list, danceId, itemId) => progress[list].some(entry =>
     entry.dance_id === danceId && entry.item_id === itemId);
-  const entries = courseSteps(course.dances);
-  const training = createTraining(entries, matches);
   const tempo = new Map();
-  let returnToCatalogue = null, planScroll = 0;
-  const danceById = id => course.dances.find(item => item.id === id);
-  const persistedChapter = item => progress.resume?.dance_id === item.id &&
-    item.chapters.find(step => step.id === progress.resume.chapter_id);
+  const tickets = new Map();
+  let catalogScroll = 0;
 
   function dispose() {
     if (disposed) return;
@@ -86,7 +83,7 @@ export function openCourse(root, course, isCurrent, leaveCourse) {
   function acceptProgress(next) {
     if (next.revision <= progress.revision) return;
     progress = next;
-    if (live()) showProgress();
+    if (live()) updateMarks();
   }
   function renew(force) {
     if (!live() || (!force && Date.now() - refreshedAt < 8 * 60 * 1000)) return null;
@@ -102,7 +99,8 @@ export function openCourse(root, course, isCurrent, leaveCourse) {
     renew(true)?.catch(error => { if ([401,403,404].includes(error.status)) revoke(); });
   }
   const observer = new MutationObserver(() => { if (!live()) dispose(); });
-  observer.observe(view, {childList:true});
+  // Stop playback when navigation begins, even if the next view is still loading.
+  observer.observe(view, {childList:true, attributeFilter:['aria-busy']});
   document.addEventListener('visibilitychange', checkOnReturn);
   window.addEventListener('pageshow', checkOnReturn);
 
@@ -143,45 +141,14 @@ export function openCourse(root, course, isCurrent, leaveCourse) {
     const attempt = () => save('resume',danceId,chapterId).catch(error => reportSaveError(error,attempt,seq));
     attempt();
   }
-  function rememberCatalogEntry(opener) {
-    const scrollTop = window.scrollY;
-    const action = opener?.dataset.courseAction;
-    const value = opener?.dataset.value;
-    const selector = action && '[data-course-action="' + action + '"]';
-    const index = selector ? [...root.querySelectorAll(selector)].indexOf(opener) : -1;
-    return (direction = '') => {
-      screen = 'catalog';
-      render(direction, false);
-      window.scrollTo({top:scrollTop, left:0, behavior:'instant'});
-      if (selector) {
-        const entries = [...root.querySelectorAll(selector)];
-        const entry = entries.find(button => button.dataset.value === value) || entries[Math.min(index, entries.length - 1)];
-        (entry || root.querySelector('h2')).focus({preventScroll:true});
-      }
-    };
-  }
-  function showProgress() {
-    if (screen === 'plan-done') {
-      const focused = document.activeElement?.dataset.courseAction === 'remaining';
-      root.querySelector('.dance-result').outerHTML = training.finish();
-      if (focused) (root.querySelector('[data-course-action="remaining"]') ||
-        root.querySelector('[data-course-action="start-plan"]')).focus({preventScroll:true});
-      return;
-    }
-    if (screen !== 'catalog') { updateMarks(); return; }
-    const active = document.activeElement;
-    const opener = root.contains(active) && active.matches('[data-course-action]') ? active : null;
-    rememberCatalogEntry(opener)();
-  }
   function openDance(id) {
-    dance = danceById(id);
+    dance = course.dances.find(item => item.id === id);
     if (!dance) return;
-    chapterReturn = null;
-    const saved = persistedChapter(dance);
-
-    const direction = screen === 'chapter' ? 'left' : 'right';
-    chapter = null; screen = 'dance'; render(direction);
-    if (!saved) remember(dance.id,null);
+    catalogScroll = window.scrollY;
+    screen = 'dance';
+    // Start the full recording in the row's activation, without changing
+    // the learner's saved chapter. Nested Back must never restart the video.
+    render('right', true);
   }
   function openChapter(id, position = null, direction = 'right') {
     chapter = dance.chapters.find(item => item.id === id);
@@ -205,109 +172,54 @@ export function openCourse(root, course, isCurrent, leaveCourse) {
     if (screen !== 'quiz') previousQuiz = fromChapter ? {id:chapter.id, position:chapterVideoPosition()} : null;
     chosen = null; screen = 'quiz'; render(retry ? '' : 'right');
   }
-  function catalogueHome() {
-    training.reset();
-    chapterReturn = previousQuiz = null;
-    const restore = returnToCatalogue;
-    returnToCatalogue = null;
-    if (restore) restore('left');
-    else { screen = 'catalog'; render('left'); }
-  }
-  function showPlan() {
-    screen = 'plan';
-    render('left', false);
-    window.scrollTo({top:planScroll,left:0,behavior:'instant'});
-    root.querySelector('[data-course-action="start-plan"]').focus({preventScroll:true});
-  }
-  function playEntry(entry, direction = 'right') {
-    if (!entry) return;
-    dance = entry.item;
-    previousQuiz = null;
-    openChapter(entry.step.id, null, direction);
-  }
   function returnUp() {
-    if (screen === 'plan' || screen === 'dance' || screen === 'mini') { catalogueHome(); return; }
-    if (screen === 'plan-done' || (screen === 'chapter' && training.active)) { showPlan(); return; }
-    if (screen === 'mini-stage') {
-      if (rehearsalIndex === 0) screen = 'mini';
-      else rehearsalIndex = 0;
-      render('left'); return;
+    // The host Back button can fire before the browser exits native video.
+    const video = root.querySelector('video');
+    if (video && document.fullscreenElement === video && document.exitFullscreen) {
+      document.exitFullscreen().catch(() => {});
+      return;
     }
-    if (screen === 'mini-done') { screen = 'mini-stage'; render('left'); return; }
+    if (video?.webkitDisplayingFullscreen && video.webkitExitFullscreen) {
+      video.webkitExitFullscreen();
+      return;
+    }
+    if (screen === 'dance') {
+      const id = dance.id;
+      dance = null;
+      screen = 'catalog';
+      render('left');
+      window.scrollTo({top:catalogScroll, left:0, behavior:'instant'});
+      const entry = [...root.querySelectorAll('.dance-entry')].find(row => row.dataset.value === id);
+      (entry || root.querySelector('h2')).focus({preventScroll:true});
+      return;
+    }
     if (screen === 'quiz' && previousQuiz) {
       const {id, position} = previousQuiz;
       previousQuiz = null;
       openChapter(id, position, 'left');
       return;
     }
-    if (screen === 'chapter' && chapterReturn) {
-      const restore = chapterReturn;
-      chapterReturn = null;
-      restore('left');
-      return;
-    }
-    chapterReturn = null;
-    screen = ['chapter','quiz','finish'].includes(screen) ? 'dance' : 'catalog';
+    chapter = null;
+    screen = 'dance';
     render('left');
   }
 
   function catalog() {
-    const saved = progress.review.map(entry => {
-      const item = danceById(entry.dance_id), step = item?.chapters.find(c => c.id === entry.item_id);
-      return step ? row('saved',item.id + '/' + step.id,step.title,item.title) : '';
-    }).join('');
     const dances = course.dances.map((item, index) => {
-      const total = item.chapters.length;
-      const count = item.chapters.filter(step => matches('practiced',item.id,step.id)).length;
       const thumb = '<span class="course-thumb">' +
         '<span aria-hidden="true">' + String(index + 1).padStart(2,'0') + '</span>' + still(item.poster, '') + '</span>';
+      const play = item.video
+        ? '<span class="dance-play" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor">' +
+          '<path d="M7 5.2a1.2 1.2 0 0 1 1.8-1l11 6.8a1.2 1.2 0 0 1 0 2l-11 6.8a1.2 1.2 0 0 1-1.8-1z"/></svg></span>'
+        : tabIcon('chevron');
       return '<button type="button" class="course-row dance-entry" data-course-action="dance" data-value="' +
-        esc(item.id) + '">' + thumb + '<span class="course-row-copy"><strong>' + esc(item.title) + '</strong>' +
-        '<small>' + time(item.duration) + (total ? ' · Пройдено ' + count + ' из ' + total : ' · Полный показ') + '</small>' +
-        progressBar(count,total,'Пройдено фрагментов') + '</span>' + tabIcon(count && count === total ? 'check' : 'chevron') + '</button>';
+        esc(item.id) + '"' + (item.video ? ' data-course-preview="' + esc(item.video) + '"' : '') + '>' + thumb +
+        '<span class="course-row-copy"><strong>' + esc(item.title) + '</strong>' +
+        '<small>' + (item.video ? time(item.duration) : 'Запись недоступна') + '</small></span>' +
+        (item.video ? '<span class="sr-only">Смотреть танец целиком</span>' : '') + play + '</button>';
     }).join('');
-    const actions = (entries.length ? '<button class="btn btn--ghost" type="button" data-course-action="plan">' +
-      tabIcon('practice') + 'Тренировка</button>' : '') +
-      (pair.length === 2 ? '<button class="btn btn--ghost" type="button" data-course-action="mini" aria-label="Парная репетиция">' +
-      tabIcon('people') + 'В паре</button>' : '');
-    return '<div class="dance-catalog"><div class="dance-home">' + courseCover(entries,progress.resume,matches) +
-      (actions ? '<div class="dance-actions">' + actions + '</div>' : '') + '</div>' +
-      '<div class="dance-program"><h3>Программа</h3><div class="course-list">' + dances + '</div></div>' +
-      (saved ? '<div class="dance-saved"><h3>' + bookmark + 'Хочу повторить</h3><div class="course-list">' +
-        saved + '</div></div>' : '') + '</div>';
-  }
-  function trainingView() {
-    if (screen === 'plan') return back('Все танцы') + heading('', 'Моя тренировка', '') + training.setup();
-    return back('К подборке') + training.finish() + '<div class="course-next">' +
-      button('start-plan','Повторить всё') + button('catalog','Все танцы') + '</div>';
-  }
-  function rehearsal() {
-    if (screen === 'mini') {
-      const field = (slot,label) => '<label class="field"><span>' + label + '</span><select ' +
-        (slot === 0 ? 'data-mini-first' : 'data-mini-second') + '>' + course.dances.map(item =>
-          '<option value="' + esc(item.id) + '"' + (item.id === pair[slot] ? ' selected' : '') + '>' +
-          esc(item.title) + '</option>').join('') + '</select></label>';
-      return back('Все танцы') + heading('','Парная репетиция','') +
-        '<div class="course-pair">' + field(0,'Сначала') +
-        '<button type="button" class="btn-icon" data-course-action="swap" aria-label="Поменять танцы местами">' +
-        tabIcon('funding') + '</button>' + field(1,'Затем') + '</div>' +
-        '<p class="course-setup-error" role="status"></p><div class="course-next">' + button('mini-start','Начать репетицию','','btn') + '</div>';
-    }
-    if (screen === 'mini-done') {
-      return back('Ко второму танцу') + heading('','Репетиция завершена','') +
-        '<div class="course-list">' + pair.map(id => row('dance',id,danceById(id).title,'')).join('') + '</div>' +
-        '<div class="course-next">' + button('catalog','Все танцы','','btn') + '</div>';
-    }
-    const item = danceById(pair[rehearsalIndex]), first = item.chapters[0];
-    return back(rehearsalIndex ? 'К первому танцу' : 'К выбору танцев') +
-      progressBar(rehearsalIndex + 1, pair.length, 'Танец в паре') + heading('Танец ' + (rehearsalIndex + 1) + ' из 2',item.title,
-        rehearsalIndex ? 'Договоритесь о вступлении и пройдите танец вместе.' :
-        'Встаньте в исходную позицию. Если вы одни, оставьте место для партнёра.') +
-      (first ? player({asset:first.clip || item.video,poster:first.still || item.poster,alt:first.still_alt,
-        label:'Вспомнить начало',start:first.clip ? 0 : first.start,end:first.clip ? 0 : first.end,fragment:true}) : '') +
-      (item.audio ? player({asset:item.audio,label:'Включить музыку',audio:true}) : '') + metronome() +
-      '<div class="course-next">' + (rehearsalIndex ? button('mini-end','Завершить репетицию','','btn') :
-        button('mini-next','Ко второму танцу','','btn')) + '</div>';
+    return '<div class="dance-catalog"><header class="dance-cover"><h2 tabindex="-1">Танцы к балу</h2></header>' +
+      '<div class="dance-program"><div class="course-list">' + dances + '</div></div></div>';
   }
   function danceOverview() {
     const steps = dance.chapters.map(item => row('chapter',item.id,item.title,
@@ -316,29 +228,27 @@ export function openCourse(root, course, isCurrent, leaveCourse) {
     const quiz = dance.questions.length ? '<h3>Самопроверка</h3><div class="course-list">' +
       row('start-quiz','',passed === dance.questions.length ? 'Повторить карточки' : 'Проверить движения',
           'Разобрано ' + passed + ' из ' + dance.questions.length) + '</div>' : '';
-    return back('Все танцы') + heading('',dance.title,dance.summary) +
+    return back('Все танцы') + heading('',dance.title,'') +
       '<div class="dance-layout"><div class="course-stage">' +
-      player({asset:dance.video,poster:dance.poster,label:'Смотреть танец целиком'}) +
+      (dance.video ? player({asset:dance.video,poster:dance.poster,label:'Смотреть танец целиком'}) :
+        '<p class="course-caption" role="status">Запись недоступна</p>') +
+      (dance.summary ? '<p class="course-caption">' + esc(dance.summary) + '</p>' : '') +
       (dance.audio ? player({asset:dance.audio,label:'Танцевать под музыку',audio:true}) : '') + metronome() +
       '</div><div class="dance-lessons">' + (steps ? '<h3>Разобрать по частям</h3><div class="course-list">' +
         steps + '</div>' : '') + quiz + '</div></div>';
   }
   function chapterView() {
-    const i = dance.chapters.indexOf(chapter);
+    const index = dance.chapters.indexOf(chapter);
+    const length = dance.chapters.length;
     const related = dance.questions.find(item => item.chapter_id === chapter.id);
-    const index = training.active ? training.position : i;
-    const length = training.active ? training.length : dance.chapters.length;
-    const next = training.active
-      ? (index + 1 < length ? button('plan-next','Дальше','','btn') : button('plan-finish','Завершить','','btn'))
-      : i + 1 < length ? button('chapter','Следующий фрагмент',dance.chapters[i+1].id,'btn')
-        : dance.questions.length ? button('start-quiz','К самопроверке','','btn') : button('dance','К танцу',dance.id,'btn');
+    const next = index + 1 < length ? button('chapter','Следующий фрагмент',dance.chapters[index+1].id,'btn')
+      : dance.questions.length ? button('start-quiz','К самопроверке','','btn') : button('back','К танцу','','btn');
     const previous = index > 0
       ? '<button type="button" data-course-action="previous" class="btn-icon" aria-label="Предыдущий фрагмент">' +
         tabIcon('arrowLeft') + '</button>' : '';
-    const backLabel = training.active ? 'К подборке' : chapterReturn ? 'Все танцы' : dance.title;
-    const kicker = (training.active ? dance.title + ' · ' : '') + 'Фрагмент ' + (index + 1) + ' из ' + length;
-    return back(backLabel) + heading(kicker,chapter.title,'') +
-      progressBar(index + 1, length, 'Положение в занятии') +
+    const kicker = 'Фрагмент ' + (index + 1) + ' из ' + length;
+    return back(dance.title) + heading(kicker,chapter.title,'') +
+      progressBar(index + 1, length, 'Положение в танце') +
       '<div class="dance-layout"><div class="course-stage">' +
       player({asset:chapter.clip || dance.video,poster:chapter.still || dance.poster,alt:chapter.still_alt,
         label:chapterPosition === null ? 'Смотреть фрагмент' : 'Продолжить просмотр',
@@ -352,9 +262,8 @@ export function openCourse(root, course, isCurrent, leaveCourse) {
   }
   function updateMarks() {
     if (!live()) return;
-    if (screen === 'plan') { training.sync(root); return; }
     if (screen === 'dance') {
-      // The save may finish after the participant has returned to the dance list.
+      // A save can finish after returning to the list of fragments.
       root.querySelectorAll('[data-course-action="chapter"]').forEach(control => {
         const id = control.dataset.value;
         const practiced = matches('practiced', dance.id, id);
@@ -452,79 +361,35 @@ export function openCourse(root, course, isCurrent, leaveCourse) {
         remaining.map(item => row('question',item.id,item.prompt,'')).join('') + '</div>' : '<p>Теперь попробуйте пройти танец по памяти вместе с партнёром.</p>') +
       '<div class="course-next">' + button('back','К танцу','','btn') + '</div>';
   }
-  function render(direction = 'right', focus = true) {
+  function render(direction = 'right', startDance = false) {
     generation++;
-    clearMedia();
+    const playNow = startDance ? dance.video : null;
+    clearMedia(playNow);
     root.dataset.courseScreen = screen;
-    const body = screen.startsWith('plan') ? trainingView() : screen.startsWith('mini') ? rehearsal() : screen === 'catalog' ? catalog() : screen === 'dance' ? danceOverview() :
+    const body = screen === 'catalog' ? catalog() : screen === 'dance' ? danceOverview() :
       screen === 'chapter' ? chapterView() : screen === 'quiz' ? quiz() : finish();
     root.innerHTML = body + '<div class="course-save-status" role="status"></div>';
-    const releaseMedia = bindMedia(root, live, error => { if (error.status === 404) checkOnReturn(); else revoke(); }, renew);
-    const stopBeat = bindBeat(root, screen === 'mini-stage' ? danceById(pair[rehearsalIndex]) : dance, tempo, live);
-    clearMedia = () => { stopBeat(); releaseMedia(); };
+    const releaseMedia = bindMedia(root, live, error => {
+      if (error.status === 404) checkOnReturn(); else revoke();
+    }, renew, tickets, playNow);
+    const stopBeat = bindBeat(root, dance, tempo, live);
+    clearMedia = nextAsset => { stopBeat(); releaseMedia(nextAsset); };
     updateMarks(); showMarkStatus(); syncTelegramBack();
-    if (focus) {
+    if (screen !== 'catalog') {
       root.querySelector('h2').focus({preventScroll:true});
       root.scrollIntoView({block:'start'});
     }
     // Academy already slides in the catalog. Progress updates stay in place.
     if (direction) slideContent(root, direction, {detail:true});
   }
-  root.onchange = event => {
-    if (screen !== 'mini' || !event.target.matches('[data-mini-first],[data-mini-second]')) return;
-    pair[event.target.hasAttribute('data-mini-first') ? 0 : 1] = event.target.value;
-    const same = pair[0] === pair[1];
-    root.querySelector('.course-setup-error').textContent = same ? 'Выберите два разных танца.' : '';
-    root.querySelector('[data-course-action="mini-start"]').disabled = same;
-  };
   root.onclick = async event => {
     const control = event.target.closest('[data-course-action]');
     if (!live() || !control || control.disabled) return;
     const action = control.dataset.courseAction, id = control.dataset.value;
-    if (screen === 'catalog') returnToCatalogue = rememberCatalogEntry(control);
     switch (action) {
       case 'back': returnUp(); break;
-      case 'catalog': catalogueHome(); break;
-      case 'continue': {
-        const entry = entries[Number(id)];
-        chapterReturn = returnToCatalogue;
-        playEntry(entry);
-        break;
-      }
-      case 'plan': screen = 'plan'; render(); break;
-      case 'preset': case 'pick': case 'pick-dance': case 'clear-plan':
-        training.edit(root, action, id);
-        break;
-      case 'remaining': playEntry(training.start(true)); break;
-      case 'start-plan':
-        if (screen === 'plan') planScroll = window.scrollY;
-        chapterReturn = null;
-        playEntry(training.start());
-        break;
-      case 'plan-next': playEntry(training.move(1)); break;
-      case 'plan-finish':
-        await pending;
-        if (live() && control.isConnected) { screen = 'plan-done'; render(); }
-        break;
-      case 'previous':
-        if (training.active) playEntry(training.move(-1), 'left');
-        else openChapter(dance.chapters[dance.chapters.indexOf(chapter)-1].id, null, 'left');
-        break;
-      case 'swap':
-        pair.reverse();
-        root.querySelector('[data-mini-first]').value = pair[0];
-        root.querySelector('[data-mini-second]').value = pair[1];
-        break;
-      case 'mini': screen = 'mini'; render(); break;
-      case 'mini-start': if (pair[0] !== pair[1]) { screen = 'mini-stage'; rehearsalIndex = 0; render(); } break;
-      case 'mini-next': rehearsalIndex = 1; render(); break;
-      case 'mini-end': screen = 'mini-done'; render(); break;
+      case 'previous': openChapter(dance.chapters[dance.chapters.indexOf(chapter)-1].id, null, 'left'); break;
       case 'dance': openDance(id); break;
-      case 'saved': {
-        const [danceId,chapterId] = id.split('/');
-        chapterReturn = rememberCatalogEntry(control);
-        dance = danceById(danceId); openChapter(chapterId); break;
-      }
       case 'chapter': openChapter(id); break;
       case 'related': case 'question': openQuestion(id,action === 'related'); break;
       case 'start-quiz': {
@@ -544,5 +409,5 @@ export function openCourse(root, course, isCurrent, leaveCourse) {
         break;
     }
   };
-  render('', false);
+  render('');
 }

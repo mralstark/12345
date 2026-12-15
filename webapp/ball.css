@@ -24,10 +24,6 @@
 .course-heading > p:first-child { margin-bottom:.3rem; }
 .course-heading .course-summary { margin-top:.55rem; max-width:60ch; }
 .ball-course h3 { margin:1.4rem 0 .65rem; font-family:inherit; font-size:1.06rem; font-weight:600; line-height:1.35; }
-.course-pair { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr)); gap:.8rem; }
-.course-pair .field { min-width:0; margin:0; }
-.course-pair select { width:100%; min-width:0; margin-top:.4rem; }
-.course-setup-error:not(:empty) { margin-top:.6rem; color:var(--danger); }
 .ball-course button, .course-retry-frame { overflow-wrap:anywhere; white-space:normal; }
 .ball-course button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 .course-back, .course-row, .course-choice, .course-zoom, .course-retry-frame, .course-playback button {
@@ -50,10 +46,6 @@
 .course-row > svg { width:.95rem; height:.95rem; flex:none; color:var(--hint); }
 .course-thumb { width:4.7rem; aspect-ratio:1.55; flex:none; overflow:hidden; border-radius:.5rem; background:var(--field-bg); }
 .course-thumb img { display:block; width:100%; height:100%; object-fit:cover; }
-.course-resume { margin-bottom:1rem; padding:.9rem 1rem .2rem; background:var(--accent-soft); border-radius:var(--radius,18px); }
-.course-resume > span { color:var(--accent); font-size:.78rem; }
-.course-resume .course-row { padding-inline:0; }
-.course-pair-entry { margin-bottom:1rem; }
 .course-media { margin:.85rem 0; }
 .course-cover { display:grid; border-radius:.9rem; overflow:hidden; background:var(--glass-panel,var(--surface)); min-height:3.5rem; }
 .course-cover > img, .course-cover > .course-play { grid-area:1/1; }
@@ -146,10 +138,6 @@ body[data-liquid-glass] .ball-course :is(.course-list, .course-cover, .course-op
 body[data-liquid-glass] .ball-course :is(.course-list, .course-answer:not(:empty)) {
   -webkit-backdrop-filter: var(--course-panel-frost);
   backdrop-filter: var(--course-panel-frost);
-}
-
-body[data-liquid-glass] .course-resume {
-  background: var(--accent-soft);
 }
 
 body[data-liquid-glass] .course-play {

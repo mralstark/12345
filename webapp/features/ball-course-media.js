@@ -286,11 +286,70 @@ function bindPractice(media, start, end, live) {
   return () => { drag?.abort(); collapse(false); cancelFrame(); tools.remove(); };
 }
 
+const mediaPath = asset => '/api/ball/course/media/' + encodeURIComponent(asset);
+
+// Keep grants in this course instance only. One pending or ready grant may
+// travel from a visible catalogue row to the selected dance, never to storage.
+function playbackGrant(tickets, asset) {
+  let grant = tickets.get(asset);
+  if (!grant) {
+    grant = {controller:new AbortController(), url:null, expiresAt:0, pending:null};
+    tickets.set(asset, grant);
+  }
+  if (!grant.pending && (!grant.url || Date.now() + 85_000 >= grant.expiresAt)) {
+    grant.url = null;
+    grant.pending = api('/ball/course/playback/' + encodeURIComponent(asset), {
+      cache:'no-store', signal:grant.controller.signal,
+    }).then(lease => {
+      const url = new URL(lease.url, location.origin);
+      if (url.origin !== location.origin || url.pathname !== mediaPath(asset) || url.username || url.password ||
+          url.hash || [...url.searchParams.keys()].join() !== 'ticket' || !url.searchParams.get('ticket') ||
+          !Number.isFinite(lease.expires_in) || lease.expires_in <= 0) {
+        throw new Error('Не удалось получить запись.');
+      }
+      grant.expiresAt = Date.now() + lease.expires_in * 1000;
+      grant.url = url.pathname + url.search;
+      return grant.url;
+    }).finally(() => { grant.pending = null; });
+  }
+  return grant;
+}
+
 // Each screen owns its downloads and object URLs. Nothing is written to browser storage.
-export function bindMedia(root, current, onDenied, renew) {
+export function bindMedia(root, current, onDenied, renew, tickets, playNow) {
   const controller = new AbortController();
   const files = new Map(), urls = new Set();
   const live = () => current() && !controller.signal.aborted;
+  const ticketFirst = usesApplePlayer();
+  function prepare(asset) {
+    if (!live() || document.hidden) return;
+    playbackGrant(tickets, asset).pending?.catch(error => {
+      if (live() && [401,403,404].includes(error.status)) onDenied(error);
+    });
+  }
+  // On Apple WebViews a fetch between the tap and play() can lose activation.
+  // Warm only the small grants, never the recordings themselves.
+  const previews = ticketFirst ? root.querySelectorAll('[data-course-preview]') : [];
+  let observer = null;
+  if (previews.length) {
+    const visible = new Set();
+    const warm = row => prepare(row.dataset.coursePreview);
+    if (window.IntersectionObserver) {
+      observer = new IntersectionObserver(entries => {
+        for (const {target, isIntersecting} of entries) {
+          if (isIntersecting) { visible.add(target); warm(target); }
+          else visible.delete(target);
+        }
+      });
+    }
+    for (const row of previews) {
+      if (observer) observer.observe(row);
+      else { visible.add(row); warm(row); }
+      row.addEventListener('pointerdown', () => warm(row), {signal:controller.signal, passive:true});
+      row.addEventListener('focus', () => warm(row), {signal:controller.signal});
+    }
+    document.addEventListener('visibilitychange', () => visible.forEach(warm), {signal:controller.signal});
+  }
   function getAsset(id) {
     if (!files.has(id)) {
       const request = api('/ball/course/media/' + encodeURIComponent(id), {
@@ -335,44 +394,33 @@ export function bindMedia(root, current, onDenied, renew) {
     }
     load();
   });
+  // Native controls can resume the video while the separate music track
+  // is playing. Keep only the most recently selected source audible.
+  let selectedPlayer = null;
+  root.addEventListener('play', event => {
+    if (!event.target.matches('audio,video')) return;
+    selectedPlayer = event.target;
+    root.querySelectorAll('audio,video').forEach(other => {
+      if (other !== selectedPlayer) other.pause();
+    });
+  }, {capture:true, signal:controller.signal});
   root.querySelectorAll('[data-course-player]').forEach(container => {
     const trigger = container.querySelector('[data-play]');
     const status = container.querySelector('[role=status]');
     const cover = container.querySelector('.course-cover');
     const asset = container.dataset.coursePlayer;
-    const nativeSrc = '/api/ball/course/media/' + encodeURIComponent(asset);
-    const ticketFirst = usesApplePlayer();
     const start = Number(container.dataset.start), end = Number(container.dataset.end);
-    let activePlayer = null, ticket = null, ticketExpiresAt = 0, pendingTicket = null;
+    const audio = container.dataset.audio === 'true';
+    let activePlayer = null;
     let lastPosition = Number(container.dataset.resumeAt) || start;
-    function requestTicket() {
-      if (!pendingTicket) pendingTicket = api('/ball/course/playback/' + encodeURIComponent(asset), {
-        cache:'no-store', signal:controller.signal,
-      }).then(lease => {
-        const url = new URL(lease.url, location.origin);
-        if (url.origin !== location.origin || url.pathname !== nativeSrc || url.username || url.password ||
-            url.hash || [...url.searchParams.keys()].join() !== 'ticket' || !url.searchParams.get('ticket') ||
-            !Number.isFinite(lease.expires_in) || lease.expires_in <= 0) {
-          throw new Error('Не удалось получить запись.');
-        }
-        ticketExpiresAt = Date.now() + lease.expires_in * 1000;
-        ticket = url.pathname + url.search;
-        return ticket;
-      }).finally(() => { pendingTicket = null; });
-      return pendingTicket;
-    }
-    // Load only a small access grant. The native player and video requests start on the user's tap.
-    if (ticketFirst) requestTicket().catch(error => {
-      if (live() && [401,403,404].includes(error.status)) onDenied(error);
-    });
-    trigger.onclick = () => {
+    if (ticketFirst && asset !== playNow) prepare(asset);
+    function playRecording() {
       const returnFocus = document.activeElement === trigger;
       trigger.disabled = true;
       status.textContent = 'Загружаем запись…';
       root.querySelectorAll('video,audio').forEach(other => other.pause());
-      const audio = container.dataset.audio === 'true';
       const media = document.createElement(audio ? 'audio' : 'video');
-      activePlayer = media;
+      selectedPlayer = activePlayer = media;
       media.controls = true; media.playsInline = true; media.preload = 'auto';
       media.setAttribute('aria-label', trigger.title);
       const connected = () => live() && container.isConnected && activePlayer === media;
@@ -389,19 +437,24 @@ export function bindMedia(root, current, onDenied, renew) {
       media.addEventListener('timeupdate', () => {
         if (connected() && !media.error && media.readyState >= 1) lastPosition = Math.max(start, media.currentTime);
       });
-      let triedTicket = false, triedBlob = false, recovering = false;
+      let triedTicket = false, triedBlob = false, recovering = false, needsTap = false;
       const startPlayer = src => {
         if (!connected()) return;
         media.src = src;
+        if (selectedPlayer !== media) return;
         media.play().catch(error => {
           if (connected() && error.name === 'NotAllowedError') {
+            needsTap = true;
             status.textContent = 'Для воспроизведения нажмите ▶ в плеере.';
           }
         });
       };
       const failed = () => {
         const restore = container.contains(document.activeElement);
-        activePlayer = null; ticket = null; media.onerror = null; media.pause(); media.remove();
+        activePlayer = null;
+        tickets.get(asset)?.controller.abort();
+        tickets.delete(asset);
+        media.onerror = null; media.pause(); media.remove();
         if (clearTools) {
           controller.signal.removeEventListener('abort', clearTools);
           clearTools();
@@ -416,10 +469,11 @@ export function bindMedia(root, current, onDenied, renew) {
         if (ticketFirst) { failed(); return; }
         recovering = true;
         try {
-          if (!triedTicket || (!triedBlob && Date.now() >= ticketExpiresAt)) {
+          if (!triedTicket || (!triedBlob && Date.now() >= tickets.get(asset)?.expiresAt)) {
             triedTicket = true;
             // Some system players use a separate cookie jar. Give only this file a short-lived URL.
-            startPlayer(await requestTicket());
+            const grant = playbackGrant(tickets, asset);
+            startPlayer(grant.url || await grant.pending);
           } else if (!triedBlob) {
             triedBlob = true;
             const blobUrl = await getAsset(asset);
@@ -432,13 +486,14 @@ export function bindMedia(root, current, onDenied, renew) {
           }
         } finally { recovering = false; }
       };
-      media.addEventListener('loadedmetadata', () => { if (connected()) status.textContent = ''; });
+      media.addEventListener('loadedmetadata', () => { if (connected() && !needsTap) status.textContent = ''; });
       media.addEventListener('playing', () => { if (connected()) status.textContent = ''; });
       // Assign and play within the tap itself so iOS retains user activation.
       // Renew the ordinary media cookie early when returning to a long-open lesson.
       if (ticketFirst) {
-        if (ticket && Date.now() + 85_000 < ticketExpiresAt) startPlayer(ticket);
-        else requestTicket().then(startPlayer).catch(error => {
+        const grant = playbackGrant(tickets, asset);
+        if (grant.url) startPlayer(grant.url);
+        else grant.pending.then(startPlayer).catch(error => {
           if (!connected()) return;
           if ([401,403,404].includes(error.status)) onDenied(error);
           failed();
@@ -449,11 +504,19 @@ export function bindMedia(root, current, onDenied, renew) {
       if (refresh) refresh.catch(error => {
         if (connected() && [401,403,404].includes(error.status)) onDenied(error);
       });
-      startPlayer(nativeSrc);
-    };
+      startPlayer(mediaPath(asset));
+    }
+    trigger.onclick = playRecording;
+    if (!audio && asset === playNow) playRecording();
   });
-  return () => {
+  return nextAsset => {
     controller.abort();
+    observer?.disconnect();
+    for (const [asset, grant] of tickets) {
+      if (asset === nextAsset) continue;
+      grant.controller.abort();
+      tickets.delete(asset);
+    }
     root.querySelectorAll('audio,video').forEach(media => {
       media.onerror = null; media.pause(); media.removeAttribute('src'); media.load();
     });

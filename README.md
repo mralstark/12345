@@ -177,7 +177,7 @@ development доступна по адресу `http://127.0.0.1:8000/docs`.
 | §9 | Документы | `api/routers/documents.py` | «Документы» |
 | §10 | Задачи | `api/routers/tasks.py`, `services/` | вкладка «Задачи» + меню бота |
 | — | [Переписка](docs/rebuild/MESSENGER_OPERATIONS.md) | `api/routers/messenger.py` | `webapp/messenger.js`, `webapp/messenger-room.js` |
-| — | [Подготовка к балу](docs/ball-integration.md) | `api/routers/ball.py`, `services/ball_course.py` | `webapp/features/ball-course.js`, `webapp/features/ball-training.js` |
+| — | [Подготовка к балу](docs/ball-integration.md) | `api/routers/ball.py`, `services/ball_course.py` | `webapp/features/ball-course.js`, `webapp/features/ball-course-media.js` |
 | §11 | Новости | `api/routers/news.py`, `services/news.py` | «Новости» |
 | §12 | Сводная аналитика | `api/routers/analytics.py` | «Аналитика» |
 | §13 | Экспорт отчёта | `api/routers/reports.py`, `utils/report_export.py` | «Отчёты» (XLSX/PDF) |

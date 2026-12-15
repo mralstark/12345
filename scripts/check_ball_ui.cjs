@@ -3,6 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const assert = require('node:assert/strict');
 const { launchBrowser, openAccountAction, openBallCourse } = require('./ui_test_runtime.cjs');
+const { installVideoClock, checkCatalog, checkFullDances, checkFragmentReturn } = require('./check_ball_training.cjs');
 
 const root = path.resolve(__dirname, '..', 'webapp');
 const output = path.resolve(process.argv[2] || path.join(__dirname, '..', 'test-artifacts', 'private-ball'));
@@ -12,9 +13,14 @@ const course = {
     {id:'turn',title:'Поворот в паре',start:0,end:20,tip:'Следите за счётом.',practice:'Повторите в медленном темпе.'},
     {id:'finish',title:'Завершение поворота',start:20,end:40,tip:'Завершите движение вместе.',practice:'Остановитесь на последний счёт.'},
   ], questions: [{id:'check',chapter_id:'turn',prompt:'Когда начать поворот?',options:[{label:'На первый счёт'}],answer:0}] },
-  {id:'polka',title:'Учебная полька',duration:20,video:'synthetic.mp4',chapters:[
+  {id:'polka',title:'Учебная полька',duration:20,video:'polka.mp4',chapters:[
     {id:'basic',title:'Основной шаг',start:0,end:20,tip:'Держите ритм.',practice:'Пройдите шаг с партнёром.'},
-  ],questions:[]}],
+  ],questions:[]},
+  {id:'partial',title:'Показ по частям',duration:20,video:null,chapters:[
+    {id:'step',title:'Отдельный фрагмент',start:0,end:20,clip:'step.mp4'},
+  ],questions:[]},
+  {id:'waltz',title:'Медленный вальс с переменой направления',duration:40,video:'waltz.mp4',chapters:[],questions:[]},
+  {id:'final',title:'Финальный танец',duration:40,video:'final.mp4',chapters:[],questions:[]}],
   progress: { revision: 0, resume: null, completed: [], practiced: [], review: [] },
 };
 fs.mkdirSync(output, { recursive: true });
@@ -23,30 +29,7 @@ fs.mkdirSync(output, { recursive: true });
 // spans 20…40 seconds of a longer file; controls must expose 0…20 seconds.
 async function checkPracticePlayer(page, width) {
   const player = page.locator('[data-course-player="synthetic.mp4"]');
-  const open = () => player.locator('[data-play]').evaluate(trigger => {
-    const create = document.createElement;
-    document.createElement = function (name, ...args) {
-      const node = create.call(this, name, ...args);
-      if (name !== 'video') return node;
-      let loaded = false, paused = true;
-      Object.defineProperties(node, {
-        src: {value:'', writable:true},
-        duration: {value:40, writable:true},
-        currentTime: {value:0, writable:true},
-        paused: {get:() => paused},
-        ended: {get:() => node.currentTime >= 40},
-        requestVideoFrameCallback: {value:undefined},
-      });
-      node.play = async () => {
-        if (!loaded) { loaded = true; node.dispatchEvent(new Event('loadedmetadata')); }
-        paused = false;
-        node.dispatchEvent(new Event('play'));
-      };
-      node.pause = () => { paused = true; node.dispatchEvent(new Event('pause')); };
-      return node;
-    };
-    try { trigger.click(); } finally { document.createElement = create; }
-  });
+  const open = () => player.locator('[data-play]').click();
   const controls = player.locator('.course-playback');
   const video = player.locator('video');
   const action = id => controls.locator('[data-practice="' + id + '"]');
@@ -200,14 +183,16 @@ async function scenario(browser, role, invited, width, {browserEntry = false, ma
   let markWrites = 0;
   let markGate;
   let progress = {...course.progress, review:[{dance_id:'demo',item_id:'turn'}]};
-  const context = await browser.newContext({ viewport: { width, height: 940 }, reducedMotion: 'reduce' });
-  await context.addInitScript(() => {
+  const context = await browser.newContext({ viewport: { width, height: 940 }, hasTouch: width <= 390, reducedMotion: 'reduce' });
+  await context.addInitScript(installVideoClock);
+  await context.addInitScript(ios => {
     window.__externalLinks = [];
     window.Telegram = { WebApp: {
+      platform: ios ? 'ios' : 'tdesktop',
       initData: 'synthetic-only', ready() {}, expand() {}, onEvent() {}, isVersionAtLeast() { return false; },
       openLink(url) { window.__externalLinks.push(url); },
     } };
-  });
+  }, width === 390 && role === 'participant' && !browserEntry);
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -238,8 +223,9 @@ async function scenario(browser, role, invited, width, {browserEntry = false, ma
       materialRequests++;
       status = canView ? 200 : 404;
       body = canView ? {...course, progress} : {detail:'Раздел недоступен'};
-    } else if (url.pathname === '/api/ball/course/playback/synthetic.mp4') {
-      body = {url:'/api/ball/course/media/synthetic.mp4?ticket=synthetic', expires_in:300};
+    } else if (url.pathname.startsWith('/api/ball/course/playback/')) {
+      const asset = url.pathname.split('/').pop();
+      body = {url:'/api/ball/course/media/' + asset + '?ticket=synthetic', expires_in:300};
     } else if (url.pathname === '/api/ball/course/progress') {
       const {action,dance_id,item_id,value,revision} = route.request().postDataJSON();
       assert.equal(revision,progress.revision);
@@ -314,22 +300,14 @@ async function scenario(browser, role, invited, width, {browserEntry = false, ma
     assert.equal(await tab.getAttribute('aria-pressed'), 'true');
     assert.equal(await page.locator('.ball-course a[target="_blank"]').count(), 0);
     assert.equal(await page.locator('[data-section-go="ballManage"]').count(), 0);
+    await checkCatalog(page, course.dances.length);
     const variant = browserEntry ? 'browser' : invited ? 'invited' : 'open';
     await page.screenshot({ path: path.join(output, `${variant}-${role}-${width}.png`), fullPage: true });
     if (invited) {
+      if (role === 'participant' && !browserEntry) {
+        await checkFullDances({page,width,output});
+      }
       if (role === 'participant' && width <= 390 && !browserEntry) {
-        const pairEntry = page.locator('[data-course-action="mini"]');
-        assert(await pairEntry.evaluate(node => Boolean(node.compareDocumentPosition(
-          document.querySelector('[data-course-action="saved"]')) & Node.DOCUMENT_POSITION_FOLLOWING)));
-        await pairEntry.click();
-        await page.getByRole('heading',{name:'Парная репетиция'}).waitFor();
-        assert.equal(await page.locator('[data-mini-first] option').count(),2);
-        await page.getByRole('button',{name:'Все танцы',exact:true}).click();
-        const saved = page.locator('[data-course-action="saved"][data-value="demo/turn"]');
-        await saved.click();
-        await page.getByRole('heading',{name:'Поворот в паре',exact:true}).waitFor();
-        await page.getByRole('button',{name:'Все танцы',exact:true}).click();
-        assert(await saved.evaluate(node => document.activeElement === node));
         await dance.click();
         await checkMeter(page, width);
         await page.getByRole('button',{name:/Поворот в паре/}).click();
@@ -369,7 +347,8 @@ async function scenario(browser, role, invited, width, {browserEntry = false, ma
         await page.getByRole('button',{name:'Библиотека',exact:true}).click();
         await page.locator('.academy-materials').waitFor();
         await tab.click();
-        await saved.waitFor();
+        await dance.waitFor();
+        await checkCatalog(page, course.dances.length);
         await dance.click();
         const step = page.getByRole('button',{name:/Поворот в паре.*Пройдено.*В списке «Хочу повторить»/});
         await step.locator('.course-bookmark').waitFor();
@@ -385,7 +364,7 @@ async function scenario(browser, role, invited, width, {browserEntry = false, ma
         assert.equal(markWrites,3);
         await page.locator('.course-media').evaluate(node => {
           const video = document.createElement('video');
-          Object.defineProperties(video, {currentTime:{value:12},duration:{value:40}});
+          video.currentTime = 12;
           node.append(video);
         });
         await page.getByRole('button',{name:'Проверить себя',exact:true}).click();
@@ -399,7 +378,7 @@ async function scenario(browser, role, invited, width, {browserEntry = false, ma
         await next.click();
         await page.getByRole('heading',{name:'Завершение поворота'}).waitFor();
         await checkPracticePlayer(page, width);
-        await require('./check_ball_training.cjs')({page,width,output});
+        await checkFragmentReturn(page);
       }
       // Losing an event invitation must not affect the right to practise.
       invited = false;
@@ -437,7 +416,7 @@ async function scenario(browser, role, invited, width, {browserEntry = false, ma
     assert.equal(await page.locator('.ball-course').count(), 0);
     assert.equal(materialRequests, previousReads);
     assert.equal(preparationRequests, 0, 'Mentorship must not load in the background');
-    assert.equal(adminRequests, 0, 'Opening training must not load participant lists');
+    assert.equal(adminRequests, 0, 'Opening the dance catalog must not load participant lists');
     await page.locator(role === 'participant' ? '#tabMore' : '#tabWork').click();
     await page.locator('#modal').waitFor();
     assert.equal(await page.locator('#modal [data-account-action="ball"]').count(), 0);

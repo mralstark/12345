@@ -26,11 +26,14 @@ def main():
     mode.add_argument("--measure-only", action="store_true")
     mode.add_argument("--liquid-glass", action="store_true", help="check Liquid Glass on the participant and leader screens")
     mode.add_argument("--walk", choices=("mobile", "desktop"), help="visit every available cabinet on one screen size")
+    mode.add_argument("--playback", action="store_true", help="decode two synthetic dance videos via the browser's native player")
     parser.add_argument("--course-media", type=Path, help="directory with the synthetic Ball course catalog and media")
     parser.add_argument("--desktop", action="store_true", help="also check the Liquid Glass desktop layout")
     args = parser.parse_args()
     if args.desktop and not args.liquid_glass:
         parser.error("--desktop requires --liquid-glass")
+    if args.playback and not args.course_media:
+        parser.error("--playback requires --course-media with two playable dances")
     if args.course_media and args.measure_only:
         parser.error("--course-media needs a browser workflow, not --measure-only")
     course_media = args.course_media.resolve() if args.course_media else None
@@ -73,7 +76,7 @@ def main():
         from api.main import app, WEBAPP_DIR
         if not args.measure_only:
             audit_preview.register_gallery(app)
-        if not (args.measure_only or args.liquid_glass or args.walk):
+        if not (args.measure_only or args.liquid_glass or args.walk or args.playback):
             from fastapi import HTTPException
             from api.routers import documents
 
@@ -126,6 +129,8 @@ def main():
             script = "check_liquid_glass_ui.cjs" if args.liquid_glass else "check_cabinet_roles.cjs"
             if args.walk:
                 script = "check_cabinet_walk.cjs"
+            elif args.playback:
+                script = "check_ball_playback.cjs"
             command = ["node", str(ROOT / "scripts" / script), str(output)]
             if args.walk:
                 command.append(args.walk)

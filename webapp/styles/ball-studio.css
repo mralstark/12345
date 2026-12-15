@@ -1,4 +1,4 @@
-/* The invitation opens a self-contained practice space inside Academy. */
+/* The catalogue opens directly from Academy for all eligible accounts. */
 .product-ui .view[data-screen="character"]:has(.ball-course) { max-width: 1080px; }
 .product-ui .view[data-screen="character"]:has(.ball-course) > .screen-heading {
   position: absolute;
@@ -27,81 +27,25 @@
 .ball-course .course-back .tab__icon { color: var(--accent); }
 .ball-course .course-back > span { font-size: .9375rem; }
 .dance-catalog, .dance-layout { display: grid; grid-template-columns: minmax(0,1fr); align-items: start; gap: 20px; }
-.dance-home, .dance-program, .dance-saved, .course-stage, .dance-lessons { min-width: 0; }
-.ball-course .dance-hero {
-  isolation: isolate;
-  position: relative;
-  min-height: clamp(212px, 55vw, 292px);
+.dance-program, .course-stage, .dance-lessons { min-width: 0; }
+.dance-catalog { max-width: 46rem; margin-inline: auto; gap: 14px; }
+.dance-cover {
   display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  overflow: hidden;
-  border-radius: var(--radius);
-  background: #312920;
+  align-items: flex-end;
+  min-height: clamp(110px, 33vw, 178px);
+  padding: clamp(16px, 4vw, 26px);
+  border-radius: var(--dance-radius);
+  background: linear-gradient(180deg, #130e0938, #130e09a8),
+    #312920 url('/static/intro-bg-ball.jpg') center 53% / cover no-repeat;
+}
+.product-ui[data-liquid-glass] .dance-cover h2 {
+  font: 400 clamp(1.5rem, 7vw, 2.25rem)/1.16 var(--cabinet-display-font);
   color: #fff;
-  padding: 18px 14px 14px;
-  margin-bottom: 10px;
+  text-wrap: balance;
+  text-shadow: 0 1px 5px #0007;
 }
-.dance-hero::before, .dance-hero::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-}
-.dance-hero::before { background: url('/static/intro-bg-ball.jpg') center 57% / cover no-repeat; }
-.dance-hero::after { background: linear-gradient(180deg, #0d0a08ad, #0d0a0824 58%, #0d0a085c); }
-.dance-hero-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding-inline: 5px; }
-.product-ui[data-liquid-glass] .dance-hero-head h2 {
-  font: 400 clamp(1.55rem, 7vw, 2.25rem)/1.08 var(--cabinet-display-font);
-  color: inherit;
-  padding-top: 7px;
-  max-width: 13ch;
-}
-.dance-ring {
-  flex: none;
-  display: grid;
-  place-items: center;
-  width: 3.65rem;
-  height: 3.65rem;
-  position: relative;
-  font-variant-numeric: tabular-nums;
-  background: #17141175;
-  border-radius: 50%;
-  font-size: 1.05rem;
-  font-weight: 650;
-}
-.dance-ring small { font-size: .72em; font-weight: 500; }
-.dance-ring svg { position: absolute; inset: 0; width: 100%; height: 100%; fill: none; stroke-width: 3; transform: rotate(-90deg); }
-.dance-ring circle:first-child { stroke: #ffffff54; }
-.dance-ring circle + circle { stroke: #ffce95; stroke-linecap: round; }
-.dance-ring [stroke-dasharray="0 100"] { visibility: hidden; }
-.dance-continue {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 10px 12px 10px 16px;
-  margin-top: 28px;
-  border: 0;
-  border-radius: 21px;
-  background: rgb(20 18 17 / 77%);
-  color: #fff;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.dance-continue small, .dance-continue strong { display: block; line-height: 1.3; }
-.dance-continue small { color: #ffce9d; font-size: .8125rem; font-weight: 550; }
-.dance-continue strong { font-size: 1.0625rem; margin-top: 3px; }
-.dance-go, .dance-pick-mark { display: grid; place-items: center; flex: none; border-radius: 50%; }
-.dance-go { width: 42px; height: 42px; background: #fed3a5; color: #2c1a0d; }
-.dance-go .tab__icon { width: 22px; height: 22px; }
-.dance-actions { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,8.5rem),1fr)); gap: 8px; }
-.product-ui[data-liquid-glass] .dance-actions .btn { padding-inline: 8px; gap: 7px; min-height: 48px; }
-.dance-actions .tab__icon { flex: none; }
-.ball-course .dance-catalog h3, .ball-course .dance-lessons > h3:first-child { margin: 0 0 10px 6px; font-size: 1.125rem; }
-.ball-course .dance-saved h3 { display: flex; gap: 8px; align-items: center; }
-.dance-saved h3 svg { color: var(--accent); width: 18px; height: 18px; }
+.dance-cover h2:focus { outline: none; }
+.ball-course .dance-lessons > h3:first-child { margin: 0 0 10px 6px; font-size: 1.125rem; }
 .ball-course .course-list { border-radius: var(--dance-radius); }
 .ball-course .course-row { gap: 12px; padding: 13px 15px; }
 .ball-course .course-row + .course-row { border-color: var(--liquid-line-soft); }
@@ -119,6 +63,27 @@
 }
 .dance-entry .course-thumb img { position: absolute; inset: 0; }
 .dance-entry .course-thumb img:not([src]) { visibility: hidden; }
+.ball-course .dance-entry:first-child { border-start-start-radius: inherit; border-start-end-radius: inherit; }
+.ball-course .dance-entry:last-child { border-end-start-radius: inherit; border-end-end-radius: inherit; }
+.dance-play {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 38px;
+  height: 38px;
+  color: var(--accent);
+  background: var(--control-fill);
+  border-radius: 50%;
+}
+.dance-play svg { width: 20px; height: 20px; }
+@media (hover:hover) {
+  .ball-course .dance-entry:hover { background: var(--control-fill); }
+}
+.ball-course .dance-entry:active { background: var(--accent-soft); }
+.ball-course[data-course-screen="dance"] .course-stage video { aspect-ratio: 16 / 9; }
+.ball-course[data-course-screen="dance"] .course-stage .course-caption { padding-top: 0; }
+.ball-course[data-course-screen="dance"] .course-media[data-audio="false"] { margin-bottom: 12px; }
+
 .dance-progress {
   display: block;
   width: 100%;
@@ -135,7 +100,6 @@
 .dance-progress::-webkit-progress-bar { background: transparent; }
 .dance-progress::-webkit-progress-value { background: var(--accent); border-radius: inherit; }
 .dance-progress::-moz-progress-bar { background: var(--accent); border-radius: inherit; }
-.course-row-copy .dance-progress { margin-top: 9px; }
 .ball-course > .dance-progress { margin-block: 0 14px; }
 .ball-course .course-stage .course-media:first-child { margin-top: 0; }
 .ball-course .course-stage .course-media:last-child { margin-bottom: 0; }
@@ -157,131 +121,28 @@
 .ball-course .course-practice .course-next .btn { flex: 1; width: auto; min-width: 0; }
 .ball-course .course-practice .btn-icon { flex: 0 0 46px; }
 .ball-course .course-check { justify-self: stretch; }
-.ball-course .course-pair, .dance-result {
-  background: var(--course-panel-face);
-  border-radius: var(--dance-radius);
-  padding: 18px;
-}
-.ball-course .course-pair { display: grid; grid-template-columns: minmax(0,1fr); gap: 4px; }
-.ball-course .course-pair .btn-icon { justify-self: center; transform: rotate(90deg); }
-.ball-course .course-pair .field span { color: var(--hint); font-size: .875rem; }
 .ball-course .course-choice { min-height: 56px; padding: 14px; }
 .ball-course .course-choice.is-correct { background: var(--control-fill); }
 .ball-course .course-answer h3 { margin-top: 0; }
 .ball-course .course-next > .btn { flex: 1 1 max-content; }
-.product-ui[data-liquid-glass] .ball-course .dance-presets { width: 100%; inline-size: 100%; gap: 2px; margin-bottom: 12px; }
-.product-ui[data-liquid-glass] .dance-presets:not(.glass-segments--ready) { background: var(--liquid-glass-tint); }
-.product-ui[data-liquid-glass] .dance-presets:not(.glass-segments--ready) .chip {
-  background: none;
-  box-shadow: none;
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-}
-.product-ui[data-liquid-glass] .dance-presets .chip { font-size: .9rem; flex: 1 1 auto; padding-inline: 6px; }
-.dance-plan-controls {
-  position: sticky;
-  top: max(6px, var(--top-inset));
-  z-index: 3;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  padding: 5px;
-  background: var(--liquid-glass-solid);
-  border-radius: 27px;
-  font-variant-numeric: tabular-nums;
-}
-.dance-plan-controls [role=status] { flex: 1; min-width: 0; font-size: .9rem; text-wrap: balance; }
-.dance-plan-controls .btn-icon[hidden] { display: none; }
-.dance-plan-controls .btn-icon[hidden] + span { padding-left: 10px; }
-.dance-plan-controls .btn-icon { width: 44px; height: 44px; color: var(--hint); }
-.dance-plan-controls .btn-icon .tab__icon { width: 18px; height: 18px; }
-.dance-plan-controls button { flex: none; }
-.ball-course .dance-picker h3 { margin: 12px 0 2px; }
-.dance-select-group {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 6px 16px;
-  width: 100%;
-  min-height: 46px;
-  background: none;
-  border: none;
-  border-radius: 16px;
-  font: inherit;
-  text-align: left;
-  color: var(--text);
-  cursor: pointer;
-  scroll-margin-block-start: calc(var(--top-inset) + 82px);
-}
-.dance-select-group small { flex: none; margin-left: auto; font-size: .875rem; color: var(--accent); font-variant-numeric: tabular-nums; }
-.dance-select-group .dance-pick-mark { border-radius: 8px; }
-.dance-select-group[aria-pressed=mixed] .dance-pick-mark::after { content: ''; width: 12px; height: 2px; background: var(--accent); }
-.dance-select-group[aria-pressed=mixed] svg { display: none; }
-@media (hover:hover) {
-  .dance-picker :is(.dance-select-group,.dance-pick):hover { background: var(--control-fill); }
-}
-.dance-picker .dance-pick {
-  color: var(--text);
-  background: var(--course-panel-face);
-  border: 0;
-  border-radius: 0;
-  width: 100%;
-  min-height: 54px;
-  padding: 12px 16px;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  text-align: left;
-  font: inherit;
-  cursor: pointer;
-  scroll-margin-block-start: calc(var(--top-inset) + 72px);
-}
-.dance-picker h3 + .dance-pick { border-radius: 20px 20px 0 0; }
-.dance-picker .dance-pick:has(+ h3), .dance-picker .dance-pick:last-child { border-bottom-left-radius: 20px; border-bottom-right-radius: 20px; }
-.dance-picker button > span:nth-child(2) { min-width: 0; overflow-wrap: anywhere; }
-.dance-picker .dance-pick small { flex: none; white-space: nowrap; margin-left: auto; font-size: .875rem; font-variant-numeric: tabular-nums; color: var(--hint); }
-.dance-pick-mark { width: 24px; height: 24px; box-shadow: inset 0 0 0 1.5px var(--hint); }
-.dance-picker [aria-pressed=false] svg { visibility: hidden; }
-.dance-picker [aria-pressed=true] .dance-pick-mark { background: var(--primary-fill); color: var(--primary-ink); box-shadow: none; }
-.dance-pick-mark .tab__icon { width: 18px; height: 18px; stroke-width: 2; }
-.dance-result { display: grid; gap: 18px; justify-items: center; text-align: center; }
-.dance-result .tab__icon { color: var(--accent); width: 44px; height: 44px; }
-.dance-result p { font-variant-numeric: tabular-nums; }
-.dance-result h2 { font: 400 1.4rem/1.26 var(--cabinet-display-font); }
-.dance-result h2:focus { outline: none; }
-.ball-course .dance-result .btn { max-width: 100%; padding-inline: 12px; }
-@supports (overflow:clip) {
-  body.product-ui:has(.dance-plan-controls):not(.has-modal) { overflow-x: clip; }
-}
 @media (min-width: 820px) {
-  .dance-catalog { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: auto 1fr; gap: 24px; }
-  .dance-program { grid-column: 2; grid-row: 1 / span 2; }
-  .dance-saved { grid-column: 1; }
   .dance-layout { grid-template-columns: minmax(0,1.15fr) minmax(0,1fr); gap: 24px; }
   .dance-layout .course-stage { position: sticky; top: max(12px, var(--top-inset)); }
-  .ball-course .course-pair { grid-template-columns: 1fr 44px 1fr; align-items: center; gap: 16px; }
-  .ball-course .course-pair .btn-icon { transform: none; margin-top: 20px; }
-  .ball-course:is([data-course-screen="plan"],[data-course-screen="plan-done"],[data-course-screen="quiz"],[data-course-screen="finish"],[data-course-screen^="mini"]) { max-width: 42rem; }
+  .ball-course:is([data-course-screen="quiz"],[data-course-screen="finish"]) { max-width: 42rem; }
 }
 @media (max-width: 359px) {
-  .ball-course .dance-plan-controls .btn { padding-inline: 12px; }
-  .dance-plan-controls [role=status] { font-size: .825rem; }
-  .dance-picker .dance-pick, .dance-select-group { gap: 9px; padding-inline: 12px; }
   .ball-course .course-row { gap: 9px; padding: 12px; }
   .ball-course .course-thumb { width: 52px; }
   .ball-course .course-practice .course-next .btn { padding-inline: 10px; }
-  .product-ui[data-liquid-glass] .dance-actions .btn { gap: 5px; }
 }
 @media (prefers-reduced-motion:no-preference) {
-  .dance-continue, .dance-pick-mark { transition: transform var(--motion-control) var(--system-ease); }
-  .dance-continue:active, .dance-pick:active .dance-pick-mark { transform: scale(.97); }
+  .dance-play { transition: transform var(--motion-control) var(--system-ease); }
+  .dance-entry:active .dance-play { transform: scale(.93); }
 }
 @media (prefers-contrast:more), (prefers-reduced-transparency:reduce), (forced-colors:active) {
-  .dance-hero::before, .dance-hero::after { display: none; }
-  .dance-continue { background: #141414; }
+  .dance-cover { background: #312920; }
+  .product-ui[data-liquid-glass] .dance-cover h2 { text-shadow: none; }
 }
 @media (forced-colors:active) {
-  .dance-pick-mark { border: 1px solid ButtonText; }
-  .dance-go, .dance-pick[aria-pressed=true] .dance-pick-mark { background: Highlight; color: HighlightText; }
+  .dance-play { background: Highlight; color: HighlightText; }
 }
