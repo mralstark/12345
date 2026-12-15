@@ -24,7 +24,7 @@ const responses = {
   '/api/auth/options': {vk:false},
   '/api/auth/browser/status': {authenticated:true},
   '/api/me': {id:1, role:'superuser', roles:['superuser'], full_name:'Учебный Администратор',
-    regions, editable_region_ids:[1,2], has_personal_cabinet:false, funding_enabled:true, counters:{}},
+    regions, editable_region_ids:[1,2], is_supervisor:true, has_personal_cabinet:false, funding_enabled:true, counters:{}},
   '/api/analytics/regions': snapshot,
   '/api/news': {items:[],can_post:false,reaction_set:[]},
   '/api/academy/books': {items:[]},
@@ -47,6 +47,9 @@ async function check(browser, width) {
   const page = await context.newPage();
   page.setDefaultTimeout(7500);
   const errors = [], writes = [], files = [];
+  const edits = [];
+  const pending = {id:34, full_name:'Учебная Анна', phone:'+442079460958', birth_date:'2000-02-29',
+    region_name:'Москва', status_label:'Академист', faculty:'Исторический'};
   let tulaAvailable = true;
   let releaseFile;
   const fileRequested = new Promise(resolve => { releaseFile = resolve; });
@@ -55,6 +58,12 @@ async function check(browser, width) {
     const request = route.request(), url = new URL(request.url());
     if (url.origin !== origin) return route.abort();
     const key = url.pathname;
+    if (key === '/api/applications/pending') return route.fulfill({json:{items:[pending]}});
+    if (key === '/api/applications/34' && request.method() === 'PATCH') {
+      edits.push(request.postDataJSON());
+      Object.assign(pending, edits.at(-1));
+      return route.fulfill({json:pending});
+    }
     if (!tulaAvailable && key === '/api/me') {
       return route.fulfill({json:{...responses[key], regions:[regions[0]], editable_region_ids:[1]}});
     }
@@ -232,6 +241,35 @@ async function check(browser, width) {
     await page.locator('#view tr[data-region="1"]').waitFor();
     assert.equal(await row.count(),0);
     assert(!requests.slice(from).includes('/api/dashboard'));
+    await section('applications','[data-edit-application="34"]');
+    const edit = page.locator('[data-edit-application="34"]');
+    const saveApplication = page.locator('#aeSave');
+    const phone = page.locator('#aePhone');
+    await edit.click();
+    assert.equal(await phone.inputValue(),'+442079460958');
+    await phone.focus();
+    await page.locator('#aeFaculty').fill('Новый факультет');
+    await saveApplication.click();
+    await page.getByText('ВУЗ не указан · Новый факультет').waitFor();
+    assert.deepEqual(edits,[{faculty:'Новый факультет'}]);
+    await edit.click();
+    await phone.fill('+79000000001');
+    await page.locator('#aeClose').click();
+    await edit.click();
+    assert.equal(await phone.inputValue(),'+442079460958');
+    await saveApplication.click();
+    await edit.click();
+    await phone.fill('+81 312 345 678');
+    await page.locator('#aeFaculty').focus();
+    assert.equal(await phone.inputValue(),'+81 312 345 678');
+    await saveApplication.click();
+    await page.getByText('+81 312 345 678',{exact:false}).first().waitFor();
+    await edit.click();
+    await page.locator('#aeName').fill('12345');
+    await saveApplication.click();
+    await page.locator('#aeNameError').waitFor();
+    assert.deepEqual(edits,[{faculty:'Новый факультет'},{phone:'+81 312 345 678'}]);
+    await page.locator('#aeClose').click();
     assert.deepEqual(errors, []);
   } catch (error) {
     await shot('interrupted');

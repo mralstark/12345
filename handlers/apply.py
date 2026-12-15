@@ -38,12 +38,13 @@ from database.models import (
 )
 from keyboards.main_menu import WELCOME_TEXT, register_welcome_keyboard
 from services.admin_actions import regenerate_application_code
+from services.application_edits import apply_application_edit, applications_with_verified_phone
 from services.applications import approve_application as svc_approve_application
 from services.applications import reject_application as svc_reject_application
 from utils.access import accessible_region_ids
 from utils.invites import application_link
 from utils.notify import escape_telegram_html, notify_telegram, send_cabinet_welcome
-from utils.parser import parse_date_hint
+from utils.parser import parse_birth_date
 from utils.permissions import has_any_role
 from utils.tz import today as tz_today
 from utils.users import resolve_user
@@ -104,9 +105,12 @@ async def _render_application_text(application: MembershipApplication) -> str:
     async with async_session() as session:
         region = await session.get(Region, application.region_id)
         university = await session.get(University, application.university_id) if application.university_id else None
+        verified = await applications_with_verified_phone(session, [application.id])
     lines = [f"ФИО: {escape_telegram_html(application.full_name)}"]
     if application.phone:
         lines.append(f"Телефон: {escape_telegram_html(application.phone)}")
+        if application.id not in verified:
+            lines.append("Уточните номер перед одобрением.")
     if application.birth_date:
         lines.append(f"Дата рождения: {application.birth_date.strftime('%d.%m.%Y')}")
     if university:
@@ -309,8 +313,11 @@ async def edit_menu(callback: CallbackQuery) -> None:
 
 
 @router.callback_query(F.data.startswith("apply:back:"))
-async def back_to_review(callback: CallbackQuery) -> None:
+async def back_to_review(callback: CallbackQuery, state: FSMContext | None = None) -> None:
     application_id = int(callback.data.split(":")[2])
+    if state is not None and await state.get_state() == ApplicationEditStates.waiting_value.state:
+        if (await state.get_data()).get("application_id") == application_id:
+            await state.clear()
     async with async_session() as session:
         application = await session.get(MembershipApplication, application_id)
         if application is None:
@@ -341,7 +348,12 @@ async def edit_field_start(callback: CallbackQuery, state: FSMContext) -> None:
     label, _ = _EDIT_FIELDS[field]
     await state.set_state(ApplicationEditStates.waiting_value)
     await state.update_data(application_id=int(application_id), field=field)
-    await callback.message.edit_text(f"Новое значение — {label}:")
+    await callback.message.edit_text(
+        f"Новое значение — {label}",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="Отмена", callback_data=f"apply:back:{application.id}")
+        ]]),
+    )
     await callback.answer()
 
 
@@ -350,36 +362,43 @@ async def edit_field_apply(message: Message, state: FSMContext) -> None:
     data = await state.get_data()
     field = data.get("field")
     raw = (message.text or "").strip()
-    await state.clear()
-
     if field not in _EDIT_FIELDS or not isinstance(data.get("application_id"), int):
+        await state.clear()
         await message.answer("Редактирование устарело. Откройте анкету заново.")
+        return
+    if raw.casefold() in {"отмена", "/cancel"}:
+        await state.clear()
+        await message.answer("Редактирование отменено.")
         return
     async with async_session() as session:
         application = await session.get(MembershipApplication, data["application_id"], with_for_update=True)
         if application is None:
+            await state.clear()
             await message.answer("Анкета не найдена.")
             return
 
         user = await resolve_user(session, message.from_user.id, message.from_user.full_name)
         if not await _can_review(session, user, application):
+            await state.clear()
             await message.answer("Доступ к редактированию закрыт.")
             return
         if application.state != APPLICATION_STATE_PENDING:
+            await state.clear()
             await message.answer("Анкета уже рассмотрена. Изменения не сохранены.")
             return
-
-        if field == "birth":
-            parsed = parse_date_hint(raw, tz_today())
-            if parsed is None:
-                await message.answer("Не разобрал дату, попробуйте ещё раз в формате ДД.ММ.ГГГГ.")
-                return
-            application.birth_date = parsed
-        else:
+        try:
             _, attr = _EDIT_FIELDS[field]
-            setattr(application, attr, raw or None)
+            if not raw:
+                raise ValueError("Введите новое значение")
+            value = parse_birth_date(raw, tz_today()) if field == "birth" else raw
+            apply_application_edit(application, {attr: value})
+        except ValueError as exc:
+            await session.rollback()
+            await message.answer(f"{exc}. Попробуйте ещё раз.", parse_mode=None)
+            return
 
         await session.commit()
+        await state.clear()
         text = await _render_application_text(application)
 
     await message.answer(text, reply_markup=_review_keyboard(application.id), parse_mode="HTML")

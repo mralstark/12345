@@ -6,7 +6,7 @@ import {
   api
 } from "../core/http.js";
 import {
-  applyDateMask, applyPhoneMask, bindSearchClear, compactAction, dateRu, esc, fail, fieldError, isoToRuDate, ruDateToIso,
+  applyDateMask, applyPhoneMask, validContactPhone, bindSearchClear, compactAction, dateRu, esc, fail, fieldError, isoToRuDate, ruDateToIso,
   toast
 } from "../ui/format.js";
 import {
@@ -437,11 +437,8 @@ function iconCurator() {
 
 // --- Заявки -----------------------------------------------------------------
 
-// Подтверждение анкет саморегистрации — второй вход в тот же
-// MembershipApplication, что и «📝 Подтверждения» в боте (см.
-// api/routers/applications.py); пока виден только superuser. Правка
-// полей анкеты («Исправить» в боте) сюда не переносим — редкий сценарий,
-// для него хватает бота.
+// The reviewer may also edit the same application through Telegram.
+// Never post an unchanged value from a potentially older form.
 async function renderApplicationsTab(gen) {
   const data = await api('/applications/pending');
 
@@ -520,37 +517,48 @@ async function renderApplicationsTab(gen) {
 // ФИО, телефон, дата рождения, факультет, место работы.
 function applicationEditForm(application, onSaved) {
   modal('Исправить анкету',
-    '<div class="field"><label>ФИО</label><input id="aeName" value="' + esc(application.full_name) + '" /></div>' +
-    '<div class="field"><label>Телефон</label><input id="aePhone" value="' + esc(application.phone || '') + '" /></div>' +
+    '<div class="field"><label>ФИО</label><input id="aeName" maxlength="128" value="' + esc(application.full_name) + '" /></div>' +
+    '<div class="field"><label>Телефон</label><input id="aePhone" maxlength="32" autocomplete="off" value="' + esc(application.phone || '') + '" /></div>' +
     '<div class="field"><label>Дата рождения</label><input id="aeBirth" placeholder="20.02.2000" inputmode="numeric" value="' + esc(isoToRuDate(application.birth_date)) + '" /></div>' +
-    '<div class="field"><label>Факультет</label><input id="aeFaculty" value="' + esc(application.faculty || '') + '" /></div>' +
-    '<div class="field"><label>Место работы</label><input id="aeWorkplace" value="' + esc(application.workplace || '') + '" /></div>' +
+    '<div class="field"><label>Факультет</label><input id="aeFaculty" maxlength="255" value="' + esc(application.faculty || '') + '" /></div>' +
+    '<div class="field"><label>Место работы</label><input id="aeWorkplace" maxlength="255" value="' + esc(application.workplace || '') + '" /></div>' +
     '<div class="btn-row"><button class="btn" id="aeSave">Сохранить</button>' +
     '<button class="btn btn--ghost" id="aeClose">Отмена</button></div>',
     () => {
       applyPhoneMask(document.getElementById('aePhone'));
       applyDateMask(document.getElementById('aeBirth'));
       document.getElementById('aeClose').onclick = closeModal;
-      document.getElementById('aeSave').onclick = async () => {
-        const birthRaw = document.getElementById('aeBirth').value;
-        if (birthRaw && !ruDateToIso(birthRaw)) { toast('Проверьте дату рождения — формат ДД.ММ.ГГГГ'); return; }
+      const originDialog = document.getElementById('modal');
+      const save = document.getElementById('aeSave');
+      const fields = {full_name:'aeName', phone:'aePhone', birth_date:'aeBirth', faculty:'aeFaculty', workplace:'aeWorkplace'};
+      const read = () => Object.fromEntries(Object.entries(fields).map(([field,id]) =>
+        [field, originDialog.querySelector('#' + id).value.trim()]));
+      const initial = read();
+      submitOnce(save, 'Сохраняем…', async () => {
+        const values = read();
+        const changes = {};
+        for (const [field, value] of Object.entries(values)) {
+          if (value === initial[field]) continue;
+          if (field === 'full_name' && (value.length < 2 || !/\p{L}/u.test(value))) {
+            return fieldError('aeName', 'Укажите ФИО буквами');
+          }
+          if (field === 'phone' && value && !validContactPhone(value)) {
+            return fieldError('aePhone', 'Введите действующий номер телефона');
+          }
+          if (field === 'birth_date' && value && !ruDateToIso(value)) {
+            return fieldError('aeBirth', 'Проверьте дату рождения — ДД.ММ.ГГГГ');
+          }
+          changes[field] = field === 'birth_date' ? ruDateToIso(value) : (value || null);
+        }
+        if (!Object.keys(changes).length) { closeModal(); return; }
         try {
-          const originDialog = document.getElementById('modal');
           const updated = await api('/applications/' + application.id, {
-            method: 'PATCH',
-            body: {
-              full_name: document.getElementById('aeName').value.trim(),
-              phone: document.getElementById('aePhone').value.trim() || null,
-              birth_date: ruDateToIso(birthRaw),
-              faculty: document.getElementById('aeFaculty').value.trim() || null,
-              workplace: document.getElementById('aeWorkplace').value.trim() || null,
-            },
+            method: 'PATCH', body: changes,
           });
-          if (isCurrentDialog(originDialog)) closeModal();
-          toast('Сохранено');
+          if (isCurrentDialog(originDialog)) { closeModal(); toast('Сохранено'); }
           onSaved(updated);
-        } catch (error) { fail(error); }
-      };
+        } catch (error) { if (isCurrentDialog(originDialog)) fail(error, save); }
+      });
     });
 }
 
