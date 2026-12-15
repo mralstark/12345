@@ -1,7 +1,7 @@
 // Uses the synthetic Telegram account and local routes from check_product_ui.
 const assert = require('node:assert/strict');
 
-module.exports = async function checkNavigationGestures({page, context, settleMotion, goTab, observeSurfaceMotion, assertPageSlides}) {
+module.exports = async function checkNavigationGestures({page, context, settleMotion, goTab, observeSurfaceMotion, assertPageSlides, screenshotDir, academyReplies}) {
   const cdp = await context.newCDPSession(page);
   const touch = (type, point) => cdp.send('Input.dispatchTouchEvent', {
     type, touchPoints:point ? [point] : [],
@@ -25,6 +25,42 @@ module.exports = async function checkNavigationGestures({page, context, settleMo
       assert(expectMovement ? travelled > 10 : travelled === 0, handle + ' translation ' + travelled);
     } finally { await touch(end); }
   }
+  async function swipe(dx, dy = 1, {commit, cancel = false, selector = '#view .screen-heading h1', reduced = false} = {}) {
+    await settleMotion();
+    const active = () => page.locator('#tabs .tab--active').getAttribute('data-tab');
+    const from = await active();
+    const handle = page.locator(selector).first();
+    await handle.scrollIntoViewIfNeeded();
+    const box = await handle.boundingBox();
+    assert(box && box.width && box.height, selector);
+    const x = Math.min(box.x + box.width - 4, dx < 0 ? 230 : 111), y = box.y + Math.min(box.height / 2, 80);
+    const origin = await page.evaluate(({x,y})=>document.elementFromPoint(x,y)?.className,{x,y});
+    const marker = page.locator('#tabs .tabs__marker');
+    const before = await marker.boundingBox();
+    await touch('touchStart', {x,y});
+    try {
+      for (const step of [.18, .5, 1]) {
+        await touch('touchMove',{x:x+step*dx,y:y+step*dy});
+        if (Math.abs(dy) > Math.abs(dx)) await page.waitForTimeout(100);
+      }
+      if (commit && !reduced) {
+        const shifted = await page.locator('#view').evaluate(node => new DOMMatrixReadOnly(getComputedStyle(node).transform).m41);
+        assert(Math.abs(shifted - dx) <= 2, 'The page follows the finger: '+JSON.stringify({shifted,from,commit,x,y,origin}));
+        assert(((await marker.boundingBox()).x - before.x) * dx < 0, 'Lens previews the adjacent tab');
+        if (from === 'tasks' && commit === 'myEvents') await page.screenshot({path:screenshotDir+'/swipe.png'});
+      }
+      assert.equal(await active(),from,'No selection before release');
+    } finally { await touch(cancel ? 'touchCancel' : 'touchEnd'); }
+    if (commit) await page.locator('#view[data-screen="'+commit+'"]:not([aria-busy])').waitFor();
+    await settleMotion();
+    assert.equal(await active(),commit || from);
+    assert.equal(await page.locator('.tab-swipe-preview,[data-tab-swipe],[data-back-swipe],.page-ghost').count(),0);
+    assert.equal(await page.locator('#tabs .tab--active').count(),1);
+    assert.equal(await page.locator('#modal').count(),0);
+    const selected = await page.locator('#tabs .tab--active').boundingBox();
+    const lens = await marker.boundingBox();
+    assert(Math.abs(lens.x + lens.width/2 - selected.x - selected.width/2) < 2,'Lens ends on active item');
+  }
   try {
     await page.locator('[data-read-article="102"]').first().tap();
     await page.locator('.article-title').waitFor();
@@ -35,7 +71,16 @@ module.exports = async function checkNavigationGestures({page, context, settleMo
     await idle('.article-overlay');
     await drag('.article-title', '.article-overlay', 180, 5);
     await page.locator('.article-overlay').waitFor({state:'detached'});
-    await goTab('tasks');
+    await swipe(157); // No wrapping across the left edge.
+    await swipe(-32);
+    await swipe(-142, 1, {cancel:true});
+    await swipe(-21, -48, {selector:'#feedRecent'}); // Vertical scrolling stays local.
+    await page.evaluate(() => scrollTo({top:0,behavior:'instant'}));
+    await swipe(-147, 4, {commit:'tasks'});
+    await swipe(-145, 2, {selector:'[data-task="1"]',commit:'myEvents'});
+    await swipe(140, 3, {commit:'tasks'});
+    await swipe(144, 1, {commit:'home'});
+    await swipe(-156, 1, {commit:'tasks'});
     await page.locator('[data-task="1"]').waitFor();
     await settleMotion();
     await page.locator('[data-task="1"]').tap();
@@ -91,6 +136,32 @@ module.exports = async function checkNavigationGestures({page, context, settleMo
       'Preserve the longer detail timing on entry and Back');
     assert(Math.abs(slides[3].initialX + slides[4].initialX - 180) <= 2,
       'A completed swipe must continue from the finger position');
-    return {mode:'navigation-gestures', article:true, sheet:true, shop:true, reducedMotion:true};
+    await goTab('home');
+    await page.locator('#feedRecent').waitFor();
+    await swipe(-138, 1, {commit:'tasks', reduced:true});
+    await goTab('character');
+    await page.locator('#academySearch').waitFor();
+    await swipe(-136, 0, {selector:'.academy-sections'}); // No wrapping or gesture theft.
+    await goTab('tasks');
+    await page.locator('#taskList').waitFor();
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    const book = '/api/academy/books';
+    academyReplies.set(book,{gate});
+    const lateResponse = page.waitForResponse(r => new URL(r.url()).pathname === book);
+    try {
+      const requested = page.waitForRequest(r => new URL(r.url()).pathname === book);
+      await goTab('character');
+      await requested;
+      // The academy toolbar is usable while the book list is still in flight.
+      await page.locator('#view[data-screen="character"] #academyContent[aria-busy=true]').waitFor({timeout:5000});
+      await page.waitForTimeout(2000);
+      await goTab('myEvents');
+      await page.locator('#view[data-screen="myEvents"]:not([aria-busy])').waitFor({timeout:5000});
+    } finally { academyReplies.delete(book); release(); }
+    await lateResponse;
+    await settleMotion();
+    assert.equal(await page.locator('#view').getAttribute('data-screen'),'myEvents');
+    return {mode:'navigation-gestures', tabs:true, article:true, sheet:true, shop:true, reducedMotion:true};
   } finally { await cdp.detach(); }
 };

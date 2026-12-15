@@ -19,7 +19,7 @@ const lensPhases = [0, .12, .18, .3, .44, .54, .66, .72, .84, .9, 1];
 
 function assertLensMotion(motion, label) {
   assert(motion, `${label} must animate`);
-  assert.equal(motion.duration, 780, `${label} must use the previous dock timing`);
+  assert(motion.duration >= 250 && motion.duration <= 350, `${label} must settle within the tab transition budget`);
   assert.deepEqual(motion.offsets, lensPhases, `${label} must keep the previous motion phases`);
   assert(motion.transformOnly && motion.minimumOpacity < .9, `${label} must stretch and lighten without changing layout`);
   assert(motion.arrivalScale >= 1.04 && motion.finalScale === 1, `${label} must grow briefly then settle at button size`);
@@ -769,12 +769,12 @@ async function scenario(browser, role, membership, width, variant = 'content', o
       assert.equal(catalogue.status(), 200);
       assert.deepEqual(catalogueReads().map(request => request.path), [booksPath]);
       assert.equal(await books.count(), 0, 'Catalogue rows must wait for the fresh account context');
-      // Same cabinet as the feed. Keep the previous view visible but inert,
-      // exactly as for privateLoading. A scope change uses the skeleton.
+      // The selected tab must open without waiting for account data. Never
+      // put stale private records into the destination's loading shell.
       assert.equal(await root.getAttribute('aria-busy'), 'true');
-      assert(await root.evaluate(node => node.inert));
-      assert(await root.locator('#feedRecent').isVisible());
-      assert.equal(await page.locator('.page-loading[role="status"]').count(), 1);
+      assert.equal(await root.getAttribute('data-screen'), 'character');
+      assert.equal(await root.locator('#feedRecent').count(), 0);
+      assert.equal(await root.locator('.section-skeleton[role="status"]').count(), 1);
     } finally { release(); }
     await books.first().waitFor();
     evidence.contextGatesCatalogue = true;
@@ -819,9 +819,10 @@ async function scenario(browser, role, membership, width, variant = 'content', o
   }
 
   async function runMicroInteractions() {
+    if (options.mode === 'section-speed') return require('./check_section_speed.cjs')({page, settleMotion});
     if (options.mode === 'preflight') return require('./check_preflight_ui.cjs')({page, context, settleMotion, goTab, origin});
     if (options.mode === 'navigation-gestures') {
-      return require('./check_navigation_gestures.cjs')({page, context, settleMotion, goTab, observeSurfaceMotion, assertPageSlides});
+      return require('./check_navigation_gestures.cjs')({page, context, settleMotion, goTab, observeSurfaceMotion, assertPageSlides, screenshotDir, academyReplies});
     }
     if (options.mode === 'navigation-browser') {
       await settleMotion();
@@ -1716,6 +1717,7 @@ async function scenario(browser, role, membership, width, variant = 'content', o
   try {
     if (microChecks) {
       for (const options of [
+        ...(process.env.PRODUCT_MICRO_MODE === 'section-speed' ? [{mode:'section-speed',width:390,searchBack:'telegram',reducedMotion:'no-preference'}] : []),
         ...(browserEngine === 'chromium' ? [{mode:'navigation-gestures', width:390, searchBack:'telegram', reducedMotion:'no-preference'}] : []),
         { mode:'navigation-browser', role:'superuser', width:320, searchBack:'browser', reducedMotion:'no-preference' },
         { mode:'preflight', width:390, searchBack:'telegram' },
