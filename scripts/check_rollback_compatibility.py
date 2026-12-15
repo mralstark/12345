@@ -50,11 +50,63 @@ def archive_honors_notification_preferences(path):
     return False
 
 
+def archive_supports_writes(path, needed):
+    """Look for the write paths in the prior release without executing it."""
+    if not needed:
+        return True
+    with tarfile.open(path, "r:gz") as archive:
+        files = {m.name.removeprefix("./"): m for m in archive if m.isfile()}
+        for filename, feature in needed:
+            member = files.get(filename)
+            if member is None:
+                return False
+            tree = ast.parse(archive.extractfile(member).read().decode("utf-8-sig"))
+            # A matching comment, migration or model alone is not a writer.
+            if not any(
+                (isinstance(node, ast.Attribute) and node.attr == feature)
+                or (isinstance(node, ast.Name) and node.id == feature)
+                for node in ast.walk(tree)
+            ):
+                return False
+    return True
+
+
+async def required_writers(conn, tables):
+    needed = []
+    if "membership_applications" in tables:
+        columns = await conn.run_sync(lambda c: {col["name"] for col in inspect(c).get_columns("membership_applications")})
+        if "cell_choice" in columns and await conn.scalar(text(
+            "SELECT 1 FROM membership_applications WHERE state='pending' AND cell_choice IS NOT NULL LIMIT 1"
+        )):
+            needed.append(("services/applications.py", "cell_choice"))
+    if "event_create_receipts" in tables and await conn.scalar(text(
+        "SELECT 1 FROM event_create_receipts LIMIT 1"
+    )):
+        # A receipt is still meaningful after the event was deleted.
+        needed.extend([("api/routers/events.py", "claim_event_creation"),
+                       ("services/event_mutations.py", "EventCreateReceipt")])
+    if "event_attendance" in tables and await conn.scalar(text("SELECT 1 FROM event_attendance LIMIT 1")):
+        # A stale attendance sheet must not replace an independent RSVP.
+        needed.extend([("api/routers/events.py", "previous_total_attendees"),
+                       ("api/routers/events.py", "changes")])
+    if "reminder_deliveries" in tables and await conn.scalar(text(
+        "SELECT 1 FROM reminder_deliveries WHERE state IN ('sending','unknown') LIMIT 1"
+    )):
+        needed.extend([("services/notifier.py", "reminder_delivery"),
+                       ("services/reminder_delivery.py", "Delivery")])
+    return needed
+
+
 async def safe_to_restore(path, *, before_messaging_inventory=False):
     filters_drafts = archive_filters_drafts(path)
     supports_web = archive_supports_web_identities(path)
     async with engine.connect() as conn:
         tables = await conn.run_sync(lambda c:set(inspect(c).get_table_names()))
+        # Both normal and pre-inventory recovery would resume the old API
+        # and bot. Neither may silently undo newer write guarantees.
+        if not archive_supports_writes(path, await required_writers(conn, tables)):
+            print("Rollback refused: check application choices, attendance, event receipts and reminder delivery")
+            return False
         # Both recovery paths restart the previous bot after switching code.
         if "notification_preferences" in tables:
             opted_out = await conn.scalar(text(
