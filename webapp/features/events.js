@@ -1,4 +1,5 @@
 import { bindCardActions, copyCardLink } from '../ui/card-actions.js';
+import { memberOptions } from '../core/member-options.js';
 import { feedback as tactileFeedback } from '../platform/experience.js';
 import {
   enterMessenger, messengerOwner, needRegion, renderTab, state, tabIcon,
@@ -1392,7 +1393,7 @@ async function eventForm(event, prefillDate, back = closeModal) {
   const checkpoint = pendingUiCheckpoint();
   let members, cellsData;
   try {
-    [members,cellsData] = await Promise.all([api('/members?region_id=' + state.regionId),
+    [members,cellsData] = await Promise.all([memberOptions(state.regionId, () => isUiCheckpointCurrent(checkpoint)),
       state.me.role !== 'cell_leader' ? api('/cells?region_id=' + state.regionId) : {items:[]}]);
   } catch (error) { if (isUiCheckpointCurrent(checkpoint)) fail(error); return; }
   if (!isUiCheckpointCurrent(checkpoint)) return;

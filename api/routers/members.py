@@ -1,6 +1,7 @@
 """Модуль «Состав» (ТЗ §6): список, поиск, фильтр по статусу, CRUD руководителем."""
 
 from datetime import date
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator
@@ -11,6 +12,7 @@ from api.auth import get_current_user, get_db
 from api.routers.cells import validate_region_cell
 from api.serializers import member_dict
 from database.models import (
+    EDUCATION_LEVEL_LABELS,
     MEMBER_STATUS_ALUMNI,
     MEMBER_STATUS_LABELS,
     MEMBER_STATUS_MEMBER,
@@ -20,7 +22,9 @@ from database.models import (
     User,
 )
 from services.admin_actions import FundingAuthorConflict, exclude_member
+from services.application_validation import normalize_application_name
 from services.education import academic_year
+from services.member_roster import RosterChanged, member_page
 from utils.access import (
     accessible_region_ids,
     actor_cell,
@@ -28,7 +32,7 @@ from utils.access import (
     require_same_cell,
     require_view,
 )
-from utils.parser import normalize_telegram_username
+from utils.parser import normalize_phone, normalize_telegram_username, validate_birth_date
 from utils.counters import new_purchases_by_region, purchase_notification_scope
 from utils.tz import today as tz_today
 from utils.university_cells import resolve_member_cell
@@ -36,54 +40,81 @@ from utils.university_cells import resolve_member_cell
 router = APIRouter(prefix="/members", tags=["members"])
 
 
-class MemberIn(BaseModel):
+class MemberFields(BaseModel):
+    """Same personal data rules for adding a member and changing a single field."""
+    phone: str | None = Field(default=None, max_length=32)
+    birth_date: date | None = None
+    course: int | None = Field(default=None, strict=True, ge=1, le=6)
+    education_level: str | None = Field(default=None, max_length=32)
+
+    @field_validator("full_name", check_fields=False)
+    @classmethod
+    def valid_name(cls, value):
+        return normalize_application_name(value)
+
+    @field_validator("phone")
+    @classmethod
+    def valid_phone(cls, value):
+        return normalize_phone(value) if value and value.strip() else None
+
+    @field_validator("birth_date", mode="before")
+    @classmethod
+    def valid_birth_date(cls, value):
+        if value is None:
+            return None
+        if type(value) is not date:
+            if not isinstance(value, str) or len(value) != 10 or value[4] != "-" or value[7] != "-":
+                raise ValueError("Укажите дату рождения полностью")
+            value = date.fromisoformat(value)
+        return validate_birth_date(value, tz_today())
+
+    @field_validator("education_level")
+    @classmethod
+    def valid_level(cls, value):
+        if value is not None and value not in EDUCATION_LEVEL_LABELS:
+            raise ValueError("Неизвестный уровень обучения")
+        return value
+
+
+class MemberIn(MemberFields):
     region_id: int
     cell_id: int | None = None
     full_name: str = Field(min_length=2, max_length=128)
-    phone: str | None = Field(default=None, max_length=32)
     telegram_username: str | None = Field(default=None, max_length=33)
     status: str = "activist"
-    birth_date: date | None = None
     activist_joined_at: date | None = None
     member_inducted_at: date | None = None
     alumni_graduated_at: date | None = None
     comment: str | None = Field(default=None, max_length=255)
     university_id: int | None = None
     faculty: str | None = Field(default=None, max_length=255)
-    # 1-6 либо «Окончил» (graduated_university=True, курс тогда пустой).
-    course: int | None = Field(default=None, ge=1, le=6)
-    graduated_university: bool = False
-    education_level: str | None = Field(default=None, max_length=32)
+    graduated_university: bool = Field(default=False, strict=True)
     # Длительность программы не вводится руками — всегда 4 (see plan §4).
     study_years: int = Field(default=4, ge=1, le=10)
     workplace: str | None = Field(default=None, max_length=255)
 
 
-class MemberPatch(BaseModel):
+class MemberPatch(MemberFields):
     cell_id: int | None = None
     full_name: str | None = Field(default=None, min_length=2, max_length=128)
-    phone: str | None = Field(default=None, max_length=32)
     telegram_username: str | None = Field(default=None, max_length=33)
     status: str | None = None
-    birth_date: date | None = None
     activist_joined_at: date | None = None
     member_inducted_at: date | None = None
     alumni_graduated_at: date | None = None
     comment: str | None = Field(default=None, max_length=255)
     university_id: int | None = None
     faculty: str | None = Field(default=None, max_length=255)
-    course: int | None = Field(default=None, ge=1, le=6)
-    graduated_university: bool | None = None
-    education_level: str | None = Field(default=None, max_length=32)
+    graduated_university: bool | None = Field(default=None, strict=True)
     study_years: int | None = Field(default=None, ge=1, le=10)
     workplace: str | None = Field(default=None, max_length=255)
 
-    @field_validator("full_name", mode="before")
+    @field_validator("status", "graduated_university", "study_years")
     @classmethod
-    def normalize_full_name(cls, value: object) -> object:
+    def required_if_provided(cls, value):
         if value is None:
-            raise ValueError("Укажите ФИО")
-        return value.strip() if isinstance(value, str) else value
+            raise ValueError("Обязательное поле не может быть пустым")
+        return value
 
 
 def _validate_status(status: str) -> str:
@@ -112,12 +143,14 @@ def _require_milestone_dates(status: str, member_inducted_at: date | None, alumn
         raise HTTPException(400, "Укажите дату выпуска из студенческого Братства")
 
 
-def _require_workplace_if_graduated(graduated_university: bool, workplace: str | None) -> None:
+def _check_graduation(graduated_university: bool, workplace: str | None, course: int | None) -> None:
     """«Окончил» в выборе курса — не просто пустой курс, а осознанная
     отметка: человек больше не студент. Место работы становится обязательным
     (webapp/app.js повторяет эту же проверку на клиенте)."""
     if graduated_university and not (workplace or "").strip():
         raise HTTPException(400, "Укажите место работы")
+    if graduated_university and course is not None:
+        raise HTTPException(400, "У окончившего вуз не должно быть текущего курса")
 
 
 async def _university_name(session: AsyncSession, university_id: int | None) -> str | None:
@@ -166,11 +199,7 @@ async def search_members(
     cell = await actor_cell(session, user)
     if cell is not None:
         stmt = stmt.where(Member.cell_id == cell.id)
-    rows = (await session.execute(stmt)).all()
-    matches = sorted(
-        (row for row in rows if needle in row.full_name.casefold().replace("ё", "е")),
-        key=lambda row: (row.full_name.casefold(), row.id),
-    )[:15]
+    matches, _ = await member_page(session, stmt, needle, 15)
     if not matches:
         return {"items": []}
 
@@ -191,15 +220,16 @@ async def list_members(
     q: str | None = Query(default=None, max_length=128),
     status: str | None = Query(default=None, max_length=16),
     new_purchases: bool = False,
+    view: Literal["full", "summary", "options"] = "full",
+    limit: int = Query(default=1_000, ge=1, le=1_000),
+    after: str | None = Query(default=None, max_length=84, pattern=r"^[1-9][0-9]{0,18}\.[a-f0-9]{64}$"),
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
 ) -> dict:
     await require_view(session, user, region_id)
 
-    stmt = (
-        select(Member, University.name)
-        .outerjoin(University, University.id == Member.university_id)
-        .where(Member.region_id == region_id, Member.is_active.is_(True))
+    stmt = select(Member.id, Member.full_name).where(
+        Member.region_id == region_id, Member.is_active.is_(True)
     )
     cell = await actor_cell(session, user)
     if cell is not None:
@@ -207,20 +237,30 @@ async def list_members(
         stmt = stmt.where(Member.cell_id == cell.id)
     if status:
         stmt = stmt.where(Member.status == _validate_status(status))
-    purchase_counts = await new_purchases_by_region(session, user, [region_id])
     if new_purchases:
         stmt = stmt.where(purchase_notification_scope(user), Member.id.in_(
             select(ShopPurchase.member_id).where(ShopPurchase.seen_by_leader.is_(False))))
 
-    result = await session.execute(stmt.order_by(Member.id))
-    rows = sorted(result.all(), key=lambda row: (row[0].full_name.casefold(), row[0].id))
+    needle = (q or "").strip().casefold().replace("ё", "е")
+    actor = getattr(user, "_impersonated_by", None) or user
+    scope = (user.id, actor.id, region_id,
+             cell.id if cell is not None else None, status, new_purchases, view, needle)
+    try:
+        page, next_after = await member_page(
+            session, stmt, needle, limit, after=after, scope=scope, by_id=view == "options" and not needle,
+        )
+    except RosterChanged:
+        raise HTTPException(409, "Состав изменился. Обновите список.") from None
+    pagination = {"has_more": next_after is not None, "next_after": next_after}
+    if view == "options":
+        purchases = await new_purchases_by_region(session, user, [region_id]) if new_purchases else {}
+        return {
+            "items": [{"id": row.id, "full_name": row.full_name} for row in page],
+            "new_purchases": purchases.get(region_id, 0),
+            **pagination,
+        }
 
-    if q:
-        # Регистронезависимый поиск считаем в Python: встроенный lower() в SQLite
-        # работает только с латиницей, и «Смирнов» по запросу «смирнов» не нашёлся бы.
-        needle = q.strip().casefold().replace("ё", "е")
-        rows = [(m, u) for m, u in rows if needle in m.full_name.casefold().replace("ё", "е")]
-    rows = rows[:1_000]
+    purchase_counts = await new_purchases_by_region(session, user, [region_id])
 
     counts_stmt = select(Member.status, func.count(Member.id)).where(
         Member.region_id == region_id, Member.is_active.is_(True)
@@ -234,18 +274,43 @@ async def list_members(
     # utils/counters.py::new_purchases_count — тот же признак, тут просто
     # разложен по каждому, а не одной суммой на вкладку).
     unseen_ids: set[int] = set()
-    if purchase_counts and rows:
+    ids = [row.id for row in page]
+    if purchase_counts and ids:
         unseen_result = await session.execute(
             select(ShopPurchase.member_id)
             .join(Member, Member.id == ShopPurchase.member_id)
-            .where(ShopPurchase.member_id.in_([m.id for m, _ in rows]), ShopPurchase.seen_by_leader.is_(False),
+            .where(ShopPurchase.member_id.in_(ids), ShopPurchase.seen_by_leader.is_(False),
                    purchase_notification_scope(user))
             .distinct()
         )
         unseen_ids = set(unseen_result.scalars().all())
 
+    by_id = {}
+    if ids:
+        visible = stmt.where(Member.id.in_(ids)).outerjoin(University, University.id == Member.university_id)
+        if view == "summary":
+            projected = visible.with_only_columns(
+                Member.id, Member.status, Member.phone, Member.birth_date, Member.faculty,
+                Member.course, Member.education_level, Member.workplace, University.name.label("university_name"),
+            )
+            for m in await session.execute(projected):
+                by_id[m.id] = {
+                    "id": m.id, "status_label": MEMBER_STATUS_LABELS.get(m.status, m.status),
+                    "has_unseen_purchases": m.id in unseen_ids, "phone": m.phone,
+                    "birth_date": m.birth_date.isoformat() if m.birth_date else None,
+                    "university_name": m.university_name, "faculty": m.faculty, "course": m.course,
+                    "education_level_label": EDUCATION_LEVEL_LABELS.get(m.education_level),
+                    "workplace": m.workplace,
+                }
+        else:
+            for m, u in await session.execute(visible.with_only_columns(Member, University.name)):
+                by_id[m.id] = member_dict(m, university_name=u, has_unseen_purchases=m.id in unseen_ids)
+        if len(by_id) != len(ids):
+            raise HTTPException(409, "Состав изменился. Обновите список.")
+
     return {
-        "items": [member_dict(m, university_name=u, has_unseen_purchases=m.id in unseen_ids) for m, u in rows],
+        "items": [by_id[m.id] | {"full_name": m.full_name} for m in page],
+        **pagination,
         "new_purchases": purchase_counts.get(region_id, 0),
         "counts": [
             {"status": key, "label": label, "count": counts.get(key, 0)}
@@ -253,6 +318,34 @@ async def list_members(
         ],
         "total": sum(counts.values()),
     }
+
+
+@router.get("/{member_id}")
+async def member_card(
+    member_id: int,
+    region_id: int,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+) -> dict:
+    await require_view(session, user, region_id)
+    stmt = (
+        select(Member, University.name)
+        .outerjoin(University, University.id == Member.university_id)
+        .where(Member.id == member_id, Member.region_id == region_id, Member.is_active.is_(True))
+    )
+    cell = await actor_cell(session, user)
+    if cell is not None:
+        stmt = stmt.where(Member.cell_id == cell.id)
+    row = (await session.execute(stmt)).one_or_none()
+    if row is None:
+        raise HTTPException(404, "Карточка недоступна. Обновите состав.")
+    member, university = row
+    unseen = await session.scalar(
+        select(ShopPurchase.id).join(Member, Member.id == ShopPurchase.member_id)
+        .where(ShopPurchase.member_id == member.id, ShopPurchase.seen_by_leader.is_(False),
+               purchase_notification_scope(user)).limit(1)
+    )
+    return member_dict(member, university_name=university, has_unseen_purchases=unseen is not None)
 
 
 @router.post("")
@@ -264,7 +357,7 @@ async def create_member(
     await require_edit(session, user, payload.region_id)
     _validate_status(payload.status)
     _require_milestone_dates(payload.status, payload.member_inducted_at, payload.alumni_graduated_at)
-    _require_workplace_if_graduated(payload.graduated_university, payload.workplace)
+    _check_graduation(payload.graduated_university, payload.workplace, payload.course)
 
     cell = await actor_cell(session, user)
     if cell is not None:
@@ -352,7 +445,7 @@ async def update_member(
     _require_milestone_dates(final_status, final_member_inducted_at, final_alumni_graduated_at)
     final_graduated_university = data.get("graduated_university", member.graduated_university)
     final_workplace = data.get("workplace", member.workplace)
-    _require_workplace_if_graduated(final_graduated_university, final_workplace)
+    _check_graduation(final_graduated_university, final_workplace, data.get("course", member.course))
     if final_graduated_university:
         data["education_level"] = None
     for field, value in data.items():
