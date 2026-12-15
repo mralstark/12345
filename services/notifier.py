@@ -25,6 +25,7 @@ from database.models import (
 from services import reminder_delivery
 from services.education import bump_courses
 from services.recurring_events import materialize_all
+from utils.bot_health import BotHealth, NOTIFIER_INTERVAL
 from utils.notify import escape_telegram_html, notify_telegram
 from utils.parser import first_and_patronymic, format_date_ru
 from utils.tz import now as tz_now
@@ -33,7 +34,7 @@ from utils.webapp_entry import entry_keyboard
 
 logger = logging.getLogger(__name__)
 
-CHECK_INTERVAL_SECONDS = 15 * 60
+CHECK_INTERVAL_SECONDS = NOTIFIER_INTERVAL
 DEADLINE_WARNING_DAYS = 1
 EVENT_REMINDER_LEAD = timedelta(hours=24)
 # The rollback guard checks which opt-outs this worker enforces.
@@ -293,20 +294,43 @@ async def check_event_reminders(bot: Bot) -> int:
     return await _dispatch("event", jobs, bot, _event_message, _event_receipt)
 
 
-async def run_checks(bot: Bot) -> None:
-    await check_birthdays(bot)
-    await check_deadlines(bot)
-    await check_overdue(bot)
-    await check_event_reminders(bot)
+async def _database_step(operation) -> int:
+    # An aborted transaction in one job must not poison the next one.
     async with async_session() as session:
-        await materialize_all(session)
-        await bump_courses(session)
+        return await operation(session)
 
 
-async def notifier_loop(bot: Bot) -> None:
-    while True:
+async def run_checks(bot: Bot, health: BotHealth | None = None) -> None:
+    async def run_stage(name, operation):
+        if health is not None:
+            health.stage_started(name)
         try:
-            await run_checks(bot)
-        except Exception:  # noqa: BLE001 — цикл не должен умирать от единичной ошибки
-            logger.exception("Ошибка в цикле уведомлений")
-        await asyncio.sleep(CHECK_INTERVAL_SECONDS)
+            # Bound a stuck stage while keeping sibling checks independent.
+            async with asyncio.timeout(CHECK_INTERVAL_SECONDS):
+                count = await operation()
+        except Exception as exc:
+            # Exception messages can contain names, phone numbers and URLs.
+            logger.error("notifier-stage-failed %s %s", name, type(exc).__name__)
+            count = None
+        if health is not None:
+            health.stage_finished(name, count)
+
+    async with asyncio.TaskGroup() as group:
+        group.create_task(run_stage("birthdays", lambda: check_birthdays(bot)))
+        group.create_task(run_stage("deadlines", lambda: check_deadlines(bot)))
+        group.create_task(run_stage("overdue", lambda: check_overdue(bot)))
+        group.create_task(run_stage("events", lambda: check_event_reminders(bot)))
+        group.create_task(run_stage("recurrences", lambda: _database_step(materialize_all)))
+        group.create_task(run_stage("courses", lambda: _database_step(bump_courses)))
+
+
+async def notifier_loop(bot: Bot, health: BotHealth | None = None) -> None:
+    loop = asyncio.get_running_loop()
+    while True:
+        next_check = loop.time() + CHECK_INTERVAL_SECONDS
+        try:
+            await run_checks(bot, health)
+        except Exception as exc:
+            logger.error("notifier-cycle-failed %s", type(exc).__name__)
+        # A slow provider should not add another full interval to the cycle.
+        await asyncio.sleep(max(0, next_check - loop.time()))

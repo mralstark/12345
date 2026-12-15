@@ -68,10 +68,13 @@ async def configure_menu(bot, health):
 
 async def observed_notifier(bot, health):
     health.data["notifier_running"] = True
+    health.data["notifier_stages"] = {}
     try:
-        await notifier_loop(bot)
+        await notifier_loop(bot, health)
     finally:
         health.data["notifier_running"] = False
+        for stage in health.data["notifier_stages"].values():
+            stage["running"] = False
 
 
 async def run_bot(bot, dp, health):
