@@ -575,6 +575,14 @@ class Transaction(Base):
     author: Mapped["User | None"] = relationship()
 
 
+class EventCreateReceipt(Base):
+    """Keep the original request claimed even if its event is removed."""
+
+    __tablename__ = "event_create_receipts"
+    request_ref: Mapped[str] = mapped_column(String(64), primary_key=True)
+    signature: Mapped[str] = mapped_column(String(97))
+
+
 class Event(Base):
     __tablename__ = "events"
     __table_args__ = (
@@ -583,6 +591,9 @@ class Event(Base):
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    create_request_ref: Mapped[str | None] = mapped_column(
+        ForeignKey("event_create_receipts.request_ref"), unique=True, index=True, nullable=True,
+    )
     region_id: Mapped[int] = mapped_column(ForeignKey("regions.id"), index=True)
     # None — мероприятие регионально-городское, не привязано к вузу.
     cell_id: Mapped[int | None] = mapped_column(ForeignKey("university_cells.id"), nullable=True, index=True)

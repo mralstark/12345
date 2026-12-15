@@ -47,9 +47,9 @@ class IdempotencyStore:
             return await call_next(request)
         if not _KEY_RE.fullmatch(raw_key):
             return JSONResponse(status_code=400, content={"detail": "Некорректный ключ идемпотентности"})
-        # Header shape remains part of the write contract. Only these POST
-        # operations use the process cache for their result.
-        if method != "POST" or (path != "/api/events" and not _ARTICLE_WRITE.fullmatch(path)):
+        # Event creation now uses a transaction-bound receipt. Let the endpoint
+        # check the current body and permissions even on an immediate retry.
+        if method != "POST" or not _ARTICLE_WRITE.fullmatch(path):
             return await call_next(request)
         actor_id = await authenticate(request)
         if isinstance(actor_id, Response):

@@ -15,6 +15,7 @@ STEPS = (
     ("migrate_event_location", {}), ("migrate_funding", {}),
     ("migrate_task_section_seen", {}), ("migrate_finance_requests", {}),
     ("migrate_task_create_receipts", {}), ("migrate_event_occurrence", {}),
+    ("migrate_event_create_receipts", {}),
     ("migrate_document_list_index", {}),
     ("migrate_document_upload_receipts", {}),
     ("migrate_notification_preferences", {}),

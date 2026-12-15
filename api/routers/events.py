@@ -3,7 +3,7 @@
 from datetime import date as date_
 from datetime import time as time_
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 from sqlalchemy import and_, case, func, select, tuple_, update
 from sqlalchemy.exc import DBAPIError
@@ -27,8 +27,8 @@ from database.models import (
     UniversityCell,
     User,
 )
-from services.event_mutations import reserve_event_write
-from services.recurring_events import RECURRENCE_RULES, materialize_event
+from services.event_mutations import claim_event_creation, reserve_event_write
+from services.recurring_events import RECURRENCE_RULES, stage_occurrences as materialize_event
 from utils.access import actor_cell, require_edit, require_same_cell, require_view
 from utils.balance_calc import get_event_fact, get_event_facts, get_event_income
 from utils.notify import escape_telegram_html, notify_telegram
@@ -406,9 +406,20 @@ async def get_event(
 @router.post("")
 async def create_event(
     payload: EventIn,
+    request: Request,
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
+    request_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ) -> dict:
+    await reserve_event_write(session)
+    request_ref = None
+    if request_key:
+        request_ref, existing = await claim_event_creation(
+            session, user.id, request_key, payload.model_dump(mode="json"),
+        )
+        if existing is not None:
+            request.state.idempotency_replay = True
+            return event_dict(existing)
     await require_edit(session, user, payload.region_id)
     if not payload.description.strip():
         raise HTTPException(400, "Укажите описание")
@@ -429,14 +440,12 @@ async def create_event(
         payload_data["cell_id"] = cell.id
     else:
         await validate_region_cell(session, payload.region_id, payload.cell_id)
-    event = Event(**payload_data)
+    event = Event(**payload_data, create_request_ref=request_ref)
     session.add(event)
-    await session.commit()
-    await session.refresh(event)
-
+    await session.flush()
     if event.is_recurring:
         await materialize_event(session, event)
-
+    await session.commit()
     return event_dict(event)
 
 
@@ -482,12 +491,9 @@ async def update_event(
         setattr(event, field, value)
     _validate_recurrence(event.is_recurring, event.recurrence_rule)
 
-    await session.commit()
-    await session.refresh(event)
-
     if event.is_recurring:
         await materialize_event(session, event)
-
+    await session.commit()
     return event_dict(event, fact=await get_event_fact(session, event.id, cell.id if cell else None))
 
 
