@@ -1023,6 +1023,25 @@ class NewsComment(Base):
     post: Mapped["NewsPost"] = relationship(back_populates="comments")
 
 
+class ReminderDelivery(Base):
+    """Short-lived reminder reservations. Confirmed receipts stay on the source."""
+
+    __tablename__ = "reminder_deliveries"
+    __table_args__ = (
+        CheckConstraint("state IN ('pending','leased','sending','failed','unknown')", name="ck_reminder_delivery_state"),
+        Index("ix_reminder_deliveries_state_expiry", "state", "lease_until"),
+    )
+
+    # No message, identity, phone, title or recipient address in the queue.
+    delivery_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(16))
+    state: Mapped[str] = mapped_column(String(12))
+    lease: Mapped[str] = mapped_column(String(32))
+    lease_until: Mapped[int] = mapped_column(BigInteger)
+    created_at: Mapped[int] = mapped_column(BigInteger)
+    last_seen: Mapped[int] = mapped_column(BigInteger, index=True)
+
+
 class BirthdayNotice(Base):
     """Отметка «поздравление по этому человеку за этот год уже отправлено» —
     чтобы перезапуск бота в течение дня не слал уведомление второй раз."""

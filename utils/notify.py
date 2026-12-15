@@ -17,6 +17,7 @@ from aiogram.exceptions import (
     TelegramAPIError,
     TelegramBadRequest,
     TelegramNetworkError,
+    TelegramServerError,
 )
 from aiogram.types import (
     InlineKeyboardButton,
@@ -73,6 +74,8 @@ async def notify_telegram(
     retry_delay: float = _NETWORK_RETRY_DELAY,
     fallback_text: str | None = None,
     parse_mode: str | None = "HTML",
+    *,
+    raise_uncertain: bool = False,
 ) -> Message | None:
     """Пытается доставить уведомление. Молча переживает блокировку бота
     пользователем: недоставленное уведомление не должно ронять операцию,
@@ -103,10 +106,16 @@ async def notify_telegram(
         logger.warning("BOT_TOKEN не задан — уведомление не отправлено")
         return None
 
+    # Scheduled deliveries need to distinguish rejection from a lost reply.
+    # Their durable worker owns retries, including any decision after a timeout.
+    if raise_uncertain:
+        retries = 0
     for attempt in range(retries + 1):
         try:
             return await bot.send_message(telegram_id, text, parse_mode=parse_mode, reply_markup=reply_markup)
         except TelegramNetworkError as exc:
+            if raise_uncertain:
+                raise
             if attempt < retries:
                 logger.warning(
                     "Сетевой сбой при отправке уведомления %s (попытка %s/%s): %s",
@@ -117,6 +126,8 @@ async def notify_telegram(
             logger.warning("Не удалось отправить уведомление %s: %s", private_log_ref(telegram_id), type(exc).__name__)
             return None
         except TelegramBadRequest as exc:
+            if raise_uncertain:
+                return None
             # Отказ по содержимому: повторять то же самое бессмысленно, а вот
             # запасной текст может пройти.
             if fallback_text is not None and fallback_text != text:
@@ -140,6 +151,8 @@ async def notify_telegram(
             logger.warning("Не удалось отправить уведомление %s: %s", private_log_ref(telegram_id), type(exc).__name__)
             return None
         except TelegramAPIError as exc:
+            if raise_uncertain and isinstance(exc, TelegramServerError):
+                raise
             logger.warning("Не удалось отправить уведомление %s: %s", private_log_ref(telegram_id), type(exc).__name__)
             return None
     return None

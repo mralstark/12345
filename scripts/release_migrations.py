@@ -21,6 +21,7 @@ STEPS = (
     ("migrate_document_upload_receipts", {}),
     ("migrate_application_choice", {}),
     ("migrate_notification_preferences", {}),
+    ("migrate_reminder_delivery", {}),
     ("migrate_messaging", {}),
 )
 

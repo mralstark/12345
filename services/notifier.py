@@ -4,11 +4,10 @@ import asyncio
 import logging
 from datetime import datetime, timedelta
 from datetime import time as time_
-from functools import wraps
+from functools import partial
 
 from aiogram import Bot
-from sqlalchemy import select, update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import or_, select, update
 
 from database.db import async_session
 from database.models import (
@@ -23,6 +22,7 @@ from database.models import (
     Task,
     User,
 )
+from services import reminder_delivery
 from services.education import bump_courses
 from services.recurring_events import materialize_all
 from utils.notify import escape_telegram_html, notify_telegram
@@ -40,19 +40,6 @@ EVENT_REMINDER_LEAD = timedelta(hours=24)
 NOTIFICATION_PREFERENCE_CATEGORIES = ("events", "tasks", "birthdays")
 
 
-def _single_run(check):
-    # SQLite has no row locks. Avoid overlapping runs inside the bot process.
-    running = asyncio.Lock()
-
-    @wraps(check)
-    async def run(bot: Bot) -> int:
-        if running.locked():
-            return 0
-        async with running:
-            return await check(bot)
-    return run
-
-
 def _enabled(statement, category):
     # A missing preference row means the original opt-in defaults.
     return statement.outerjoin(NotificationPreference, NotificationPreference.user_id == User.id).where(
@@ -60,208 +47,250 @@ def _enabled(statement, category):
     )
 
 
-async def check_birthdays(bot: Bot) -> int:
-    """Уведомление руководителю в сам день рождения члена состава (ТЗ §6)."""
-    today = tz_today()
-    sent = 0
+async def _send(bot, recipient, text, keyboard=None):
+    return await notify_telegram(
+        recipient, text, bot=bot, reply_markup=keyboard, retries=0, raise_uncertain=True,
+    )
 
-    async with async_session() as session:
-        # Birth dates are protected fields. Decrypt only dates while scanning,
-        # then resolve the current leader and their preference just before sending.
-        members = select(Member.id, Member.birth_date).where(
-            Member.is_active.is_(True), Member.birth_date.is_not(None)
+
+async def _dispatch(kind, jobs, bot, prepare, confirm):
+    await reminder_delivery.schedule(kind, jobs)
+    sent = 0
+    for key, args in jobs.items():
+        sent += await reminder_delivery.deliver(
+            key, partial(prepare, *args), partial(confirm, *args), partial(_send, bot),
         )
-        birthdays = [
-            member_id for member_id, birth in (await session.execute(members))
-            if (birth.month, birth.day) == (today.month, today.day)
-        ]
-        for member_id in birthdays:
-            recipient = _enabled(
-                select(Member.full_name, Member.phone, Member.birth_date, Region.name, User.telegram_id)
-                .select_from(Member)
-                .join(Region, Region.id == Member.region_id)
-                .join(User, User.id == Region.leader_user_id)
-                .where(Member.id == member_id, Member.is_active.is_(True), Region.is_active.is_(True)),
-                NotificationPreference.birthdays,
-            )
-            row = (await session.execute(recipient)).one_or_none()
-            if row is None:
-                continue
-            full_name, phone, birth_date, region_name, leader_telegram_id = row
-            if not birth_date or (birth_date.month, birth_date.day) != (today.month, today.day):
-                continue
-            existing = await session.scalar(select(BirthdayNotice.id).where(
-                BirthdayNotice.member_id == member_id, BirthdayNotice.year == today.year,
-            ))
-            if existing is not None:
-                continue
-            session.add(BirthdayNotice(member_id=member_id, year=today.year))
-            try:
-                # The unique key excludes other workers until commit or rollback.
-                await session.flush()
-            except IntegrityError:
-                await session.rollback()
-                continue
-            age = today.year - birth_date.year
-            receipt = await notify_telegram(
-                leader_telegram_id,
-                f"🎂 <b>День рождения</b>\n\n"
-                f"Сегодня {age} лет — {escape_telegram_html(full_name)} "
-                f"({escape_telegram_html(region_name)}).\n"
-                f"{escape_telegram_html('Телефон: ' + phone) if phone else ''}",
-                bot=bot,
-            )
-            if receipt:
-                await session.commit()
-                sent += 1
-            else:
-                await session.rollback()
     return sent
 
 
-@_single_run
-async def check_deadlines(bot: Bot) -> int:
-    """Напоминание исполнителю о приближающемся сроке."""
-    today = tz_today()
-    threshold = today + timedelta(days=DEADLINE_WARNING_DAYS)
-    sent = 0
+def _birthday_due(today):
+    return select(Member.id, Member.birth_date).where(
+        Member.is_active.is_(True), Member.birth_date.is_not(None),
+        ~select(BirthdayNotice.id).where(
+            BirthdayNotice.member_id == Member.id, BirthdayNotice.year == today.year,
+        ).exists(),
+    )
 
-    due = _enabled(
-        select(Task, User.telegram_id).join(User, User.id == Task.to_user_id).where(
+
+async def _birthday_message(member_id, today, session):
+    if today != tz_today():
+        return None
+    recipient = _enabled(
+        _birthday_due(today).where(Member.id == member_id, Region.is_active.is_(True))
+        .join(Region, Region.id == Member.region_id)
+        .join(User, User.id == Region.leader_user_id)
+        .add_columns(Member.full_name, Member.phone, Region.name, User.telegram_id),
+        NotificationPreference.birthdays,
+    )
+    row = (await session.execute(recipient)).one_or_none()
+    if not row:
+        return None
+    _, birth, full_name, phone, region_name, address = row
+    if (birth.month, birth.day) != (today.month, today.day):
+        return None
+    return (address,
+            f"🎂 <b>День рождения</b>\n\n"
+            f"Сегодня {today.year - birth.year} лет — {escape_telegram_html(full_name)} "
+            f"({escape_telegram_html(region_name)}).\n"
+            f"{escape_telegram_html('Телефон: ' + phone) if phone else ''}")
+
+
+async def _birthday_receipt(member_id, today, session):
+    # A member may have been removed during the external provider call.
+    if await session.get(Member, member_id, with_for_update=True):
+        session.add(BirthdayNotice(member_id=member_id, year=today.year))
+
+
+async def check_birthdays(bot: Bot) -> int:
+    today = tz_today()
+    async with async_session() as session:
+        jobs = {
+            reminder_delivery.delivery_key("birthday", member_id, today.year): (member_id, today)
+            for member_id, birth in await session.execute(_birthday_due(today))
+            if (birth.month, birth.day) == (today.month, today.day)
+        }
+    return await _dispatch("birthday", jobs, bot, _birthday_message, _birthday_receipt)
+
+
+def _deadline_due(today):
+    return _enabled(
+        select(Task.id, Task.deadline, Task.to_user_id).join(User, User.id == Task.to_user_id).where(
             Task.status.in_(TASK_STATUSES_OPEN),
-            Task.deadline.between(today, threshold),
+            Task.deadline.between(today, today + timedelta(days=DEADLINE_WARNING_DAYS)),
             Task.deadline_notified_on.is_distinct_from(today),
         ),
         NotificationPreference.tasks,
     )
+
+
+async def _deadline_message(task_id, deadline, user_id, today, session):
+    if today != tz_today():
+        return None
+    row = (await session.execute(_deadline_due(today).where(
+        Task.id == task_id, Task.deadline == deadline, Task.to_user_id == user_id,
+    ).add_columns(Task.title, User.telegram_id))).one_or_none()
+    if not row:
+        return None
+    when = "сегодня" if deadline == today else format_date_ru(deadline)
+    return (row.telegram_id,
+            f"⏰ <b>Приближается срок</b>\n\n«{escape_telegram_html(row.title)}» — "
+            f"до {escape_telegram_html(when)}.", entry_keyboard("Открыть задачу", task=task_id))
+
+
+async def _deadline_receipt(task_id, deadline, user_id, today, session):
+    await session.execute(update(Task).where(
+        Task.id == task_id, Task.deadline == deadline, Task.to_user_id == user_id,
+        or_(Task.deadline_notified_on.is_(None), Task.deadline_notified_on < today),
+    ).values(deadline_notified_on=today))
+
+
+async def check_deadlines(bot: Bot) -> int:
+    today = tz_today()
     async with async_session() as session:
-        ids = (await session.scalars(due.with_only_columns(Task.id))).all()
-        for task_id in ids:
-            # Recheck recipients and claim just one delivery, never the whole batch.
-            claim = due.where(Task.id == task_id).with_for_update(of=Task, skip_locked=True)
-            row = (await session.execute(claim)).one_or_none()
-            if row is None:
-                continue
-            task, recipient = row
-            when = "сегодня" if task.deadline == today else format_date_ru(task.deadline)
-            receipt = await notify_telegram(
-                recipient,
-                f"⏰ <b>Приближается срок</b>\n\n«{escape_telegram_html(task.title)}» — "
-                f"до {escape_telegram_html(when)}.",
-                bot=bot, reply_markup=entry_keyboard("Открыть задачу", task=task.id),
-            )
-            if receipt:
-                task.deadline_notified_on = today
-                sent += 1
-            await session.commit()
-    return sent
+        jobs = {
+            reminder_delivery.delivery_key("deadline", *row, today): (*row, today)
+            for row in await session.execute(_deadline_due(today))
+        }
+    return await _dispatch("deadline", jobs, bot, _deadline_message, _deadline_receipt)
 
 
-@_single_run
-async def check_overdue(bot: Bot) -> int:
-    """Просрочка — уведомление и исполнителю, и постановщику (ТЗ §14)."""
-    sent = 0
-    due = select(Task).where(
+def _overdue_due():
+    return select(Task).where(
         Task.status.in_(TASK_STATUSES_OPEN), Task.deadline < tz_today(), Task.overdue_notified.is_(False),
     )
-    recipients = _enabled(select(User.telegram_id), NotificationPreference.tasks)
+
+
+async def _overdue_task(session, task_id, deadline, author_id, assignee_id, reviewed_at):
+    return await session.scalar(_overdue_due().where(
+        Task.id == task_id, Task.from_user_id == author_id, Task.to_user_id == assignee_id,
+        Task.deadline == deadline, Task.reviewed_at == reviewed_at,
+    ).with_for_update())
+
+
+def _ack_overdue(task, author):
+    if author:
+        task.overdue_author_notified = True
+    else:
+        task.overdue_assignee_notified = True
+        if task.from_user_id == task.to_user_id:
+            task.overdue_author_notified = True
+    task.overdue_notified = task.overdue_assignee_notified and task.overdue_author_notified
+
+
+async def _overdue_message(identity, author, session):
+    task = await _overdue_task(session, *identity)
+    if task is None or (task.overdue_author_notified if author else task.overdue_assignee_notified):
+        return None
+    if author and task.from_user_id == task.to_user_id:
+        if task.overdue_assignee_notified:
+            _ack_overdue(task, author)
+        return None
+    user_id = task.from_user_id if author else task.to_user_id
+    address = await session.scalar(_enabled(
+        select(User.telegram_id).where(User.id == user_id), NotificationPreference.tasks,
+    ))
+    if not address:
+        # Keep the original opt-out policy: never build up an overdue backlog.
+        _ack_overdue(task, author)
+        return None
+    text = (f"🔴 <b>Задача просрочена</b>\n\n"
+            f"«{escape_telegram_html(task.title)}»\nСрок был: {format_date_ru(task.deadline)}")
+    if author:
+        name = await session.scalar(select(User.full_name).where(User.id == task.to_user_id))
+        text += f"\nИсполнитель: {escape_telegram_html(name or '—')}"
+    return address, text, entry_keyboard("Открыть задачу", task=task.id)
+
+
+async def _overdue_receipt(identity, author, session):
+    task = await _overdue_task(session, *identity)
+    if task is not None:
+        _ack_overdue(task, author)
+
+
+async def check_overdue(bot: Bot) -> int:
+    jobs = {}
     async with async_session() as session:
-        ids = (await session.scalars(due.with_only_columns(Task.id))).all()
-        for task_id in ids:
-            for author in (False, True):
-                flag = Task.overdue_author_notified if author else Task.overdue_assignee_notified
-                claim = due.where(Task.id == task_id, flag.is_(False)).with_for_update(skip_locked=True)
-                task = await session.scalar(claim.execution_options(populate_existing=True))
-                if task is None:
-                    continue
-                if author and task.from_user_id == task.to_user_id:
-                    task.overdue_author_notified = task.overdue_assignee_notified
-                else:
-                    user_id = task.from_user_id if author else task.to_user_id
-                    recipient = await session.scalar(recipients.where(User.id == user_id))
-                    # An opted-out or missing recipient should not build up a backlog.
-                    done = not recipient
-                    if recipient:
-                        text = (
-                            f"🔴 <b>Задача просрочена</b>\n\n"
-                            f"«{escape_telegram_html(task.title)}»\nСрок был: {format_date_ru(task.deadline)}"
-                        )
-                        if author:
-                            name = await session.scalar(select(User.full_name).where(User.id == task.to_user_id))
-                            text += f"\nИсполнитель: {escape_telegram_html(name or '—')}"
-                        receipt = await notify_telegram(
-                            recipient, text, bot=bot, reply_markup=entry_keyboard("Открыть задачу", task=task.id),
-                        )
-                        if receipt:
-                            done = True
-                            sent += 1
-                    setattr(task, flag.key, done)
-                task.overdue_notified = task.overdue_assignee_notified and task.overdue_author_notified
-                await session.commit()
-    return sent
+        rows = await session.execute(_overdue_due().with_only_columns(
+            Task.id, Task.deadline, Task.from_user_id, Task.to_user_id, Task.reviewed_at,
+            Task.overdue_assignee_notified, Task.overdue_author_notified,
+        ))
+        for row in rows:
+            identity = row[:5]
+            for author, done in ((False, row.overdue_assignee_notified), (True, row.overdue_author_notified)):
+                if not done:
+                    jobs[reminder_delivery.delivery_key("overdue", *identity, author)] = (identity, author)
+    return await _dispatch("overdue", jobs, bot, _overdue_message, _overdue_receipt)
 
 
-@_single_run
-async def check_event_reminders(bot: Bot) -> int:
-    """One receipt per RSVP and scheduled start, including late RSVPs and midnight."""
-    now = tz_now()
-    today = now.date()
-    sent = 0
-    pending = _enabled(
-        select(EventAttendance, User.telegram_id, User.full_name, Event.title)
+def _event_pending():
+    return _enabled(
+        select(Event.id, Event.date, Event.time, EventAttendance.id, Member.id, User.id)
         .select_from(EventAttendance)
         .join(Event, Event.id == EventAttendance.event_id)
         .join(Region, Region.id == Event.region_id)
         .join(Member, Member.id == EventAttendance.member_id)
         .join(User, User.member_id == Member.id)
         .where(
-            Event.date.in_([today, today + timedelta(days=1)]),
             Event.status == EVENT_STATUS_PLANNED,
             Region.is_active.is_(True), Member.is_active.is_(True), Member.region_id == Event.region_id,
             EventAttendance.attended.is_(True), EventAttendance.reminder_sent_on.is_(None),
         ),
         NotificationPreference.events,
     )
-    async with async_session() as session:
-        candidates = pending.with_only_columns(Event.id, Event.date, Event.time, EventAttendance.id)
-        deliveries = {}
-        for event_id, date, time, attendance_id in await session.execute(candidates):
-            starts_at = datetime.combine(date, time or time_(0, 0), tzinfo=now.tzinfo)
-            if now < starts_at <= now + EVENT_REMINDER_LEAD:
-                deliveries.setdefault((event_id, date, time), []).append(attendance_id)
 
-        for (event_id, date, time), attendance_ids in deliveries.items():
-            when = format_date_ru(date) + (time.strftime(' в %H:%M') if time else '')
-            same_start = (Event.id == event_id, Event.date == date, Event.time == time)
-            all_delivered = True
-            for attendance_id in attendance_ids:
-                claim = pending.where(*same_start, EventAttendance.id == attendance_id).with_for_update(
-                    of=EventAttendance, skip_locked=True,
-                )
-                row = (await session.execute(claim)).one_or_none()
-                if row is None:
-                    all_delivered = False
-                    continue
-                attendance, telegram_id, full_name, title = row
-                receipt = await notify_telegram(
-                    telegram_id,
-                    f"📅 <b>Напоминание</b>\n\n{escape_telegram_html(first_and_patronymic(full_name))}, "
-                    f"мероприятие «{escape_telegram_html(title)}» состоится "
-                    f"{escape_telegram_html(when)}. Вы отметились как «иду».",
-                    bot=bot, reply_markup=entry_keyboard("Открыть событие", event=event_id),
-                )
-                if receipt:
-                    attendance.reminder_sent_on = today
-                    sent += 1
-                else:
-                    all_delivered = False
-                await session.commit()
-            if all_delivered:
-                # Compatibility marker for older readers. New deliveries never
-                # depend on it because someone can join later the same day.
-                await session.execute(update(Event).where(*same_start).values(reminder_sent_on=today))
-                await session.commit()
-    return sent
+
+def _within_window(date, time, now):
+    start = datetime.combine(date, time or time_(0, 0), tzinfo=now.tzinfo)
+    return now < start <= now + EVENT_REMINDER_LEAD
+
+
+async def _event_message(event_id, date, time, attendance_id, member_id, user_id, session):
+    if not _within_window(date, time, tz_now()):
+        return None
+    row = (await session.execute(_event_pending().where(
+        Event.id == event_id, Event.date == date, Event.time == time,
+        EventAttendance.id == attendance_id, Member.id == member_id, User.id == user_id,
+    ).add_columns(User.telegram_id, User.full_name, Event.title))).one_or_none()
+    if not row:
+        return None
+    when = format_date_ru(date) + (time.strftime(' в %H:%M') if time else '')
+    return (row.telegram_id,
+            f"📅 <b>Напоминание</b>\n\n{escape_telegram_html(first_and_patronymic(row.full_name))}, "
+            f"мероприятие «{escape_telegram_html(row.title)}» состоится "
+            f"{escape_telegram_html(when)}. Вы отметились как «иду».",
+            entry_keyboard("Открыть событие", event=event_id))
+
+
+async def _event_receipt(event_id, date, time, attendance_id, member_id, user_id, session):
+    # The leader can reschedule while the network is busy. Lock in the
+    # same order as edits (event first), and never stamp a replacement RSVP.
+    event = await session.scalar(select(Event).where(
+        Event.id == event_id, Event.date == date, Event.time == time, Event.status == EVENT_STATUS_PLANNED,
+    ).with_for_update())
+    if not event:
+        return
+    today = tz_now().date()
+    accepted = await session.scalar(update(EventAttendance).where(
+        EventAttendance.id == attendance_id, EventAttendance.event_id == event_id,
+        EventAttendance.member_id == member_id, EventAttendance.attended.is_(True),
+        EventAttendance.reminder_sent_on.is_(None),
+        select(User.id).where(User.id == user_id, User.member_id == member_id).exists(),
+    ).values(reminder_sent_on=today).returning(EventAttendance.id))
+    if accepted and not await session.scalar(_event_pending().where(Event.id == event_id).limit(1)):
+        # Compatibility marker only. Late joiners still get their own receipts.
+        event.reminder_sent_on = today
+
+
+async def check_event_reminders(bot: Bot) -> int:
+    now = tz_now()
+    today = now.date()
+    async with async_session() as session:
+        due = _event_pending().where(Event.date.in_([today, today + timedelta(days=1)]))
+        jobs = {
+            reminder_delivery.delivery_key("event", *row): tuple(row)
+            for row in await session.execute(due) if _within_window(row.date, row.time, now)
+        }
+    return await _dispatch("event", jobs, bot, _event_message, _event_receipt)
 
 
 async def run_checks(bot: Bot) -> None:
