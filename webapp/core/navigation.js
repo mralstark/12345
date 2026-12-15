@@ -458,7 +458,7 @@ function associateFieldLabels(root) {
 function setView(html, gen, {skeleton = false, failed = false, direction = '', detail = false} = {}) {
   if (sessionRenderingInvalidated || (gen !== undefined && gen !== viewGen)) throw STALE_RENDER;
   if (disconnectFeed) { disconnectFeed(); disconnectFeed = null; }
-  finishStartup();
+  finishStartup(failed);
   const node = view();
   const backOffset = takeBackOffset(node);
   const sections = state.me && gen !== undefined ? tabsConfig() : [];

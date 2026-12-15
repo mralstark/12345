@@ -6,6 +6,10 @@
   color: #ddd;
 }
 
+.intro__startup, .intro__caption {
+  font-family: -apple-system, system-ui, sans-serif;
+}
+
 dialog.intro {
   width: 100%;
   height: 100%;
@@ -51,38 +55,30 @@ body:has(.intro[open]) { overflow: hidden; }
 .intro__greeting:focus { outline: none; }
 
 .intro__brand {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-12);
+  display: grid;
+  place-items: center;
+  align-self: flex-start;
+  width: 44px;
+  height: 44px;
+  margin-inline-start: -2px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
 }
 
 .intro__greeting-text {
-  font-family: var(--cabinet-display-font, "Forum", Georgia, serif);
+  font-family: Georgia, serif;
   font-size: clamp(1.45rem, 7.3vw, 2.45rem);
   line-height: 1.24;
   text-wrap: balance;
 }
 
+.intro__greeting-text[data-trajan] { font-family: "Trajan Pro 3", Georgia, serif; }
 .intro__caption-quote { text-wrap: balance; }
 .intro__caption-author { color: #e7e7e7; }
 
-.intro__skip {
-  min-height: 44px;
-  padding: 8px 12px;
-  border: 0;
-  border-radius: 999px;
-  background: #14141466;
-  color: #fff;
-  font: inherit;
-  font-size: .9375rem;
-  cursor: pointer;
-}
-
-.intro__skip:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
-.intro__skip:active { background: #141414aa; }
-
 @media (prefers-contrast: more), (prefers-reduced-transparency: reduce) {
   .intro__scrim { background: #000a; }
-  .intro__skip { background: #181818; }
 }

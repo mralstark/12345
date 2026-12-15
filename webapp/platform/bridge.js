@@ -62,8 +62,11 @@ document.addEventListener('keydown', event => {
   if (event.key === 'Tab' || event.key === 'F6') document.documentElement.removeAttribute('data-touch-input');
 }, true);
 
-// The first screen renders behind the greeting, even when it is ready instantly.
-const INTRO_HOLD_MS = 2600;
+// Decode the preloaded face during authentication. The greeting chooses its
+// typeface once, before the dialog paints, and never waits on the network.
+const GREETING_FACE = '400 24px "Trajan Pro 3"';
+document.fonts?.load?.(GREETING_FACE, 'Добрый вечер').catch(() => {});
+const INTRO_MAX_MS = 2600;
 const INTRO_REPEAT_MS = 60000;
 const INTRO_LAST_SHOWN = 'academist.intro.shownAt';
 const INTRO_BACKGROUNDS = [
@@ -88,14 +91,14 @@ function firstName(fullName) {
   return parts.length >= 2 ? parts[1] : (parts[0] || '');
 }
 
-function finishStartup() {
+function finishStartup(failed = false) {
   const progress = document.getElementById('startupStatus');
   if (progress && !progress.hidden) progress.hidden = true;
   const intro = document.getElementById('intro');
   if (!intro || (intro.hidden && intro.classList.contains('intro--hidden'))) return;
-  // setView also runs for a skeleton or a feed update. Only close an active
-  // greeting here if boot has explicitly cancelled it (e.g. a startup error).
-  if (intro.open && !intro.classList.contains('intro--hidden')) return;
+  // A loading skeleton is not the first usable screen. Errors, on the other
+  // hand, must be actionable immediately, without a greeting on top.
+  if (intro.open && !failed && !intro.classList.contains('intro--hidden')) return;
   if (intro.open) intro.close();
   intro.hidden = true;
   intro.classList.add('intro--hidden');
@@ -123,12 +126,16 @@ function showIntroGreeting(fullName) {
   bg.style.backgroundImage = "url('" + pic.src + "')";
   const name = firstName(fullName);
   text.textContent = greetingWord() + (name ? ', ' + name : '');
+  text.toggleAttribute('data-trajan', document.fonts?.check?.(GREETING_FACE, text.textContent) === true);
   quote.textContent = pic.quote;
   // Подпись под цитатой не у всех кадров есть (см. INTRO_BACKGROUNDS) —
   // просто прячем строку, если для этого кадра её не задали.
   author.textContent = pic.author || '';
   author.style.display = pic.author ? '' : 'none';
 
+  bg.classList.add('intro__bg--visible');
+  greeting.classList.add('intro__greeting--visible');
+  caption.classList.add('intro__caption--visible');
   intro.hidden = false;
   try { intro.showModal(); }
   catch (_) {
@@ -146,16 +153,22 @@ function showIntroGreeting(fullName) {
   }
   // A transient welcome should not add an entry to browser history.
   const releaseBack = tg?.initData ? pushBackLayer(dismiss) : null;
-  const timer = setTimeout(() => {
-    const fade = intro.animate?.([{opacity: 1}, {opacity: 0}], {duration: 300, fill: 'forwards'});
+  const timer = setTimeout(fadeOut, INTRO_MAX_MS);
+  function fadeOut() {
+    clearTimeout(timer);
+    window.removeEventListener('cabinet:view-ready', fadeOut);
+    if (!intro.open) return;
+    const fade = intro.animate?.([{opacity: 1}, {opacity: 0}], {duration: 200, fill: 'forwards'});
     if (fade?.finished) fade.finished.then(dismiss, dismiss);
     else dismiss();
-  }, INTRO_HOLD_MS);
+  }
+  window.addEventListener('cabinet:view-ready', fadeOut);
   intro.addEventListener('click', dismiss);
   document.addEventListener('visibilitychange', dismiss);
   motionPreference.addEventListener?.('change', dismiss);
   intro.addEventListener('close', () => {
     clearTimeout(timer);
+    window.removeEventListener('cabinet:view-ready', fadeOut);
     intro.removeEventListener('click', dismiss);
     document.removeEventListener('visibilitychange', dismiss);
     motionPreference.removeEventListener?.('change', dismiss);
@@ -164,13 +177,6 @@ function showIntroGreeting(fullName) {
     bg.style.backgroundImage = '';
     finishStartup();
   }, {once: true});
-
-  requestAnimationFrame(() => {
-    if (!intro.open) return;
-    bg.classList.add('intro__bg--visible');
-    greeting.classList.add('intro__greeting--visible');
-    caption.classList.add('intro__caption--visible');
-  });
 }
 
 if (tg && tg.initData) {

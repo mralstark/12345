@@ -15,6 +15,8 @@ async function scenario(browser, name, options = {}) {
   });
   const photos = [];
   const profileReady = options.welcome && new Promise(resolve => { options.releaseProfile = resolve; });
+  const feedReady = options.welcome && new Promise(resolve => { options.releaseFeed = resolve; });
+  const fontReady = options.font === 'late' && new Promise(resolve => { options.releaseFont = resolve; });
   const initData = 'auth_date=1&user=' + encodeURIComponent(JSON.stringify({ id: 123, first_name: 'Test' })) + '&hash=synthetic';
   let bridgeRequests = 0, externalRequests = 0, authenticatedRequests = 0;
   let hang = Boolean(options.hang);
@@ -65,9 +67,13 @@ async function scenario(browser, name, options = {}) {
         ball: { invited: false, can_view_course: true, can_manage: true },
       } });
     }
-    if (url.pathname === '/api/news') return route.fulfill({ json: {
-      items: [], can_post: url.searchParams.get('personal') !== 'true', reaction_set: [],
-    } });
+    if (url.pathname === '/api/news') {
+      if (feedReady) await feedReady;
+      if (options.welcome === 'error') return route.fulfill({status: 503, json: {detail:'Offline'}});
+      return route.fulfill({ json: {
+        items: [], can_post: url.searchParams.get('personal') !== 'true', reaction_set: [],
+      } });
+    }
     if (url.pathname === '/api/analytics/regions') return route.fulfill({ json: {
       items: [], totals: {}, period_label: 'Декабрь',
     } });
@@ -79,6 +85,10 @@ async function scenario(browser, name, options = {}) {
     if (url.pathname.startsWith('/static/intro-bg-')) {
       photos.push(url.pathname);
       if (options.photoError) return route.abort();
+    }
+    if (url.pathname.startsWith('/static/fonts/trajan-')) {
+      if (fontReady) await fontReady;
+      if (options.font === 'missing') return route.abort();
     }
     if (options.noBootstrap && url.pathname === '/static/bootstrap.js') return route.abort();
     if (options.slowStyles && url.pathname === '/static/product-ui.css') {
@@ -125,21 +135,38 @@ async function scenario(browser, name, options = {}) {
       assert.equal(await intro.isVisible(), false);
       assert.equal(await page.locator('#introGreeting').textContent(), '');
       assert.deepEqual(photos, [], 'Wait for the authenticated profile before showing a photo');
+      const fontAvailable = () => page.evaluate(async () => {
+        try {
+          const faces = await document.fonts.load('400 24px "Trajan Pro 3"', 'Добрый вечер, Алёна');
+          return faces.some(face => face.status === 'loaded');
+        } catch { return false; }
+      });
+      assert.equal(await page.locator('link[rel=preload][as=font][crossorigin][href*="trajan-"]').count(), 1);
+      if (!fontReady) assert.equal(await fontAvailable(), options.font !== 'missing');
       if (options.fullName) await page.addStyleTag({ content: ':root { font-size: 130%; --top-inset: 88px; }' });
       options.releaseProfile();
       await intro.waitFor({ timeout: 5000 });
-      await page.locator('.feed-empty').waitFor();
       assert.equal(await page.locator('#startupStatus').isVisible(), false);
       const welcome = await page.locator('#introGreeting').innerText();
-      assert(await page.locator('#introGreeting').evaluate(async node => {
-        const style = getComputedStyle(node);
-        const fonts = await document.fonts.load('400 24px "Trajan Pro 3"', 'Добрый вечер, Алёна');
-        return style.fontFamily.startsWith('"Trajan Pro 3"') && fonts.some(font => font.status === 'loaded');
-      }), 'The welcome must load the Cyrillic Trajan face');
+      const typography = () => intro.evaluate(dialog =>
+        [...dialog.querySelectorAll('#introGreeting, #introQuote, #introAuthor')].map(node => {
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          return {font:getComputedStyle(node).fontFamily, lines:[...range.getClientRects()].map(r=>r.width)};
+        }));
+      const initialText = await typography();
+      assert.equal(initialText[0].font.includes('Trajan Pro 3'), !options.font);
+      if (fontReady) {
+        options.releaseFont();
+        assert(await fontAvailable(), 'The delayed font must load while the greeting remains visible');
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        assert.deepEqual(await typography(), initialText, 'Late font must not reflow the greeting or caption');
+      }
       assert.match(welcome, /^(Доброй ночи|Доброе утро|Добрый день|Добрый вечер), /);
       assert(welcome.endsWith(options.fullName?.split(' ')[1] || 'Алексей'));
-      const skip = page.getByRole('dialog', { name: welcome }).getByRole('button', { name: 'Пропустить' });
-      await skip.waitFor({ timeout: 1500 });
+      const enter = page.getByRole('dialog', { name: welcome }).getByRole('button', { name: 'Открыть кабинет' });
+      await enter.waitFor({ timeout: 1500 });
+      assert.equal(await intro.getByText('Пропустить', {exact:true}).count(), 0);
       assert(await page.locator('#introGreetingWrap').evaluate(group =>
         group === document.activeElement && getComputedStyle(group).outlineStyle === 'none'));
       await page.waitForFunction(() => Number(getComputedStyle(document.getElementById('introBg')).opacity) > .98);
@@ -160,14 +187,22 @@ async function scenario(browser, name, options = {}) {
           greeting.top >= parseFloat(getComputedStyle(content).paddingTop) - 1;
       }));
       await page.screenshot({path: path.join(output, name + '-intro.png')});
-      if (options.welcome === 'skip') {
+      if (options.welcome === 'keyboard') {
         await page.keyboard.press('Tab');
-        assert(await skip.evaluate(button =>
+        assert(await enter.evaluate(button =>
           button === document.activeElement && getComputedStyle(button).outlineStyle !== 'none'));
-        await skip.click();
+        await page.keyboard.press('Enter');
       }
+      if (options.welcome === 'tap') await intro.click({position:{x:140,y:300}});
       if (options.welcome === 'escape') await page.keyboard.press('Escape');
-      await intro.waitFor({state:'hidden', timeout: options.welcome === 'auto' ? 5000 : 1000});
+      if (options.welcome === 'auto' || options.welcome === 'error') {
+        assert(await intro.isVisible());
+        options.releaseFeed();
+        await page.locator(options.welcome === 'error' ? '#retrySection' : '.feed-empty').waitFor();
+      }
+      await intro.waitFor({state:'hidden', timeout:1000});
+      options.releaseFeed();
+      if (options.welcome !== 'error') await page.locator('.feed-empty').waitFor();
       await page.waitForFunction(() => !document.getElementById('introGreeting').textContent);
       assert.equal(await page.locator('#startupStatus').isVisible(), false);
       assert.equal(await page.evaluate(() => window.Telegram.WebApp.BackButton.isVisible), false);
@@ -281,7 +316,11 @@ async function scenario(browser, name, options = {}) {
   } catch (error) {
     const text = await page.locator('body').innerText().catch(() => '');
     throw new Error(name + ': ' + error.message + ' | ' + text.slice(0,250) + ' | ' + errors.join(', '));
-  } finally { options.releaseProfile?.(); options.releaseHung?.(); options.releaseStyle?.(); await context.close(); }
+  } finally {
+    options.releaseProfile?.(); options.releaseFeed?.(); options.releaseFont?.();
+    options.releaseHung?.(); options.releaseStyle?.();
+    await context.close();
+  }
 }
 
 (async () => {
@@ -289,8 +328,12 @@ async function scenario(browser, name, options = {}) {
   try {
     const result = [];
     result.push(await scenario(browser, 'welcome', {welcome:'auto'}));
-    result.push(await scenario(browser, 'welcome-narrow', {welcome:'skip', viewport:{width:320,height:640},
+    result.push(await scenario(browser, 'welcome-narrow', {welcome:'keyboard', viewport:{width:320,height:640},
       fullName:'Проверочная Александрина-Екатерина Тестовна'}));
+    result.push(await scenario(browser, 'welcome-late-font', {welcome:'tap', font:'late', viewport:{width:320,height:640},
+      fullName:'Проверочная Александрина-Екатерина Тестовна'}));
+    result.push(await scenario(browser, 'welcome-missing-font', {welcome:'auto', font:'missing'}));
+    result.push(await scenario(browser, 'welcome-feed-error', {welcome:'error'}));
     result.push(await scenario(browser, 'welcome-offline-photo', {welcome:'escape', denyStorage:true, photoError:true}));
     result.push(await scenario(browser, 'conversation-entry', {conversation:true}));
     for (const platform of ['android', 'ios', 'tdesktop']) result.push(await scenario(browser, platform, { platform }));
