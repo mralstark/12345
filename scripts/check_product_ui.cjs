@@ -247,6 +247,7 @@ async function scenario(browser, role, membership, width, variant = 'content', o
       id: sessionActor, full_name: sessionActor === 2 ? 'Сменённый Тестовый Аккаунт' : 'Константинопольская-Андреевская Александра', role, roles: [role], role_label: 'Тестовая роль',
       personal_status: membership, personal_status_label: membership === 'member' ? 'Академист' : 'Корпорант', has_personal_cabinet: true,
       is_supervisor: manager, can_post_news: manager, funding_enabled: own,
+      messenger_enabled: options.mode === 'section-speed',
       regions: role === 'participant' ? [] : own ? regions : [regions[0]], editable_region_ids: manager ? [1] : [],
       counters: { news: 2, new_tasks: taskArrived ? 1 : 0, personal_events: 0 },
       ball: { invited: false, can_view_course: true, can_manage: manager },
@@ -1567,8 +1568,8 @@ async function scenario(browser, role, membership, width, variant = 'content', o
     await page.waitForFunction(() => !document.getElementById('intro') || document.getElementById('intro').classList.contains('intro--hidden'));
     assert.equal(await page.locator('#view [data-ball-materials], #view [data-dance-materials]').count(), 0);
     const destinations = await page.locator('#tabs button:visible').evaluateAll(buttons => buttons.map(button => button.dataset.tab || button.id));
-    assert.deepEqual(destinations, ['home', 'tasks', 'myEvents', 'character', 'tabMore'],
-      'Keep the four personal routes and the permanent Sections menu visible when chats are disabled');
+    assert.deepEqual(destinations, ['home', ...(options.mode === 'section-speed' ? ['messenger'] : []),
+      'tasks', 'myEvents', 'character', 'tabMore'], 'Keep the personal routes and Sections visible');
     if (options.micro) {
       const micro = await runMicroInteractions();
       assert.deepEqual(errors, [], name + ' JS errors');
@@ -1752,7 +1753,8 @@ async function scenario(browser, role, membership, width, variant = 'content', o
         if ((options.hoverCheck || options.academyLoading === 'measure') && process.env.PRODUCT_MICRO_MODE !== options.mode) continue;
         if (process.env.PRODUCT_MICRO_MODE && options.mode !== process.env.PRODUCT_MICRO_MODE) continue;
         if (browserEngine === 'webkit' && options.reducedTransparency) continue;
-        results.push(await scenario(browser, options.role || 'participant', 'activist', options.width || 390, 'content', { ...options, micro: true, longContent: true }));
+        const membership = options.mode === 'section-speed' ? 'member' : 'activist';
+        results.push(await scenario(browser, options.role || 'participant', membership, options.width || 390, 'content', { ...options, micro: true, longContent: true }));
       }
     } else {
     const actors = [['participant', 'activist'], ['participant', 'member'], ['leader', 'member'], ['coordinator', 'member'], ['superuser', 'member']];

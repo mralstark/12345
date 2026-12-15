@@ -116,8 +116,8 @@ let queuedRender = null;
 let navigationDepth = 0;
 let pendingScreenKey = null;
 let pageLoading = null;
-let disconnectFeed = null;
-function registerFeedCleanup(callback) { disconnectFeed = callback; }
+let disconnectView = null;
+function registerViewCleanup(callback) { disconnectView = callback; }
 let pendingViewInert = null;
 let pendingSectionAction = null;
 function rememberSectionAction(value) { pendingSectionAction = value; }
@@ -286,6 +286,15 @@ function makePageGhost(node, backOffset) {
   const page = document.createElement('div');
   page.className = node.className + ' page-ghost__page';
   page.dataset.screen = node.dataset.screen || '';
+  // Offscreen batches cannot enter the vertically clipped outgoing page.
+  // Leave their exact height in place before scrubbing controls and IDs.
+  const blocks = Array.from(node.querySelectorAll('[data-transition-block]'), block =>
+    [block, block.getBoundingClientRect()]);
+  for (const [block, bounds] of blocks) {
+    if (bounds.bottom >= top && bounds.top <= bottom) continue;
+    block.style.height = bounds.height + 'px';
+    block.replaceChildren();
+  }
   // IDs are removed so immediate renderer bindings can only find new nodes.
   // Retain the geometry of the few controls whose layout used an ID selector.
   const geometryProperties = ['display','grid-template-columns','grid-template-rows','gap','flex-direction','flex-grow','flex-shrink','flex-basis','align-items','justify-content',
@@ -470,7 +479,7 @@ function associateFieldLabels(root) {
 
 function setView(html, gen, {skeleton = false, enteringTab = false, failed = false, direction = '', detail = false} = {}) {
   if (sessionRenderingInvalidated || (gen !== undefined && gen !== viewGen)) throw STALE_RENDER;
-  if (disconnectFeed) { disconnectFeed(); disconnectFeed = null; }
+  if (disconnectView) { disconnectView(); disconnectView = null; }
   finishStartup(failed);
   const node = view();
   const swipe = enteringTab && node.hasAttribute('data-tab-swipe');
@@ -557,6 +566,8 @@ function setView(html, gen, {skeleton = false, enteringTab = false, failed = fal
       node.focus({preventScroll:true});
     }
   });
+  // A nested panel may finish loading after the first scroll restoration.
+  return restoreTop;
 }
 
 function currentPage() {
@@ -605,7 +616,7 @@ function on(selector, event, handler, root) {
 export {
   MOTION, STALE_RENDER, animateSurface, associateFieldLabels, cabinetSections,
   displayedScreenKey, finishPageTransition, getViewportTopInset, invalidateSessionRendering, loadScreenModule, motionPreference, on, pageTransition,
-  pendingSectionAction, pendingViewInert, registerFeedCleanup, rememberSectionAction,
+  pendingSectionAction, pendingViewInert, registerViewCleanup, rememberSectionAction,
   requestNavigation, screenKey, screenScopeKey, setView, showPageLoading,
   slideContent, startRender, stopMotion,
   viewGen

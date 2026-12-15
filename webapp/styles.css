@@ -2602,7 +2602,8 @@ body[data-cabinet-mode="own"] .row, body[data-cabinet-mode="region"] .row { padd
 .academy-sections { margin-bottom: 20px; }
 .academy-materials { padding: 0; overflow: hidden; }
 .academy-book { display: flex; align-items: center; gap: 24px; padding: 24px; }
-.academy-book + .academy-book, .academy-term + .academy-term { border-top: 1px solid var(--border); }
+.academy-book + .academy-book, .academy-term + .academy-term,
+.academy-books + .academy-books > :first-child, .academy-vocabulary + .academy-vocabulary > :first-child { border-top: 1px solid var(--border); }
 .academy-book__main { min-width: 0; flex: 1; }
 .academy-book h2 { font-size: 1.625rem; line-height: 1.25; margin: 0 0 8px; overflow-wrap: anywhere; }
 .academy-book p { margin: 0; }
