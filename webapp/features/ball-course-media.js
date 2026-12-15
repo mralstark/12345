@@ -296,7 +296,10 @@ function playbackGrant(tickets, asset) {
     grant = {controller:new AbortController(), url:null, expiresAt:0, pending:null};
     tickets.set(asset, grant);
   }
-  if (!grant.pending && (!grant.url || Date.now() + 85_000 >= grant.expiresAt)) {
+  // Use an already issued ticket on tap, leaving 30 s for startup and the
+  // first range requests. Count network time against the server's lifetime.
+  const requestedAt = Date.now();
+  if (!grant.pending && (!grant.url || requestedAt + 30_000 >= grant.expiresAt)) {
     grant.url = null;
     grant.pending = api('/ball/course/playback/' + encodeURIComponent(asset), {
       cache:'no-store', signal:grant.controller.signal,
@@ -307,7 +310,7 @@ function playbackGrant(tickets, asset) {
           !Number.isFinite(lease.expires_in) || lease.expires_in <= 0) {
         throw new Error('Не удалось получить запись.');
       }
-      grant.expiresAt = Date.now() + lease.expires_in * 1000;
+      grant.expiresAt = requestedAt + lease.expires_in * 1000;
       grant.url = url.pathname + url.search;
       return grant.url;
     }).finally(() => { grant.pending = null; });
@@ -397,8 +400,22 @@ export function bindMedia(root, current, onDenied, renew, tickets, playNow) {
   // Native controls can resume the video while the separate music track
   // is playing. Keep only the most recently selected source audible.
   let selectedPlayer = null;
+  const suspend = () => {
+    // Cancel pending autoplay too. Returning must never restart the music.
+    selectedPlayer = null;
+    root.querySelectorAll('audio,video').forEach(node => node.pause());
+  };
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) suspend();
+  }, {signal:controller.signal});
+  window.addEventListener('pagehide', suspend, {signal:controller.signal});
+  if (tg?.onEvent && tg.offEvent) {
+    tg.onEvent('deactivated', suspend);
+    controller.signal.addEventListener('abort', () => tg.offEvent('deactivated', suspend), {once:true});
+  }
   root.addEventListener('play', event => {
-    if (!event.target.matches('audio,video')) return;
+    if (!event.target.matches('audio,video') || event.target.paused) return;
+    if (document.hidden || tg?.isActive === false) { suspend(); return; }
     selectedPlayer = event.target;
     root.querySelectorAll('audio,video').forEach(other => {
       if (other !== selectedPlayer) other.pause();
@@ -438,16 +455,27 @@ export function bindMedia(root, current, onDenied, renew, tickets, playNow) {
         if (connected() && !media.error && media.readyState >= 1) lastPosition = Math.max(start, media.currentTime);
       });
       let triedTicket = false, triedBlob = false, recovering = false, needsTap = false;
-      const startPlayer = src => {
-        if (!connected()) return;
-        media.src = src;
-        if (selectedPlayer !== media) return;
+      const requestPlay = () => {
+        if (!connected() || document.hidden) return;
         media.play().catch(error => {
           if (connected() && error.name === 'NotAllowedError') {
             needsTap = true;
-            status.textContent = 'Для воспроизведения нажмите ▶ в плеере.';
+            const manual = document.createElement('button');
+            manual.type = 'button';
+            manual.className = 'course-play';
+            manual.innerHTML = compactAction(trigger.title, '▶', audio ? 'Слушать' : 'Смотреть');
+            manual.onclick = () => {
+              media.focus({preventScroll:true});
+              requestPlay();
+            };
+            status.replaceChildren(manual);
           }
         });
+      };
+      const startPlayer = src => {
+        if (!connected()) return;
+        media.src = src;
+        if (selectedPlayer === media) requestPlay();
       };
       const failed = () => {
         const restore = container.contains(document.activeElement);
